@@ -70,7 +70,14 @@ Input/output fields are capped at 20,000 characters. Structured payloads (tool
 arguments) are measured by their serialized size and, when oversized, recorded
 as a truncated JSON string rather than an object.
 
-Generations carry no `input` — prompts are never sent, only replies.
+Each generation's `input` is the run's messages before that call, in chat
+format: the user's message, earlier replies with their tool calls, and tool
+results. Its `output` is the reply with its tool calls. Each message is capped
+at 2,000 characters and at most 40 are sent (the first plus the latest), so
+Langfuse's session view can show the turn as a conversation. The system prompt,
+earlier turns and thinking are never sent. Token and cost figures still cover
+everything the model received, since they come from the provider's usage
+report.
 
 ## What leaves the host
 

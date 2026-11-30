@@ -14,6 +14,8 @@ import {
 	setLangfuseClient,
 	loadLangfuseHook,
 	setLangfuseHook,
+	toChatMessage,
+	chatWindow,
 } from "../dist/engine/langfuse.js";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -215,6 +217,69 @@ test("a flushed run trace carries sessionId, usage/cost, and tool observations v
 		assert.equal(getAttr(child, "langfuse.release"), "1.2.3");
 		assert.equal(getAttr(child, "langfuse.trace.name"), "iris-run");
 		assert.deepEqual(getAttr(child, "langfuse.trace.tags"), ["iris", "transport:slack"]);
+	}
+});
+
+// -- Chat messages on generations ----------------------------------------------
+
+test("toChatMessage maps user, assistant (with tool calls, no thinking) and tool results", () => {
+	assert.deepEqual(toChatMessage({ role: "user", content: "plan Bali" }), { role: "user", content: "plan Bali" });
+	assert.deepEqual(
+		toChatMessage({ role: "user", content: [{ type: "text", text: "see this" }, { type: "image", data: "AAAA" }] }),
+		{ role: "user", content: "see this\n[image]" },
+	);
+	assert.deepEqual(
+		toChatMessage({
+			role: "assistant",
+			content: [
+				{ type: "thinking", thinking: "secret reasoning" },
+				{ type: "text", text: "Searching." },
+				{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "ls" } },
+			],
+		}),
+		{
+			role: "assistant",
+			content: "Searching.",
+			tool_calls: [{ id: "c1", type: "function", function: { name: "bash", arguments: '{"command":"ls"}' } }],
+		},
+	);
+	assert.deepEqual(toChatMessage({ role: "toolResult", toolCallId: "c1", content: [{ type: "text", text: "ok" }] }), {
+		role: "tool",
+		tool_call_id: "c1",
+		content: "ok",
+	});
+	assert.equal(toChatMessage({ role: "custom", content: "x" }), undefined);
+	assert.equal(toChatMessage(null), undefined);
+});
+
+test("chat messages are capped per message and windowed, so the list stays valid", () => {
+	const big = toChatMessage({ role: "toolResult", toolCallId: "c", content: [{ type: "text", text: "x".repeat(50_000) }] });
+	assert.ok(big.content.length < 2100 && big.content.endsWith("(truncated)"));
+	const many = Array.from({ length: 100 }, (_, i) => ({ role: "user", content: String(i) }));
+	const window = chatWindow(many);
+	assert.equal(window.length, 40);
+	assert.equal(window[0].content, "0"); // what started the turn
+	assert.equal(window.at(-1).content, "99");
+});
+
+test("a generation with messages sends them as a chat array input; capture off drops it", async () => {
+	const messages = [toChatMessage({ role: "user", content: "plan Bali" })];
+	const output = toChatMessage({ role: "assistant", content: [{ type: "text", text: "Here you go" }] });
+	const t = new Date("2026-07-30T10:00:00.000Z");
+	for (const captureIo of [true, false]) {
+		const stub = await stubLangfuse();
+		const trace = client(stub.baseUrl, { captureIo }).startTrace({ sessionId: "s", channelId: "SESSION-s" });
+		trace.recordGeneration({ startTime: t, endTime: t, messages, output, usage });
+		await trace.flush();
+		const gen = childSpanOfType(getSpans(stub.payloads[0]), "generation");
+		if (captureIo) {
+			assert.deepEqual(jsonAttr(gen, "langfuse.observation.input"), [{ role: "user", content: "plan Bali" }]);
+			assert.deepEqual(jsonAttr(gen, "langfuse.observation.output"), { role: "assistant", content: "Here you go" });
+		} else {
+			assert.equal(getAttr(gen, "langfuse.observation.input"), undefined);
+			assert.equal(getAttr(gen, "langfuse.observation.output"), undefined);
+			assert.ok(jsonAttr(gen, "langfuse.observation.usage_details"), "usage is kept when capture is off");
+		}
 	}
 });
 

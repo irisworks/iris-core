@@ -73,9 +73,86 @@ export interface GenerationRecord {
 	startTime: Date;
 	endTime: Date;
 	input?: unknown;
+	/**
+	 * The turn's messages before this call, in chat format (see toChatMessage).
+	 * Sent as the generation's input instead of `input`, each message already
+	 * capped, so the list stays valid chat data Langfuse can render.
+	 */
+	messages?: ChatMessage[];
 	output?: unknown;
 	usage?: RunUsage;
 	errorMessage?: string;
+}
+
+/** One message in the OpenAI-style chat shape Langfuse renders as a conversation. */
+export interface ChatMessage {
+	role: "user" | "assistant" | "tool";
+	content: string;
+	tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[];
+	tool_call_id?: string;
+}
+
+/** Per-message cap: one large tool result must not swamp the generation's input. */
+const MAX_MESSAGE_CHARS = 2000;
+/**
+ * Most messages sent per generation (the turn's first message plus the latest
+ * ones). ponytail: a fixed window; a very long turn loses its middle messages
+ * in the chat view only — tool observations still carry every call in full.
+ */
+const MAX_TURN_MESSAGES = 40;
+
+function clipText(value: string): string {
+	return value.length > MAX_MESSAGE_CHARS ? `${value.slice(0, MAX_MESSAGE_CHARS)}… (truncated)` : value;
+}
+
+/** Text parts of a pi-ai content value (a string or a list of parts); images become a marker. */
+function contentText(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return content
+		.map((part) => {
+			if (part?.type === "text") return String(part.text ?? "");
+			if (part?.type === "image") return "[image]";
+			return ""; // thinking and tool calls are not message text
+		})
+		.filter(Boolean)
+		.join("\n");
+}
+
+/**
+ * A pi-agent message (user, assistant, or toolResult) as a capped chat message,
+ * or undefined for anything else. Assistant thinking is left out; tool calls
+ * keep their name and (capped) JSON arguments.
+ */
+export function toChatMessage(message: unknown): ChatMessage | undefined {
+	try {
+		const m = message as { role?: string; content?: unknown; toolCallId?: string };
+		if (m?.role === "user") return { role: "user", content: clipText(contentText(m.content)) };
+		if (m?.role === "toolResult") {
+			return { role: "tool", tool_call_id: String(m.toolCallId ?? ""), content: clipText(contentText(m.content)) };
+		}
+		if (m?.role === "assistant") {
+			const calls = (Array.isArray(m.content) ? m.content : [])
+				.filter((part: { type?: string }) => part?.type === "toolCall")
+				.map((part: { id?: string; name?: string; arguments?: unknown }) => ({
+					id: String(part.id ?? ""),
+					type: "function" as const,
+					function: { name: String(part.name ?? ""), arguments: clipText(JSON.stringify(part.arguments ?? {})) },
+				}));
+			const chat: ChatMessage = { role: "assistant", content: clipText(contentText(m.content)) };
+			if (calls.length) chat.tool_calls = calls;
+			return chat;
+		}
+	} catch {
+		// Tracing must never break a run.
+	}
+	return undefined;
+}
+
+/** The first message (what started the turn) plus the latest ones, at most MAX_TURN_MESSAGES. */
+export function chatWindow(messages: ChatMessage[]): ChatMessage[] {
+	if (messages.length <= MAX_TURN_MESSAGES) return messages;
+	return [messages[0], ...messages.slice(-(MAX_TURN_MESSAGES - 1))];
 }
 
 export interface ToolRecord {
@@ -381,7 +458,13 @@ export class LangfuseTrace {
 			const model = record.model ?? this.start.model;
 			if (model) attrs.push(strAttr("langfuse.observation.model.name", model));
 
-			const ioInput = jsonStrAttr("langfuse.observation.input", this.io(record.input));
+			// Chat messages are capped per message (not as one blob), so the list stays
+			// renderable; same capture switch as every other payload.
+			const ioInput = record.messages
+				? this.client.config.captureIo
+					? strAttr("langfuse.observation.input", JSON.stringify(chatWindow(record.messages)))
+					: undefined
+				: jsonStrAttr("langfuse.observation.input", this.io(record.input));
 			if (ioInput) attrs.push(ioInput);
 			const ioOutput = jsonStrAttr("langfuse.observation.output", this.io(record.output));
 			if (ioOutput) attrs.push(ioOutput);

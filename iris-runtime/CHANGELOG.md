@@ -14,6 +14,12 @@
   user, environment, release, trace name, trace metadata) without patching
   core. A module that fails to load, throws, or returns a promise leaves the
   defaults and logs one warning (#312).
+- Langfuse: each generation now carries the run's messages before it (user
+  message, earlier replies and tool calls, tool results) as chat-format input,
+  and its reply with tool calls as output, each message capped at 2,000
+  characters. Langfuse's session view shows the turn as a conversation. The
+  system prompt, earlier turns and thinking are not sent; `LANGFUSE_CAPTURE_IO=false`
+  drops all of it (#312).
 
 ### Changed
 
