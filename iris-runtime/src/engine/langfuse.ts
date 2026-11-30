@@ -232,21 +232,39 @@ export function langfuseConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Lan
 
 /**
  * An optional module that adjusts the attributes stamped on every span of a trace,
- * so an install can rename sessions or add tags without patching core. It exports
- * `attributes` (named, or on its default export).
+ * so an install can rename sessions or add trace metadata without patching core.
+ * It exports `attributes` (named, or on its default export).
  */
 export interface LangfuseHook {
 	/**
-	 * Receives the trace start and a copy of the default attributes
-	 * (`langfuse.session.id`, `langfuse.user.id`, `langfuse.environment`,
-	 * `langfuse.release`, `langfuse.trace.name`). The returned entries are merged
-	 * over the defaults; a non-string or empty value removes that attribute.
+	 * Synchronous. Receives a copy of the trace start and a copy of the default
+	 * attributes (`langfuse.session.id`, `langfuse.user.id`, `langfuse.environment`,
+	 * `langfuse.release`, `langfuse.trace.name`). The returned entries are merged over
+	 * the defaults. Only those five keys and `langfuse.trace.metadata.*` are accepted;
+	 * anything else is ignored. A non-string or empty value removes that attribute,
+	 * except `langfuse.session.id`, which always stays.
 	 */
 	attributes?(start: TraceStart, defaults: Record<string, string>): Record<string, unknown> | undefined;
 }
 
+/** The identity keys a hook may set; plus anything under `langfuse.trace.metadata.`. */
+const HOOK_KEYS = new Set([
+	"langfuse.session.id",
+	"langfuse.user.id",
+	"langfuse.environment",
+	"langfuse.release",
+	"langfuse.trace.name",
+]);
+const HOOK_METADATA_PREFIX = "langfuse.trace.metadata.";
+
 let hook: LangfuseHook | undefined;
 let hookWarned = false;
+
+function warnHookOnce(message: string, err?: unknown): void {
+	if (hookWarned) return;
+	hookWarned = true;
+	log.logWarning(message, err === undefined ? "" : err instanceof Error ? err.message : String(err));
+}
 
 /**
  * Load the module named by IRIS_LANGFUSE_HOOK, once at startup. A missing or
@@ -272,23 +290,36 @@ export function setLangfuseHook(next: LangfuseHook | undefined): void {
 	hookWarned = false;
 }
 
-/** The defaults, adjusted by the hook if one is loaded. A throwing hook falls back to the defaults. */
+/**
+ * The defaults, adjusted by the hook if one is loaded. A hook that throws, or returns
+ * a promise (it must be synchronous), falls back to the defaults with one warning.
+ */
 function applyHook(start: TraceStart, defaults: Record<string, string>): Record<string, string> {
 	if (!hook?.attributes) return defaults;
 	try {
-		const out = hook.attributes(start, { ...defaults });
+		// Copies, so a hook cannot change what the trace sends or the caller's objects.
+		const startCopy: TraceStart = {
+			...start,
+			metadata: start.metadata ? { ...start.metadata } : undefined,
+			tags: start.tags ? [...start.tags] : undefined,
+		};
+		const out = hook.attributes(startCopy, { ...defaults });
+		if (out && typeof (out as { then?: unknown }).then === "function") {
+			// Never leave a rejection unhandled: that would take the process down.
+			(out as unknown as Promise<unknown>).then(undefined, () => {});
+			warnHookOnce("Langfuse hook returned a promise; attributes() must be synchronous (tracing uses the defaults)");
+			return defaults;
+		}
 		if (!out || typeof out !== "object") return defaults;
 		const merged = { ...defaults };
 		for (const [key, value] of Object.entries(out)) {
+			if (!HOOK_KEYS.has(key) && !key.startsWith(HOOK_METADATA_PREFIX)) continue;
 			if (typeof value === "string" && value.trim()) merged[key] = value;
-			else delete merged[key];
+			else if (key !== "langfuse.session.id") delete merged[key];
 		}
 		return merged;
 	} catch (err) {
-		if (!hookWarned) {
-			hookWarned = true;
-			log.logWarning("Langfuse hook threw (tracing uses the defaults)", err instanceof Error ? err.message : String(err));
-		}
+		warnHookOnce("Langfuse hook threw (tracing uses the defaults)", err);
 		return defaults;
 	}
 }
@@ -470,9 +501,25 @@ export class LangfuseTrace {
 			kind: 1,
 			startTimeUnixNano: toNano(this.startedAt),
 			endTimeUnixNano: toNano(new Date()),
-			attributes: attrs,
+			attributes: this.withoutSharedDuplicates(attrs),
 			status: {},
 		};
+	}
+
+	/**
+	 * Keep the first occurrence of every key that the shared list also sets. The shared
+	 * list leads `attrs`, so a value the hook chose (e.g. a `langfuse.trace.metadata.*`
+	 * key core also writes on the root) wins instead of being sent twice.
+	 */
+	private withoutSharedDuplicates(attrs: OtelAttr[]): OtelAttr[] {
+		const sharedKeys = new Set(this.shared.map((a) => a.key));
+		const seen = new Set<string>();
+		return attrs.filter((a) => {
+			if (!sharedKeys.has(a.key)) return true;
+			if (seen.has(a.key)) return false;
+			seen.add(a.key);
+			return true;
+		});
 	}
 
 	/**

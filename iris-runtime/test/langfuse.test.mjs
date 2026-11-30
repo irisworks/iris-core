@@ -274,6 +274,70 @@ test("a hook that throws leaves the defaults and never breaks the trace", async 
 	}
 });
 
+test("an async hook is refused: defaults kept, its rejection never goes unhandled", async () => {
+	for (const make of [() => Promise.resolve({ "langfuse.session.id": "late" }), () => Promise.reject(new Error("lookup failed"))]) {
+		setLangfuseHook({ attributes: () => make() });
+		try {
+			const stub = await stubLangfuse();
+			assert.equal((await flushOne(stub.baseUrl)).sessionId, "session-1");
+			// Let a rejection surface; node --test fails the file on an unhandled one.
+			await new Promise((r) => setImmediate(r));
+		} finally {
+			setLangfuseHook(undefined);
+		}
+	}
+});
+
+test("a hook cannot set core-owned keys, cannot drop the session, and its metadata wins without duplicates", async () => {
+	setLangfuseHook({
+		attributes: () => ({
+			"langfuse.observation.type": "span",
+			"langfuse.trace.tags": "team-a",
+			"langfuse.session.id": "",
+			"langfuse.trace.metadata.channelName": "from-hook",
+		}),
+	});
+	try {
+		const stub = await stubLangfuse();
+		await flushOne(stub.baseUrl, { metadata: { channelName: "from-core" }, transportId: "web" });
+		const spans = getSpans(stub.payloads[0]);
+		const root = rootSpan(spans);
+		const tool = childSpanNamed(spans, "bash");
+		assert.equal(getAttr(tool, "langfuse.observation.type"), "tool");
+		assert.equal(tool.attributes.filter((a) => a.key === "langfuse.observation.type").length, 1);
+		assert.deepEqual(getAttr(root, "langfuse.trace.tags"), ["iris", "transport:web"]);
+		assert.equal(getAttr(root, "langfuse.session.id"), "session-1");
+		const channelNames = root.attributes.filter((a) => a.key === "langfuse.trace.metadata.channelName");
+		assert.deepEqual(channelNames.map((a) => a.value.stringValue), ["from-hook"]);
+	} finally {
+		setLangfuseHook(undefined);
+	}
+});
+
+test("a hook gets copies: mutating them changes neither the trace nor the caller's objects", async () => {
+	const metadata = { channelName: "c" };
+	const tags = ["t1"];
+	setLangfuseHook({
+		attributes: (start) => {
+			start.tags.push("x");
+			delete start.metadata.channelName;
+			start.input = "changed";
+			return {};
+		},
+	});
+	try {
+		const stub = await stubLangfuse();
+		await flushOne(stub.baseUrl, { metadata, tags, input: "original" });
+		const root = rootSpan(getSpans(stub.payloads[0]));
+		assert.deepEqual(getAttr(root, "langfuse.trace.tags"), ["iris", "t1"]);
+		assert.equal(getAttr(root, "langfuse.trace.metadata.channelName"), "c");
+		assert.equal(jsonAttr(root, "langfuse.observation.input"), "original");
+		assert.deepEqual([metadata, tags], [{ channelName: "c" }, ["t1"]]);
+	} finally {
+		setLangfuseHook(undefined);
+	}
+});
+
 test("loadLangfuseHook imports the named module, and falls back on a bad path or export", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "lf-hook-"));
 	const good = join(dir, "hook.mjs");

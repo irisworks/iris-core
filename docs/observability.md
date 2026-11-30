@@ -63,7 +63,8 @@ Session, user, environment, release, trace name and tags are stamped on
 would be missing from the session's cost and token totals and from Session ID
 filters. Likewise the turn's message and reply are sent both as trace
 `input`/`output` and as the root observation's `input`/`output`, which is what
-v4 shows.
+v4 shows. Sending both keeps older servers working, at the cost of carrying the
+(capped) message and reply twice in the root span.
 
 Input/output fields are capped at 20,000 characters. Structured payloads (tool
 arguments) are measured by their serialized size and, when oversized, recorded
@@ -112,10 +113,12 @@ generations and tool calls.
 
 ## Overriding attributes
 
-Set `IRIS_LANGFUSE_HOOK` to the path of a JavaScript module (`.mjs`, or `.js`
-in an ESM package) to change what every span carries without patching core.
-It is loaded once at startup and exports `attributes` (named, or on its default
-export):
+Set `IRIS_LANGFUSE_HOOK` to the **absolute** path of a JavaScript module
+(`.mjs`, or `.js` in an ESM package) to change what every span carries without
+patching core. A relative path resolves against the process's working
+directory, which under systemd is usually `/`. The module is loaded once at
+startup and exports a **synchronous** `attributes` function (named, or on its
+default export):
 
 ```js
 // langfuse-hook.mjs
@@ -131,10 +134,15 @@ export function attributes(start, defaults) {
 ```
 
 The returned entries are merged over the defaults and stamped on the root span
-and every child. A non-string or empty value removes that attribute. The
-session id a hook sets is also the one the trace logs and records in its
-metadata. If the module cannot be loaded, or `attributes` throws, tracing keeps
-the defaults and logs one warning; a hook can never fail a run.
+and every child. Only the five default keys and `langfuse.trace.metadata.*`
+are accepted; other keys (observation fields, tags) are ignored. A non-string
+or empty value removes that attribute, except `langfuse.session.id`, which
+always stays. The session id a hook sets is also the one the trace logs and
+records in its metadata, and a metadata key the hook sets replaces the value
+core would write. The hook receives copies, so it cannot change the trace's
+payload. If the module cannot be loaded, or `attributes` throws or returns a
+promise, tracing keeps the defaults and logs one warning; a hook can never fail
+a run.
 
 ## Failure behaviour
 

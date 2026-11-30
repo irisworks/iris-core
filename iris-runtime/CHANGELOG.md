@@ -9,10 +9,11 @@
   that turn and saves personal facts there. Under `--sandbox=bwrap` only that
   user's directory is mounted, writable, for the turn. A message from a
   different user is queued for its own turn, not folded into the running one.
-- Langfuse: `IRIS_LANGFUSE_HOOK` names an optional module whose `attributes()`
-  adjusts the attributes stamped on every span (session id, user, tags,
-  metadata) without patching core. A module that fails to load or throws
-  leaves the defaults and logs one warning (#312).
+- Langfuse: `IRIS_LANGFUSE_HOOK` names an optional module whose synchronous
+  `attributes()` adjusts the attributes stamped on every span (session id,
+  user, environment, release, trace name, trace metadata) without patching
+  core. A module that fails to load, throws, or returns a promise leaves the
+  defaults and logs one warning (#312).
 
 ### Changed
 
