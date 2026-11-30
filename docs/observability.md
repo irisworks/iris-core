@@ -31,6 +31,7 @@ Set these in `/iris/.env` (or the service environment):
 | `LANGFUSE_TIMEOUT_MS` | no | Per-request ingestion timeout. Default `5000`. |
 | `LANGFUSE_ENABLED` | no | Set to `false` or `0` to disable tracing even when keys are present. |
 | `LANGFUSE_CAPTURE_IO` | no | Set to `false` or `0` to omit all prompt, reply, and tool payloads while still recording names, timings, tokens, and cost. See [What leaves the host](#what-leaves-the-host). |
+| `IRIS_LANGFUSE_HOOK` | no | Path to a JavaScript module that adjusts the attributes stamped on every span. See [Overriding attributes](#overriding-attributes). |
 
 Iris talks to Langfuse's OTel ingestion API (`POST /api/public/otel/v1/traces`,
 OTLP/HTTP JSON) over plain HTTP with basic auth — no Langfuse SDK is installed.
@@ -55,6 +56,14 @@ Inside the trace:
   `costDetails` in USD — so Langfuse's own trace and session totals add up
 - a **`TOOL` observation** per tool call, named after the tool, with its
   arguments, result, timing, and `ERROR` level when the call failed
+
+Session, user, environment, release, trace name and tags are stamped on
+**every** observation, not only the trace's root span. Langfuse v4
+(events-only mode) reads them per observation, so a generation without them
+would be missing from the session's cost and token totals and from Session ID
+filters. Likewise the turn's message and reply are sent both as trace
+`input`/`output` and as the root observation's `input`/`output`, which is what
+v4 shows.
 
 Input/output fields are capped at 20,000 characters. Structured payloads (tool
 arguments) are measured by their serialized size and, when oversized, recorded
@@ -97,7 +106,35 @@ response, so a caller that only holds a turn response can still resolve the
 session to look up its traces.
 
 Multi-turn sessions accumulate one trace per turn under the same session id;
-Langfuse aggregates them at the session level.
+Langfuse aggregates them at the session level. In the Langfuse UI, the Sessions
+page lists a session's turns in order, and opening a turn shows its tree of
+generations and tool calls.
+
+## Overriding attributes
+
+Set `IRIS_LANGFUSE_HOOK` to the path of a JavaScript module (`.mjs`, or `.js`
+in an ESM package) to change what every span carries without patching core.
+It is loaded once at startup and exports `attributes` (named, or on its default
+export):
+
+```js
+// langfuse-hook.mjs
+export function attributes(start, defaults) {
+  // start: { sessionId, channelId, userId, name, transportId, model, provider, ... }
+  // defaults: { "langfuse.session.id", "langfuse.user.id", "langfuse.environment",
+  //             "langfuse.release", "langfuse.trace.name" } (only those that are set)
+  return {
+    "langfuse.session.id": `team-a:${defaults["langfuse.session.id"]}`,
+    "langfuse.trace.metadata.team": "team-a",
+  };
+}
+```
+
+The returned entries are merged over the defaults and stamped on the root span
+and every child. A non-string or empty value removes that attribute. The
+session id a hook sets is also the one the trace logs and records in its
+metadata. If the module cannot be loaded, or `attributes` throws, tracing keeps
+the defaults and logs one warning; a hook can never fail a run.
 
 ## Failure behaviour
 

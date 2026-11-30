@@ -19,6 +19,8 @@
  */
 
 import { randomUUID } from "crypto";
+import { resolve } from "path";
+import { pathToFileURL } from "url";
 import * as log from "./log.js";
 
 const DEFAULT_BASE_URL = "https://cloud.langfuse.com";
@@ -226,6 +228,73 @@ export function langfuseConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Lan
 	};
 }
 
+// -- Override hook (IRIS_LANGFUSE_HOOK) -----------------------------------------
+
+/**
+ * An optional module that adjusts the attributes stamped on every span of a trace,
+ * so an install can rename sessions or add tags without patching core. It exports
+ * `attributes` (named, or on its default export).
+ */
+export interface LangfuseHook {
+	/**
+	 * Receives the trace start and a copy of the default attributes
+	 * (`langfuse.session.id`, `langfuse.user.id`, `langfuse.environment`,
+	 * `langfuse.release`, `langfuse.trace.name`). The returned entries are merged
+	 * over the defaults; a non-string or empty value removes that attribute.
+	 */
+	attributes?(start: TraceStart, defaults: Record<string, string>): Record<string, unknown> | undefined;
+}
+
+let hook: LangfuseHook | undefined;
+let hookWarned = false;
+
+/**
+ * Load the module named by IRIS_LANGFUSE_HOOK, once at startup. A missing or
+ * broken module logs one warning and leaves tracing on its defaults.
+ */
+export async function loadLangfuseHook(path: string | undefined = process.env.IRIS_LANGFUSE_HOOK?.trim()): Promise<void> {
+	setLangfuseHook(undefined);
+	if (!path) return;
+	try {
+		const mod = await import(pathToFileURL(resolve(path)).href);
+		const candidate = typeof mod.attributes === "function" ? mod : mod.default;
+		if (typeof candidate?.attributes !== "function") throw new Error("the module exports no attributes() function");
+		setLangfuseHook(candidate);
+		log.logInfo(`Langfuse hook loaded from ${path}`);
+	} catch (err) {
+		log.logWarning("Langfuse hook could not be loaded (tracing uses the defaults)", err instanceof Error ? err.message : String(err));
+	}
+}
+
+/** Test seam: install (or clear) a hook directly. */
+export function setLangfuseHook(next: LangfuseHook | undefined): void {
+	hook = next;
+	hookWarned = false;
+}
+
+/** The defaults, adjusted by the hook if one is loaded. A throwing hook falls back to the defaults. */
+function applyHook(start: TraceStart, defaults: Record<string, string>): Record<string, string> {
+	if (!hook?.attributes) return defaults;
+	try {
+		const out = hook.attributes(start, { ...defaults });
+		if (!out || typeof out !== "object") return defaults;
+		const merged = { ...defaults };
+		for (const [key, value] of Object.entries(out)) {
+			if (typeof value === "string" && value.trim()) merged[key] = value;
+			else delete merged[key];
+		}
+		return merged;
+	} catch (err) {
+		if (!hookWarned) {
+			hookWarned = true;
+			log.logWarning("Langfuse hook threw (tracing uses the defaults)", err instanceof Error ? err.message : String(err));
+		}
+		return defaults;
+	}
+}
+
+// ---------------------------------------------------------------------------
+
 /**
  * One in-flight run trace. Observations are buffered as OTel child spans and
  * shipped by `flush()`; the root span (representing the trace) is rebuilt on
@@ -239,13 +308,30 @@ export class LangfuseTrace {
 	private readonly rootSpanId: string;
 	private readonly startedAt = new Date();
 	private readonly childSpans: OtelSpan[] = [];
+	/**
+	 * Session, user, environment, release, trace name and tags, stamped on EVERY span.
+	 * Langfuse v4 (events-only) reads these per observation, not from the root, so a
+	 * child without them is missing from session totals and session filters.
+	 */
+	private readonly shared: OtelAttr[];
 	private ended?: TraceEnd;
 
 	constructor(
 		private readonly client: LangfuseClient,
 		private readonly start: TraceStart,
 	) {
-		this.sessionId = start.sessionId;
+		const defaults: Record<string, string> = {
+			"langfuse.session.id": start.sessionId,
+			"langfuse.trace.name": start.name ?? "iris-run",
+		};
+		if (start.userId) defaults["langfuse.user.id"] = start.userId;
+		if (client.config.environment) defaults["langfuse.environment"] = client.config.environment;
+		if (client.config.release) defaults["langfuse.release"] = client.config.release;
+		const attrs = applyHook(start, defaults);
+		// What the spans carry is what the trace reports (log line, metadata), even when a hook changed it.
+		this.sessionId = attrs["langfuse.session.id"] ?? start.sessionId;
+		const tags = ["iris", ...(start.transportId ? [`transport:${start.transportId}`] : []), ...(start.tags ?? [])];
+		this.shared = [...Object.entries(attrs).map(([key, value]) => strAttr(key, value)), arrAttr("langfuse.trace.tags", tags)];
 		this._traceIdHex = traceIdHex(this.traceId);
 		this.rootSpanId = spanIdHex(randomUUID());
 	}
@@ -294,7 +380,6 @@ export class LangfuseTrace {
 				);
 			}
 			if (record.errorMessage) attrs.push(strAttr("langfuse.observation.status_message", record.errorMessage));
-			if (this.client.config.environment) attrs.push(strAttr("langfuse.environment", this.client.config.environment));
 
 			this.pushChild(record.name ?? "llm-call", record.startTime, record.endTime, attrs);
 		} catch {
@@ -312,7 +397,6 @@ export class LangfuseTrace {
 			if (ioInput) attrs.push(ioInput);
 			const ioOutput = jsonStrAttr("langfuse.observation.output", this.io(record.output));
 			if (ioOutput) attrs.push(ioOutput);
-			if (this.client.config.environment) attrs.push(strAttr("langfuse.environment", this.client.config.environment));
 
 			this.pushChild(record.name, record.startTime, record.endTime, attrs);
 		} catch {
@@ -337,24 +421,14 @@ export class LangfuseTrace {
 
 	private rootSpan(): OtelSpan {
 		const usage = this.ended?.usage;
-		const tags = [
-			"iris",
-			...(this.start.transportId ? [`transport:${this.start.transportId}`] : []),
-			...(this.start.tags ?? []),
-		];
 
 		const attrs: OtelAttr[] = [
-			strAttr("langfuse.session.id", this.sessionId),
-			strAttr("langfuse.trace.name", this.start.name ?? "iris-run"),
-			arrAttr("langfuse.trace.tags", tags),
+			...this.shared,
 			strAttr("langfuse.trace.metadata.source", "iris-runtime"),
 			strAttr("langfuse.trace.metadata.channelId", this.start.channelId),
 			strAttr("langfuse.trace.metadata.sessionId", this.sessionId),
 		];
 
-		if (this.start.userId) attrs.push(strAttr("langfuse.user.id", this.start.userId));
-		if (this.client.config.environment) attrs.push(strAttr("langfuse.environment", this.client.config.environment));
-		if (this.client.config.release) attrs.push(strAttr("langfuse.release", this.client.config.release));
 		if (this.start.provider) attrs.push(strAttr("langfuse.trace.metadata.provider", this.start.provider));
 		if (this.start.model) attrs.push(strAttr("langfuse.trace.metadata.model", this.start.model));
 		if (this.start.transportId) attrs.push(strAttr("langfuse.trace.metadata.transportId", this.start.transportId));
@@ -376,10 +450,18 @@ export class LangfuseTrace {
 			if (v !== undefined && v !== null) attrs.push(strAttr(`langfuse.trace.metadata.${k}`, String(v)));
 		}
 
-		const ioInput = jsonStrAttr("langfuse.trace.input", this.io(this.start.input));
-		if (ioInput) attrs.push(ioInput);
-		const ioOutput = jsonStrAttr("langfuse.trace.output", this.io(this.ended?.output));
-		if (ioOutput) attrs.push(ioOutput);
+		// The turn's message and reply, as both trace-level fields (older servers) and
+		// observation-level ones (v4 reads input/output per observation only).
+		const input = this.io(this.start.input);
+		const output = this.io(this.ended?.output);
+		for (const attr of [
+			jsonStrAttr("langfuse.trace.input", input),
+			jsonStrAttr("langfuse.trace.output", output),
+			jsonStrAttr("langfuse.observation.input", input),
+			jsonStrAttr("langfuse.observation.output", output),
+		]) {
+			if (attr) attrs.push(attr);
+		}
 
 		return {
 			traceId: this._traceIdHex,
@@ -410,7 +492,7 @@ export class LangfuseTrace {
 			kind: 1,
 			startTimeUnixNano: toNano(startTime),
 			endTimeUnixNano: toNano(endTime),
-			attributes,
+			attributes: [...attributes, ...this.shared],
 			status: {},
 		});
 	}

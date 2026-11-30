@@ -9,6 +9,10 @@
   that turn and saves personal facts there. Under `--sandbox=bwrap` only that
   user's directory is mounted, writable, for the turn. A message from a
   different user is queued for its own turn, not folded into the running one.
+- Langfuse: `IRIS_LANGFUSE_HOOK` names an optional module whose `attributes()`
+  adjusts the attributes stamped on every span (session id, user, tags,
+  metadata) without patching core. A module that fails to load or throws
+  leaves the defaults and logs one warning (#312).
 
 ### Changed
 
@@ -18,6 +22,11 @@
 
 ### Fixed
 
+- Langfuse v4 (events-only mode): session, user, environment, release, trace
+  name and tags are now stamped on every observation, not only the root span,
+  so session cost/token totals and Session ID filters include the generations
+  and tool calls. The turn's message and reply are also sent as the root
+  observation's `input`/`output`, which v4 displays (#312).
 - `attach` no longer uploads to another channel when two channels' runs overlap.
 - `github`, `spawn-agent`, and `self-extend` skills push with an
   `x-access-token:` URL, fixing `could not read Username` on token-only pushes.

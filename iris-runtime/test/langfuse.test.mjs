@@ -12,7 +12,12 @@ import {
 	langfuseSessionId,
 	getLangfuseClient,
 	setLangfuseClient,
+	loadLangfuseHook,
+	setLangfuseHook,
 } from "../dist/engine/langfuse.js";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const servers = [];
 
@@ -178,6 +183,10 @@ test("a flushed run trace carries sessionId, usage/cost, and tool observations v
 	assert.equal(getAttr(root, "langfuse.trace.metadata.sessionId"), "session-1");
 	assert.equal(getAttr(root, "langfuse.trace.metadata.totalCostUsd"), "0.0033");
 	assert.equal(jsonAttr(root, "langfuse.trace.output"), "done");
+	assert.equal(jsonAttr(root, "langfuse.trace.input"), "book me a flight");
+	// Langfuse v4 reads input/output per observation, not from the trace fields (#312).
+	assert.equal(jsonAttr(root, "langfuse.observation.input"), "book me a flight");
+	assert.equal(jsonAttr(root, "langfuse.observation.output"), "done");
 
 	const gen = childSpanOfType(spans, "generation");
 	assert.ok(gen, "generation child span must exist");
@@ -196,6 +205,98 @@ test("a flushed run trace carries sessionId, usage/cost, and tool observations v
 	assert.equal(getAttr(tool, "langfuse.observation.type"), "tool");
 	assert.equal(getAttr(tool, "langfuse.observation.level"), "DEFAULT");
 	assert.equal(tool.startTimeUnixNano, String(BigInt(start.getTime()) * 1_000_000n));
+
+	// Langfuse v4 reads session, user, environment, release, name and tags per
+	// observation: every child must carry them, or session totals miss its cost (#312).
+	for (const child of [gen, tool]) {
+		assert.equal(getAttr(child, "langfuse.session.id"), "session-1");
+		assert.equal(getAttr(child, "langfuse.user.id"), "api");
+		assert.equal(getAttr(child, "langfuse.environment"), "test");
+		assert.equal(getAttr(child, "langfuse.release"), "1.2.3");
+		assert.equal(getAttr(child, "langfuse.trace.name"), "iris-run");
+		assert.deepEqual(getAttr(child, "langfuse.trace.tags"), ["iris", "transport:slack"]);
+	}
+});
+
+// -- Override hook (IRIS_LANGFUSE_HOOK) -------------------------------------------
+
+async function flushOne(baseUrl, start = {}) {
+	const trace = client(baseUrl).startTrace({ sessionId: "session-1", channelId: "SESSION-session-1", userId: "api", ...start });
+	const t = new Date("2026-07-30T10:00:00.000Z");
+	trace.recordTool({ name: "bash", startTime: t, endTime: t, input: {}, output: "ok" });
+	trace.end({ output: "done" });
+	await trace.flush();
+	return trace;
+}
+
+test("a hook can replace, add and remove attributes on every span", async () => {
+	setLangfuseHook({
+		attributes: (start, defaults) => {
+			assert.equal(defaults["langfuse.session.id"], "session-1");
+			assert.equal(start.channelId, "SESSION-session-1");
+			return { "langfuse.session.id": `thread-${defaults["langfuse.session.id"]}`, "langfuse.trace.metadata.team": "ops", "langfuse.user.id": "" };
+		},
+	});
+	try {
+		const stub = await stubLangfuse();
+		const trace = await flushOne(stub.baseUrl);
+		// The trace reports what its spans carry.
+		assert.equal(trace.sessionId, "thread-session-1");
+		const spans = getSpans(stub.payloads[0]);
+		const root = rootSpan(spans);
+		assert.equal(getAttr(root, "langfuse.trace.metadata.sessionId"), "thread-session-1");
+		for (const span of [root, childSpanNamed(spans, "bash")]) {
+			assert.equal(getAttr(span, "langfuse.session.id"), "thread-session-1");
+			assert.equal(getAttr(span, "langfuse.trace.metadata.team"), "ops");
+			assert.equal(getAttr(span, "langfuse.user.id"), undefined);
+			assert.equal(getAttr(span, "langfuse.environment"), "test");
+		}
+	} finally {
+		setLangfuseHook(undefined);
+	}
+});
+
+test("a hook that throws leaves the defaults and never breaks the trace", async () => {
+	setLangfuseHook({
+		attributes: () => {
+			throw new Error("boom");
+		},
+	});
+	try {
+		const stub = await stubLangfuse();
+		const trace = await flushOne(stub.baseUrl);
+		assert.equal(trace.sessionId, "session-1");
+		const tool = childSpanNamed(getSpans(stub.payloads[0]), "bash");
+		assert.equal(getAttr(tool, "langfuse.session.id"), "session-1");
+		assert.equal(getAttr(tool, "langfuse.user.id"), "api");
+	} finally {
+		setLangfuseHook(undefined);
+	}
+});
+
+test("loadLangfuseHook imports the named module, and falls back on a bad path or export", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lf-hook-"));
+	const good = join(dir, "hook.mjs");
+	writeFileSync(good, 'export function attributes() { return { "langfuse.session.id": "from-file" }; }\n');
+	const noExport = join(dir, "empty.mjs");
+	writeFileSync(noExport, "export const nothing = 1;\n");
+	try {
+		await loadLangfuseHook(good);
+		let stub = await stubLangfuse();
+		assert.equal((await flushOne(stub.baseUrl)).sessionId, "from-file");
+
+		for (const path of [join(dir, "missing.mjs"), noExport]) {
+			await loadLangfuseHook(path); // logs a warning, clears the previous hook
+			stub = await stubLangfuse();
+			assert.equal((await flushOne(stub.baseUrl)).sessionId, "session-1");
+		}
+
+		await loadLangfuseHook(undefined); // unset: defaults, no warning
+		stub = await stubLangfuse();
+		assert.equal((await flushOne(stub.baseUrl)).sessionId, "session-1");
+	} finally {
+		setLangfuseHook(undefined);
+	}
 });
 
 test("LANGFUSE_CAPTURE_IO=false drops payloads but keeps usage and cost", async () => {
