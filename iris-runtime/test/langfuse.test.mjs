@@ -262,6 +262,39 @@ test("chat messages are capped per message and windowed, so the list stays valid
 	assert.equal(window.at(-1).content, "99");
 });
 
+test("a user message loses its <dynamic_context> block (memory never leaves the host)", () => {
+	const prompt = "<dynamic_context>\n## Current Memory\nsecret memory note\n</dynamic_context>\n\n[2026-11-30 10:00] alice: plan Bali";
+	const chat = toChatMessage({ role: "user", content: [{ type: "text", text: prompt }] });
+	assert.equal(chat.content, "[2026-11-30 10:00] alice: plan Bali");
+	assert.ok(!chat.content.includes("secret memory"));
+});
+
+test("the chat list fits the field cap, and many tool calls share one message budget", () => {
+	const big = (i) => ({ role: "tool", tool_call_id: String(i), content: "x".repeat(1990) });
+	const window = chatWindow([{ role: "user", content: "start" }, ...Array.from({ length: 30 }, (_, i) => big(i))]);
+	assert.ok(JSON.stringify(window).length <= 20_000);
+	assert.equal(window[0].content, "start");
+	assert.equal(window.at(-1).tool_call_id, "29"); // newest kept, oldest middle ones dropped
+	const calls = Array.from({ length: 12 }, (_, i) => ({ type: "toolCall", id: `c${i}`, name: "bash", arguments: { command: "y".repeat(1900) } }));
+	const reply = toChatMessage({ role: "assistant", content: calls });
+	assert.equal(reply.tool_calls.length, 12);
+	assert.ok(JSON.stringify(reply).length < 5000, "a reply with many calls stays far under the 20,000 cap");
+});
+
+test("with payload capture off a hook never sees the user's message, and its values are capped", async () => {
+	let seen;
+	setLangfuseHook({ attributes: (start) => ((seen = start.input), { "langfuse.trace.metadata.note": "z".repeat(5000) }) });
+	try {
+		const stub = await stubLangfuse();
+		const trace = client(stub.baseUrl, { captureIo: false }).startTrace({ sessionId: "s", channelId: "SESSION-s", input: "private" });
+		await trace.flush();
+		assert.equal(seen, undefined);
+		assert.ok(getAttr(rootSpan(getSpans(stub.payloads[0])), "langfuse.trace.metadata.note").length < 2100);
+	} finally {
+		setLangfuseHook(undefined);
+	}
+});
+
 test("a generation with messages sends them as a chat array input; capture off drops it", async () => {
 	const messages = [toChatMessage({ role: "user", content: "plan Bali" })];
 	const output = toChatMessage({ role: "assistant", content: [{ type: "text", text: "Here you go" }] });

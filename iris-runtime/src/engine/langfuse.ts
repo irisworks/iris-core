@@ -21,6 +21,7 @@
 import { randomUUID } from "crypto";
 import { resolve } from "path";
 import { pathToFileURL } from "url";
+import { stripDynamicContext } from "./context.js";
 import * as log from "./log.js";
 
 const DEFAULT_BASE_URL = "https://cloud.langfuse.com";
@@ -127,18 +128,24 @@ function contentText(content: unknown): string {
 export function toChatMessage(message: unknown): ChatMessage | undefined {
 	try {
 		const m = message as { role?: string; content?: unknown; toolCallId?: string };
-		if (m?.role === "user") return { role: "user", content: clipText(contentText(m.content)) };
+		// The prompt's user message starts with a <dynamic_context> block (memory, user
+		// details, MCP status); only what the user wrote belongs in the trace.
+		if (m?.role === "user") return { role: "user", content: clipText(stripDynamicContext(contentText(m.content))) };
 		if (m?.role === "toolResult") {
 			return { role: "tool", tool_call_id: String(m.toolCallId ?? ""), content: clipText(contentText(m.content)) };
 		}
 		if (m?.role === "assistant") {
-			const calls = (Array.isArray(m.content) ? m.content : [])
-				.filter((part: { type?: string }) => part?.type === "toolCall")
-				.map((part: { id?: string; name?: string; arguments?: unknown }) => ({
+			const parts = (Array.isArray(m.content) ? m.content : []).filter((part: { type?: string }) => part?.type === "toolCall");
+			// The calls share one message budget, so a reply with many calls stays small.
+			const argsCap = Math.max(200, Math.floor(MAX_MESSAGE_CHARS / Math.max(parts.length, 1)));
+			const calls = parts.map((part: { id?: string; name?: string; arguments?: unknown }) => {
+				const args = JSON.stringify(part.arguments ?? {});
+				return {
 					id: String(part.id ?? ""),
 					type: "function" as const,
-					function: { name: String(part.name ?? ""), arguments: clipText(JSON.stringify(part.arguments ?? {})) },
-				}));
+					function: { name: String(part.name ?? ""), arguments: args.length > argsCap ? `${args.slice(0, argsCap)}… (truncated)` : args },
+				};
+			});
 			const chat: ChatMessage = { role: "assistant", content: clipText(contentText(m.content)) };
 			if (calls.length) chat.tool_calls = calls;
 			return chat;
@@ -149,10 +156,16 @@ export function toChatMessage(message: unknown): ChatMessage | undefined {
 	return undefined;
 }
 
-/** The first message (what started the turn) plus the latest ones, at most MAX_TURN_MESSAGES. */
+/**
+ * The first message (what started the turn) plus the latest ones: at most
+ * MAX_TURN_MESSAGES, and shrunk from the oldest middle message until the
+ * serialized list fits MAX_FIELD_CHARS like every other payload field.
+ */
 export function chatWindow(messages: ChatMessage[]): ChatMessage[] {
-	if (messages.length <= MAX_TURN_MESSAGES) return messages;
-	return [messages[0], ...messages.slice(-(MAX_TURN_MESSAGES - 1))];
+	const window =
+		messages.length <= MAX_TURN_MESSAGES ? [...messages] : [messages[0], ...messages.slice(-(MAX_TURN_MESSAGES - 1))];
+	while (window.length > 2 && JSON.stringify(window).length > MAX_FIELD_CHARS) window.splice(1, 1);
+	return window;
 }
 
 export interface ToolRecord {
@@ -371,12 +384,15 @@ export function setLangfuseHook(next: LangfuseHook | undefined): void {
  * The defaults, adjusted by the hook if one is loaded. A hook that throws, or returns
  * a promise (it must be synchronous), falls back to the defaults with one warning.
  */
-function applyHook(start: TraceStart, defaults: Record<string, string>): Record<string, string> {
+function applyHook(start: TraceStart, defaults: Record<string, string>, captureIo: boolean): Record<string, string> {
 	if (!hook?.attributes) return defaults;
 	try {
 		// Copies, so a hook cannot change what the trace sends or the caller's objects.
+		// With payload capture off the hook never sees the user's message either, so it
+		// cannot route it around the capture switch.
 		const startCopy: TraceStart = {
 			...start,
+			input: captureIo ? start.input : undefined,
 			metadata: start.metadata ? { ...start.metadata } : undefined,
 			tags: start.tags ? [...start.tags] : undefined,
 		};
@@ -391,7 +407,7 @@ function applyHook(start: TraceStart, defaults: Record<string, string>): Record<
 		const merged = { ...defaults };
 		for (const [key, value] of Object.entries(out)) {
 			if (!HOOK_KEYS.has(key) && !key.startsWith(HOOK_METADATA_PREFIX)) continue;
-			if (typeof value === "string" && value.trim()) merged[key] = value;
+			if (typeof value === "string" && value.trim()) merged[key] = clipText(value);
 			else if (key !== "langfuse.session.id") delete merged[key];
 		}
 		return merged;
@@ -435,7 +451,7 @@ export class LangfuseTrace {
 		if (start.userId) defaults["langfuse.user.id"] = start.userId;
 		if (client.config.environment) defaults["langfuse.environment"] = client.config.environment;
 		if (client.config.release) defaults["langfuse.release"] = client.config.release;
-		const attrs = applyHook(start, defaults);
+		const attrs = applyHook(start, defaults, client.config.captureIo);
 		// What the spans carry is what the trace reports (log line, metadata), even when a hook changed it.
 		this.sessionId = attrs["langfuse.session.id"] ?? start.sessionId;
 		const tags = ["iris", ...(start.transportId ? [`transport:${start.transportId}`] : []), ...(start.tags ?? [])];

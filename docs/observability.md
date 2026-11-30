@@ -73,9 +73,12 @@ as a truncated JSON string rather than an object.
 Each generation's `input` is the run's messages before that call, in chat
 format: the user's message, earlier replies with their tool calls, and tool
 results. Its `output` is the reply with its tool calls. Each message is capped
-at 2,000 characters and at most 40 are sent (the first plus the latest), so
-Langfuse's session view can show the turn as a conversation. The system prompt,
-earlier turns and thinking are never sent. Token and cost figures still cover
+at 2,000 characters (a reply's tool-call arguments share that budget), and the
+list keeps the first message plus the latest ones, at most 40 and within the
+same 20,000-character cap as every other field, so Langfuse's session view can
+show the turn as a conversation. The system prompt, the per-turn
+`<dynamic_context>` block (memory, user details, MCP status), earlier turns and
+thinking are never sent. Token and cost figures still cover
 everything the model received, since they come from the provider's usage
 report.
 
@@ -147,9 +150,14 @@ or empty value removes that attribute, except `langfuse.session.id`, which
 always stays. The session id a hook sets is also the one the trace logs and
 records in its metadata, and a metadata key the hook sets replaces the value
 core would write. The hook receives copies, so it cannot change the trace's
-payload. If the module cannot be loaded, or `attributes` throws or returns a
-promise, tracing keeps the defaults and logs one warning; a hook can never fail
-a run.
+payload, and with `LANGFUSE_CAPTURE_IO=false` its `start` has no `input`.
+Values are capped at 2,000 characters. If the module cannot be loaded, or
+`attributes` throws or returns a promise, tracing keeps the defaults and logs
+one warning; a hook can never fail a run.
+
+A hook that changes `langfuse.session.id` also changes how traces are found: the
+`sessionId` that `POST /sessions/:id/message` returns is still the Iris session
+id, so a caller that looks traces up by it must apply the same rename.
 
 ## Failure behaviour
 
