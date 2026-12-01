@@ -44,7 +44,7 @@ import {
 } from "../transport/types.js";
 import { resolveChannelPath, type ChannelStore } from "./store.js";
 import { createIrisTools, createTaskToolsGetter, getTaskMaxMs, type UploadFn } from "./tools/index.js";
-import { formatTaskTrail, runIsolatedTask, splitTaskTrail, type TaskResult, type TaskRunnerOptions } from "./tools/task.js";
+import { formatTaskTrail, runIsolatedTask, splitTaskTrail, type TaskContext, type TaskResult, type TaskRunnerOptions } from "./tools/task.js";
 
 // Model is now configurable via getOrCreateRunner() — no longer hardcoded here.
 
@@ -834,12 +834,12 @@ function createRunner(
 		return auth?.auth.apiKey;
 	};
 
-	// The `task` tool's inner agent (issue #253) is seeded with the inherited
-	// constitution and the skills index only — no MEMORY.md, no channel/user
-	// lists. Recomputed on every call (cheap file reads) so a task always sees
+	// The `task` tool's inner agent (issue #253) is seeded with the skills index,
+	// plus the inherited constitution unless the caller asked for a "lean" task
+	// (#314) — never MEMORY.md or channel/user lists. Recomputed on every call (cheap file reads) so a task always sees
 	// the current constitution/skills, same as a normal turn does below.
-	const buildTaskSystemPrompt = (): string => {
-		const taskConstitution = loadConstitution(workspaceDir);
+	const buildTaskSystemPrompt = (context: TaskContext): string => {
+		const taskConstitution = context === "full" ? loadConstitution(workspaceDir) : "";
 		let taskSkills = loadIrisSkills(channelDir, workspacePath, workingDir);
 		// SESSION- channels are non-admin (thread mode) — no agent spawning allowed.
 		// A task's skills index must honor the same restriction as a normal turn's

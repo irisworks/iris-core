@@ -9,6 +9,9 @@
   that turn and saves personal facts there. Under `--sandbox=bwrap` only that
   user's directory is mounted, writable, for the turn. A message from a
   different user is queued for its own turn, not folded into the running one.
+- `task` tool takes optional `context: "lean"` (skills index only, no
+  constitution) and a `tools` allow-list, so cheap tasks skip the full system
+  prompt. `IRIS_TASK_CONTEXT=lean` makes lean the default; it stays `full`.
 
 ### Changed
 
