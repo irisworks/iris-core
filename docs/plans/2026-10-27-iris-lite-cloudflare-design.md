@@ -163,7 +163,7 @@ object.
 | `transports/slack` Socket Mode | Later: Slack Events API over HTTP |
 | `engine/api.ts` internal API | Same routes, implemented in the Worker (see below) |
 | `Executor` (host, docker, bwrap, firecracker) | Code sandbox by default; container sandbox optional |
-| `models.json` + `ModelRuntime` | `createAI` from `agents/models/pi-ai`, through AI Gateway |
+| `models.json` + `ModelRuntime` | `models.json`-shaped config in the workspace object; gateway lane via `createAI`, direct lane via pi-ai providers (see [Models](#models)) |
 | `mcp.json`, stdio and HTTP | HTTP (Streamable HTTP) only |
 | `langfuse.ts` (plain `fetch`, OTLP) | Same exporter; it has no Node dependencies |
 
@@ -321,10 +321,33 @@ Today's skills fall into four groups:
 
 | Group | Skills | In Lite |
 |---|---|---|
-| Host CLIs | azure, terraform, firecracker-agent, spawn-agent, upgrade-iris, serve-public, status, github | Not offered (need host binaries or `systemctl`). `github` could return with the optional sandbox. |
+| Host CLIs, replaceable by an API | github, azure, terraform | API-based rewrites (see below) |
+| Host CLIs tied to a VM | firecracker-agent, spawn-agent, upgrade-iris, serve-public, status | Not offered (need `systemctl` or a VM to manage) |
 | Shell scripts that call HTTP APIs | get-secret, set-secret, send-email, search-web, transcribe-audio, self-heal | Rewritten as instructions plus `run_code`, or replaced by built-in tools (secrets, schedule) |
 | Shell scripts that write files | schedule, store-file, mcp | Replaced by built-in tools on the workspace object |
 | Instructions only | self-extend | Works as is |
+
+**Host-CLI skills.** Two ways to bring `github`, `azure` and `terraform` back
+without a VM:
+
+1. **API-based skills (default).** The skill tells the agent to call the
+   vendor's REST API through `run_code`: ARM for Azure, the HCP Terraform API,
+   the GitHub REST API. The user's credential is a `proxyOnly` secret that the
+   outbound handler injects for the listed hosts, so the model never sees it.
+   Declares `requires: [code]`, so it works on a default deploy. No container
+   cost or cold start, and the host allowlist limits blast radius. Cost: each
+   skill is rewritten per API, and there are no local files, `git` or local
+   `terraform plan`; auth flows (service principals, OAuth) fall on the skill.
+2. **Container sandbox (opt-in).** A real shell with tools baked into an image
+   extending `cloudflare/sandbox`. Declares `requires: [shell]` and needs the
+   approval flow first. Existing CLI skills work nearly unchanged. Cost: the
+   Deploy button may not build the image (untested), usage billing, a cold
+   start per conversation, ephemeral disk unless snapshotted or on R2, keeping
+   the image in step with the `@cloudflare/sandbox` version, and users can't
+   add tools without editing the Dockerfile.
+
+Ship API-based versions first (`github`, then `azure` and `terraform`), then
+add the container for what APIs can't cover.
 
 Skills bundled with Lite ship in the Worker. Skills the user adds go to R2 (or
 the workspace object) and are listed together; on a name conflict the user's
@@ -474,8 +497,26 @@ agent reads are registered for redaction in tool output, as today
 ## Models
 
 `createAI` from `agents/models/pi-ai` sends model calls either to Workers AI
-or through **AI Gateway** to Anthropic or OpenAI. Through the gateway, no
-provider key lives in the Worker. The gateway uses either a key the user
+or through **AI Gateway**. It does not cover everything core supports today:
+gateway routing uses a closed host list (unknown hosts throw `AI Gateway has no
+provider for <host>`), and only `anthropic-messages`, `openai-completions` and
+`openai-responses` wires exist. (Checked against `cloudflare/agents` main; the
+pinned version may differ.)
+
+| Core provider | Through `createAI` |
+|---|---|
+| Anthropic, OpenAI, Mistral, DeepSeek | Works |
+| `azure-foundry` | Won't route: the Azure row matches `*.openai.azure.com`, not `*.cognitiveservices.azure.com` |
+| `amazon-bedrock` | Won't route: no `bedrock-converse-stream` wire; SigV4 unresolved |
+| `custom` (vLLM, Ollama, Kimi/Moonshot direct, OpenAI-compatible gateways such as Vercel AI Gateway or LiteLLM) | Won't route |
+
+So Lite keeps a `models.json`-shaped config in the workspace object and picks a
+lane by `baseUrl` host: hosts on the gateway list go through `createAI`;
+everything else goes direct via pi-ai providers, with the key from the
+encrypted secrets. Bedrock needs a spike in workerd (Converse wire plus SigV4,
+or Bedrock API keys).
+
+Through the gateway, no provider key lives in the Worker. The gateway uses either a key the user
 stores in AI Gateway ("bring your own key") or Cloudflare's Unified Billing
 (prepaid credits, 5% fee).
 
@@ -607,13 +648,16 @@ Blocking:
 2. **The five missing gateway routes.** Confirm Lite implements them, and
    whether core gets the same change first.
 
+3. **Foundry and Bedrock parity.** Direct-lane support for `azure-foundry`
+   and `amazon-bedrock`, including a Bedrock spike in workerd.
+
 Non-blocking:
 
-3. Tool-round default (proposed 50) and whether to add a per-run cost
+4. Tool-round default (proposed 50) and whether to add a per-run cost
    ceiling.
-4. Whether Lite should share code with core through a published package now,
+5. Whether Lite should share code with core through a published package now,
    or copy first (proposed: copy first).
-5. Whether to bump `iris-runtime` to Pi 1.4. It is not needed for Lite,
+6. Whether to bump `iris-runtime` to Pi 1.4. It is not needed for Lite,
    because the engines differ anyway, but it would align the model and
    provider layer (`pi-ai`).
 
