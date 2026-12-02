@@ -7,7 +7,31 @@ import * as log from "../log.js";
 const taskSchema = Type.Object({
 	label: Type.String({ description: "Brief description of this task (shown to user)" }),
 	prompt: Type.String({ description: "The instructions for the isolated sub-agent to carry out" }),
+	context: Type.Optional(
+		Type.Union([Type.Literal("full"), Type.Literal("lean")], {
+			description:
+				'"full" (default unless configured otherwise): the task gets the workspace constitution and skills index. ' +
+				'"lean": skills index only, no constitution — cheaper, for tasks that just run commands and summarise.',
+		}),
+	),
+	tools: Type.Optional(
+		Type.Array(Type.String(), {
+			description:
+				'Allow-list of tool names the task may use (e.g. ["bash", "read"]). Omit for every tool, MCP tools included.',
+		}),
+	),
 });
+
+/** How much of the caller's system prompt a task carries (#314). */
+export type TaskContext = "full" | "lean";
+
+/** Per-run narrowing of a task's prompt and tools (#314). */
+export interface TaskScope {
+	/** Defaults to IRIS_TASK_CONTEXT (itself defaulting to "full"). */
+	context?: TaskContext;
+	/** Tool names the inner agent gets; omitted or empty means every tool. */
+	tools?: string[];
+}
 
 /**
  * Everything the `task` tool needs to spin up its own fresh-context inner
@@ -24,9 +48,10 @@ export interface TaskRunnerOptions {
 	 * sees whatever MCP tools are currently connected, the same as a normal turn's per-turn
 	 * `agent.state.tools = [...tools, ...mcpManager.getTools()]` merge in agent.ts's run(). */
 	getTools: () => AgentTool<any>[];
-	/** Constitution + skills index, no MEMORY.md, no channel/user lists. Recomputed
-	 * per call (cheap file reads) so a task always sees current skills/constitution. */
-	buildSystemPrompt: () => string;
+	/** Skills index, plus the constitution when context is "full"; never MEMORY.md or
+	 * channel/user lists. Recomputed per call (cheap file reads) so a task always sees
+	 * current skills/constitution. */
+	buildSystemPrompt: (context: TaskContext) => string;
 	/** Hard ceiling on the inner run, ms. Defaults to IRIS_TASK_MAX_MS (300000). */
 	maxMs?: number;
 	/** Mandatory as of pi-agent-core 0.84 (Agent no longer defaults this itself).
@@ -43,6 +68,10 @@ export function isTasksEnabled(): boolean {
 export function getTaskMaxMs(): number {
 	const raw = Number(process.env.IRIS_TASK_MAX_MS);
 	return Number.isFinite(raw) && raw > 0 ? raw : 300000;
+}
+
+export function getTaskContext(): TaskContext {
+	return process.env.IRIS_TASK_CONTEXT === "lean" ? "lean" : "full";
 }
 
 export function getTaskMaxConcurrent(): number {
@@ -134,6 +163,7 @@ export async function runIsolatedTask(
 	prompt: string,
 	label: string,
 	signal?: AbortSignal,
+	scope: TaskScope = {},
 ): Promise<TaskResult> {
 	const maxConcurrent = getTaskMaxConcurrent();
 	if (activeTaskCount >= maxConcurrent) {
@@ -143,7 +173,7 @@ export async function runIsolatedTask(
 	}
 	activeTaskCount++;
 	try {
-		return await runIsolatedTaskInner(options, prompt, label, signal);
+		return await runIsolatedTaskInner(options, prompt, label, signal, scope);
 	} finally {
 		activeTaskCount--;
 	}
@@ -153,17 +183,20 @@ async function runIsolatedTaskInner(
 	options: TaskRunnerOptions,
 	prompt: string,
 	label: string,
-	signal?: AbortSignal,
+	signal: AbortSignal | undefined,
+	scope: TaskScope,
 ): Promise<TaskResult> {
 	const taskId = `task-${randomUUID()}`;
-	const systemPrompt = options.buildSystemPrompt();
+	const context = scope.context ?? getTaskContext();
+	const tools = selectTools(options.getTools(), scope.tools);
+	const systemPrompt = options.buildSystemPrompt(context);
 
 	const innerAgent = new Agent({
 		initialState: {
 			systemPrompt,
 			model: options.model,
 			thinkingLevel: "off",
-			tools: options.getTools(),
+			tools,
 		},
 		convertToLlm: options.convertToLlm,
 		getApiKey: options.getApiKey,
@@ -202,7 +235,7 @@ async function runIsolatedTaskInner(
 	});
 
 	const maxMs = options.maxMs ?? getTaskMaxMs();
-	log.logInfo(`[${taskId}] Starting task: ${label}`);
+	log.logInfo(`[${taskId}] Starting task: ${label} (context=${context}, tools=${tools.map((t) => t.name).join(",")})`);
 
 	let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
 	const timeout = new Promise<never>((_, reject) => {
@@ -264,6 +297,19 @@ async function runIsolatedTaskInner(
 	return { text: finalText.trim() || "(task completed with no output)", ran };
 }
 
+/** Narrow a task's tools to an allow-list. An unknown name fails the call
+ * rather than silently running with fewer tools than the caller asked for. */
+function selectTools(all: AgentTool<any>[], allow: string[] | undefined): AgentTool<any>[] {
+	if (!allow || allow.length === 0) return all;
+	const available = new Set(all.map((t) => t.name));
+	const unknown = allow.filter((name) => !available.has(name));
+	if (unknown.length > 0) {
+		throw new Error(`task failed: unknown tool(s) ${unknown.join(", ")} — available: ${[...available].join(", ")}`);
+	}
+	const wanted = new Set(allow);
+	return all.filter((t) => wanted.has(t.name));
+}
+
 /** A failed task's error message still carries what it ran before failing. */
 function withTrail(message: string, ran: string[]): string {
 	const trail = formatTaskTrail(ran);
@@ -279,14 +325,15 @@ export function createTaskTool(options: TaskRunnerOptions): AgentTool<typeof tas
 			"Use this for noisy multi-step investigation (log digging, terraform plan, diagnostics) that " +
 			"would otherwise permanently bloat this channel's context — every intermediate tool call and " +
 			"reasoning turn inside the task is discarded; only the final text comes back, plus a one-line " +
-			"record of each state-changing tool call (bash/edit/write/MCP) it made, which is also posted to the channel.",
+			"record of each state-changing tool call (bash/edit/write/MCP) it made, which is also posted to the channel. " +
+			'Pass context: "lean" and a tools allow-list for tasks that only run commands and summarise, to keep them cheap.',
 		parameters: taskSchema,
 		execute: async (
 			_toolCallId: string,
-			{ label, prompt }: { label: string; prompt: string },
+			{ label, prompt, context, tools }: { label: string; prompt: string; context?: TaskContext; tools?: string[] },
 			signal?: AbortSignal,
 		) => {
-			const { text, ran } = await runIsolatedTask(options, prompt, label, signal);
+			const { text, ran } = await runIsolatedTask(options, prompt, label, signal, { context, tools });
 			// The trail rides along in the result so the calling agent knows what
 			// ran; agent.ts posts details.ran into the channel as a visible record.
 			const trail = formatTaskTrail(ran);
