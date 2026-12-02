@@ -32,7 +32,7 @@ export interface TaskScope {
 	context?: TaskContext;
 	/** Tool names the inner agent gets; omitted or empty means every tool. */
 	tools?: string[];
-	/** The calling `task` tool call, passed on to `onModelCalls` so the caller can nest the task's model calls
+	/** The calling `task` tool call, passed on to `onTaskRun` so the caller can nest everything the task did
 	 * under that tool call in its trace (#316). Absent for scheduled `--as-task` runs. */
 	toolCallId?: string;
 }
@@ -58,11 +58,12 @@ export interface TaskRunnerOptions {
 	buildSystemPrompt: (context: TaskContext) => string;
 	/** Hard ceiling on the inner run, ms. Defaults to IRIS_TASK_MAX_MS (300000). */
 	maxMs?: number;
-	/** Called once when a task's inner run ends, however it ends (done, failed, timed out, aborted), with every
-	 * model call it made and their summed usage (#316). The caller decides what to do with them (agent.ts adds
-	 * them to its run totals and trace); the task itself writes nothing into the outer run. Not called when
-	 * the task made no model call. Errors thrown from here are swallowed: accounting never fails a task. */
-	onModelCalls?: (calls: TaskCall[], usage: RunUsage, toolCallId?: string) => void;
+	/** Called once when a task's inner run ends, however it ends (done, failed, timed out, aborted), with
+	 * everything it did (#316): every model call with its usage, every tool call, and the calling tool call id.
+	 * The caller decides what to do with it (agent.ts adds the usage to its run totals and records all of it in
+	 * its trace); the task itself writes nothing into the outer run. Not called when the task did nothing.
+	 * Errors thrown from here are swallowed: accounting never fails a task. */
+	onTaskRun?: (run: TaskRun) => void;
 	/** Mandatory as of pi-agent-core 0.84 (Agent no longer defaults this itself).
 	 * Production callers (agent.ts) pass the same ModelRuntime-backed streamFn
 	 * their own outer Agent uses; unit tests pass a scripted/fake one to drive
@@ -153,9 +154,10 @@ export interface TaskResult {
 	text: string;
 	/** One line per non-read-only inner tool call, in start order; failed calls prefixed "✗ ". */
 	ran: string[];
-	/** One entry per inner model call, in order (#316). Also given to `onModelCalls`, which is how a caller
+	/** Every inner model call and tool call, in order (#316). Also given to `onTaskRun`, which is how a caller
 	 * records them (that path covers failed and timed-out tasks too). */
 	calls: TaskCall[];
+	toolCalls: TaskToolCall[];
 	/** Sum of every inner call's usage. */
 	usage: RunUsage;
 }
@@ -171,6 +173,36 @@ export interface TaskCall {
 	usage?: RunUsage;
 	/** Set when the provider call failed (429, overloaded, aborted), so a trace can show it as an error. */
 	errorMessage?: string;
+}
+
+/** One inner tool call of a task (#316), every tool included (the visible trail leaves out read-only ones). */
+export interface TaskToolCall {
+	name: string;
+	startTime: Date;
+	endTime: Date;
+	input: unknown;
+	output: string;
+	isError: boolean;
+}
+
+/** Everything a task did, handed to `onTaskRun` when its inner run ends. */
+export interface TaskRun {
+	calls: TaskCall[];
+	toolCalls: TaskToolCall[];
+	usage: RunUsage;
+	/** The calling `task` tool call; absent for scheduled `--as-task` runs. */
+	toolCallId?: string;
+}
+
+/** A call's output for the trace: its text, or, for a turn that only asked for tools, the tool calls it asked for. */
+function callOutput(content: Array<{ type: string; text?: string; name?: string; arguments?: unknown }>): string {
+	const text = content
+		.filter((part) => part.type === "text" && part.text)
+		.map((part) => part.text as string)
+		.join("\n");
+	if (text) return text;
+	const asked = content.filter((part) => part.type === "toolCall").map((part) => ({ name: part.name, arguments: part.arguments }));
+	return asked.length > 0 ? JSON.stringify(asked) : "";
 }
 
 export function emptyUsage(): RunUsage {
@@ -256,6 +288,7 @@ async function runIsolatedTaskInner(
 	const ran: string[] = [];
 	// Inner model calls (#316): collected here and handed back in the result, never recorded from in here.
 	const calls: TaskCall[] = [];
+	const toolCalls: TaskToolCall[] = [];
 	const usage = emptyUsage();
 	let generationStart: Date | undefined;
 	innerAgent.subscribe((event: AgentEvent) => {
@@ -267,17 +300,14 @@ async function runIsolatedTaskInner(
 					model?: string | { id?: string };
 					usage?: RunUsage;
 					errorMessage?: string;
-					content?: Array<{ type: string; text?: string }>;
+					content?: Array<{ type: string; text?: string; name?: string; arguments?: unknown }>;
 				};
 				calls.push({
 					model: typeof m.model === "string" ? m.model : (m.model?.id ?? options.model.id),
 					startTime: generationStart ?? new Date(),
 					endTime: new Date(),
 					input: { context, systemPromptChars: systemPrompt.length, tools: tools.map((t) => t.name) },
-					output: (m.content ?? [])
-						.filter((part) => part.type === "text" && part.text)
-						.map((part) => part.text as string)
-						.join("\n"),
+					output: callOutput(m.content ?? []),
 					usage: m.usage,
 					errorMessage: m.errorMessage,
 				});
@@ -297,6 +327,14 @@ async function runIsolatedTaskInner(
 			pendingTools.delete(event.toolCallId);
 			const durationMs = pending ? Date.now() - pending.startTime : 0;
 			const resultStr = extractToolResultText(event.result);
+			toolCalls.push({
+				name: event.toolName,
+				startTime: new Date(pending?.startTime ?? Date.now() - durationMs),
+				endTime: new Date(),
+				input: pending?.args,
+				output: resultStr,
+				isError: event.isError,
+			});
 			if (event.isError && pending?.ranIndex !== undefined) {
 				ran[pending.ranIndex] = `✗ ${ran[pending.ranIndex]}`;
 			}
@@ -338,9 +376,9 @@ async function runIsolatedTaskInner(
 		clearTimeout(timeoutHandle);
 		signal?.removeEventListener("abort", onAbort);
 		// however the run ended: a failed or timed-out task spent tokens too (#316)
-		if (calls.length > 0) {
+		if (calls.length > 0 || toolCalls.length > 0) {
 			try {
-				options.onModelCalls?.(calls, usage, scope.toolCallId);
+				options.onTaskRun?.({ calls, toolCalls, usage, toolCallId: scope.toolCallId });
 			} catch {
 				// accounting must never fail a task
 			}
@@ -376,7 +414,7 @@ async function runIsolatedTaskInner(
 		: "";
 
 	log.logInfo(`[${taskId}] Task complete: ${label}`);
-	return { text: finalText.trim() || "(task completed with no output)", ran, calls, usage };
+	return { text: finalText.trim() || "(task completed with no output)", ran, calls, toolCalls, usage };
 }
 
 /** Narrow a task's tools to an allow-list. An unknown name fails the call

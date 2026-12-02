@@ -680,10 +680,10 @@ test("runIsolatedTask: returns one call per inner model call and their summed us
 	assert.equal(result.usage.cost.total, 1.5);
 });
 
-test("onModelCalls: called once with the calls and summed usage when a task finishes (#316)", async () => {
+test("onTaskRun: called once with the calls and summed usage when a task finishes (#316)", async () => {
 	const got = [];
 	const streamFn = scriptedStreamFn([{ ...finalTextTurn("OK"), usage: usageOf(50, 5, 0.25) }]);
-	await runIsolatedTask(fakeTaskOptions({ getTools: () => [], streamFn, onModelCalls: (calls, usage) => got.push({ calls, usage }) }), "p", "l");
+	await runIsolatedTask(fakeTaskOptions({ getTools: () => [], streamFn, onTaskRun: ({ calls, usage }) => got.push({ calls, usage }) }), "p", "l");
 	assert.equal(got.length, 1);
 	assert.equal(got[0].calls.length, 1);
 	assert.equal(got[0].calls[0].input.context, "full");
@@ -691,7 +691,7 @@ test("onModelCalls: called once with the calls and summed usage when a task fini
 	assert.equal(got[0].usage.cost.total, 0.25);
 });
 
-test("onModelCalls: a failed task still reports the calls it made before failing (#316)", async () => {
+test("onTaskRun: a failed task still reports the calls it made before failing (#316)", async () => {
 	const got = [];
 	let turn = 0;
 	const streamFn = async (...args) => {
@@ -699,7 +699,7 @@ test("onModelCalls: a failed task still reports the calls it made before failing
 		throw new Error("model down");
 	};
 	await assert.rejects(
-		() => runIsolatedTask(fakeTaskOptions({ getTools: () => [namedTool("read")], streamFn, onModelCalls: (calls, usage) => got.push({ calls, usage }) }), "p", "l"),
+		() => runIsolatedTask(fakeTaskOptions({ getTools: () => [namedTool("read")], streamFn, onTaskRun: ({ calls, usage }) => got.push({ calls, usage }) }), "p", "l"),
 		/task failed/,
 	);
 	assert.equal(got.length, 1);
@@ -709,13 +709,13 @@ test("onModelCalls: a failed task still reports the calls it made before failing
 	assert.equal(got[0].usage.input, 100);
 });
 
-test("onModelCalls: not called when the task made no model call, and a throwing callback does not fail the task (#316)", async () => {
+test("onTaskRun: not called when the task made no model call, and a throwing callback does not fail the task (#316)", async () => {
 	let called = 0;
 	const hanging = () => new Promise(() => {});
-	await assert.rejects(() => runIsolatedTask(fakeTaskOptions({ getTools: () => [], streamFn: hanging, maxMs: 50, onModelCalls: () => called++ }), "p", "l"), /exceeded/);
+	await assert.rejects(() => runIsolatedTask(fakeTaskOptions({ getTools: () => [], streamFn: hanging, maxMs: 50, onTaskRun: () => called++ }), "p", "l"), /exceeded/);
 	assert.equal(called, 0);
 	const streamFn = scriptedStreamFn([{ ...finalTextTurn("fine"), usage: usageOf(1, 1, 0.1) }]);
-	const result = await runIsolatedTask(fakeTaskOptions({ getTools: () => [], streamFn, onModelCalls: () => { throw new Error("boom"); } }), "p", "l");
+	const result = await runIsolatedTask(fakeTaskOptions({ getTools: () => [], streamFn, onTaskRun: () => { throw new Error("boom"); } }), "p", "l");
 	assert.equal(result.text, "fine");
 });
 
@@ -727,7 +727,7 @@ test("runIsolatedTask: usage without a cost block is counted, not a crash; a pro
 	assert.equal(result.calls[0].errorMessage, "overloaded");
 });
 
-test("onModelCalls: gets the calling tool call id, so the caller can nest the calls under it (#316)", async () => {
+test("onTaskRun: gets the calling tool call id, so the caller can nest the calls under it (#316)", async () => {
 	process.env.IRIS_TASKS_ENABLED = "true";
 	try {
 		const ids = [];
@@ -735,13 +735,13 @@ test("onModelCalls: gets the calling tool call id, so the caller can nest the ca
 		const tools = createIrisTools(fakeExecutor(), {
 			supportsImageInput: false,
 			workspaceDir: "/tmp",
-			task: fakeTaskOptions({ streamFn, onModelCalls: (_calls, _usage, toolCallId) => ids.push(toolCallId) }),
+			task: fakeTaskOptions({ streamFn, onTaskRun: ({ toolCallId }) => ids.push(toolCallId) }),
 		});
 		await tools.find((t) => t.name === "task").execute("tool-call-42", { label: "l", prompt: "p" });
 		assert.deepEqual(ids, ["tool-call-42"]);
 		// a scheduled run has no tool call
 		await runIsolatedTask(
-			fakeTaskOptions({ getTools: () => [], streamFn: scriptedStreamFn([{ ...finalTextTurn("OK"), usage: usageOf(1, 1, 0.1) }]), onModelCalls: (_c, _u, id) => ids.push(id) }),
+			fakeTaskOptions({ getTools: () => [], streamFn: scriptedStreamFn([{ ...finalTextTurn("OK"), usage: usageOf(1, 1, 0.1) }]), onTaskRun: ({ toolCallId: id }) => ids.push(id) }),
 			"p",
 			"l",
 		);
@@ -749,4 +749,35 @@ test("onModelCalls: gets the calling tool call id, so the caller can nest the ca
 	} finally {
 		delete process.env.IRIS_TASKS_ENABLED;
 	}
+});
+
+test("onTaskRun: reports every inner tool call with its arguments, result and error flag, read-only ones included (#316)", async () => {
+	let run;
+	const streamFn = scriptedStreamFn([multiToolCallTurn([["bash", { command: "ls" }], ["read", { path: "/etc/foo" }]]), finalTextTurn("done")]);
+	const tools = [namedTool("bash", { fail: true }), namedTool("read")];
+	const result = await runIsolatedTask(fakeTaskOptions({ getTools: () => tools, streamFn, onTaskRun: (r) => { run = r; } }), "go", "go");
+	assert.deepEqual(run.toolCalls.map((t) => t.name).sort(), ["bash", "read"]);
+	const bash = run.toolCalls.find((t) => t.name === "bash");
+	assert.deepEqual(bash.input, { command: "ls" });
+	assert.equal(bash.isError, true);
+	assert.match(bash.output, /bash failed/);
+	const read = run.toolCalls.find((t) => t.name === "read");
+	assert.equal(read.isError, false);
+	assert.equal(read.output, "ok");
+	assert.ok(read.startTime <= read.endTime);
+	assert.equal(result.toolCalls.length, 2);
+	// a turn that only asked for tools shows what it asked for, not an empty output
+	assert.match(run.calls[0].output, /"name":"bash"/);
+	assert.equal(run.calls[1].output, "done");
+});
+
+test("onTaskRun: a task that fails still reports the tool calls it made (#316)", async () => {
+	let run;
+	let turn = 0;
+	const streamFn = async (...args) => {
+		if (turn++ === 0) return scriptedStreamFn([toolCallTurn("write", { path: "/etc/x", content: "y" })])(...args);
+		throw new Error("model down");
+	};
+	await assert.rejects(() => runIsolatedTask(fakeTaskOptions({ getTools: () => [namedTool("write")], streamFn, onTaskRun: (r) => { run = r; } }), "go", "go"), /task failed/);
+	assert.deepEqual(run.toolCalls.map((t) => t.name), ["write"]);
 });

@@ -152,6 +152,8 @@ test("a generation with a parentSpanKey nests under the tool span recorded with 
 	trace.recordTool({ name: "task", spanKey: "call-1", startTime: t, endTime: t });
 	trace.recordGeneration({ name: "llm-call", startTime: t, endTime: t, output: "y", usage });
 	trace.recordTool({ name: "bash", startTime: t, endTime: t });
+	// a tool the task ran inside its isolated run nests the same way
+	trace.recordTool({ name: "read", startTime: t, endTime: t, parentSpanKey: "call-1" });
 	trace.end({ output: "done" });
 	await trace.flush();
 
@@ -163,6 +165,7 @@ test("a generation with a parentSpanKey nests under the tool span recorded with 
 	assert.equal(taskSpan.parentSpanId, root.spanId);
 	assert.equal(childSpanNamed(spans, "llm-call").parentSpanId, root.spanId, "a call without a key stays under the root");
 	assert.equal(childSpanNamed(spans, "bash").parentSpanId, root.spanId);
+	assert.equal(childSpanNamed(spans, "read").parentSpanId, taskSpan.spanId, "an inner tool call nests under the task span");
 	assert.equal(new Set(spans.map((x) => x.spanId)).size, spans.length, "every span id is unique");
 });
 

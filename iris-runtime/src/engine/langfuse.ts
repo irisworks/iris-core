@@ -82,6 +82,8 @@ export interface ToolRecord {
 	name: string;
 	/** A key (the tool call id) that other records can name as their `parentSpanKey` to nest under this span. */
 	spanKey?: string;
+	/** Nest this tool span under the tool span recorded with the same `spanKey` (a tool a task ran inside its isolated run). */
+	parentSpanKey?: string;
 	startTime: Date;
 	endTime: Date;
 	input?: unknown;
@@ -318,7 +320,7 @@ export class LangfuseTrace {
 			if (ioOutput) attrs.push(ioOutput);
 			if (this.client.config.environment) attrs.push(strAttr("langfuse.environment", this.client.config.environment));
 
-			this.pushChild(record.name, record.startTime, record.endTime, attrs, record.spanKey);
+			this.pushChild(record.name, record.startTime, record.endTime, attrs, record.spanKey, record.parentSpanKey);
 		} catch {
 			// Tracing must never break a run.
 		}

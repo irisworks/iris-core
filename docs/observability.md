@@ -59,8 +59,15 @@ Inside the trace:
   isolated run, nested under that task's `TOOL` observation, with the same usage
   and cost, so the trace and session totals include task spend. Its `input` is only a short descriptor: the `context`
   (`full` or `lean`), the system prompt's size in characters, and the tool
-  names. A task that fails or times out is recorded too, with the failing call
-  at `ERROR` level. Scheduled `--as-task` runs are not recorded yet.
+  names. A turn that only asked for tools has the tool calls it asked for as
+  its output. A task that fails or times out is recorded too, with the failing
+  call at `ERROR` level.
+- a **`TOOL` observation** per tool call the task ran inside its isolated run
+  (bash, read, edit, MCP tools, and so on), nested under the same task
+  observation, with its arguments, result, timing, and `ERROR` level when the
+  call failed. Read-only calls are included.
+
+Scheduled `--as-task` runs are not recorded yet.
 
 Input/output fields are capped at 20,000 characters. Structured payloads (tool
 arguments) are measured by their serialized size and, when oversized, recorded

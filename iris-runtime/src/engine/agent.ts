@@ -909,12 +909,13 @@ Each built-in tool requires a "label" parameter (shown to user).
 		convertToLlm,
 		buildSystemPrompt: buildTaskSystemPrompt,
 		streamFn: runnerStreamFn,
-		// A task's own model calls (#316): its tokens and cost belong to this run's totals, and each call is
-		// a generation in the trace. The task only reports them (when it ends, however it ends); this run records them.
-		onModelCalls: (calls, usage, toolCallId) => {
+		// Everything a task did (#316): its tokens and cost belong to this run's totals, and its model calls and
+		// tool calls go in the trace, nested under the `task` tool span (recorded with the same key when the tool
+		// call ends). The task only reports them, when it ends however it ends; this run records them.
+		onTaskRun: ({ calls, toolCalls, usage, toolCallId }) => {
 			addUsage(runState.totalUsage, usage);
-			// nested under the `task` tool span (recorded with the same key when the tool call ends)
 			for (const call of calls) runState.trace?.recordGeneration({ name: "task-llm-call", parentSpanKey: toolCallId, ...call });
+			for (const tool of toolCalls) runState.trace?.recordTool({ ...tool, parentSpanKey: toolCallId });
 		},
 		// Mirrors the outer agent's per-turn MCP merge below (agent.state.tools =
 		// [...tools, ...mcpManager.getTools()]) so a task sees the same MCP tools
