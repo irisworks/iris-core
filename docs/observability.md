@@ -56,8 +56,8 @@ Inside the trace:
 - a **`TOOL` observation** per tool call, named after the tool, with its
   arguments, result, timing, and `ERROR` level when the call failed
 - a **`task-llm-call` generation** per model call a `task` made inside its
-  isolated run, with the same usage and cost, so the trace and session totals
-  include task spend. Its `input` is only a short descriptor: the `context`
+  isolated run, nested under that task's `TOOL` observation, with the same usage
+  and cost, so the trace and session totals include task spend. Its `input` is only a short descriptor: the `context`
   (`full` or `lean`), the system prompt's size in characters, and the tool
   names. A task that fails or times out is recorded too, with the failing call
   at `ERROR` level. Scheduled `--as-task` runs are not recorded yet.

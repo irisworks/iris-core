@@ -726,3 +726,27 @@ test("runIsolatedTask: usage without a cost block is counted, not a crash; a pro
 	assert.equal(result.usage.cost.total, 0);
 	assert.equal(result.calls[0].errorMessage, "overloaded");
 });
+
+test("onModelCalls: gets the calling tool call id, so the caller can nest the calls under it (#316)", async () => {
+	process.env.IRIS_TASKS_ENABLED = "true";
+	try {
+		const ids = [];
+		const streamFn = scriptedStreamFn([{ ...finalTextTurn("OK"), usage: usageOf(1, 1, 0.1) }]);
+		const tools = createIrisTools(fakeExecutor(), {
+			supportsImageInput: false,
+			workspaceDir: "/tmp",
+			task: fakeTaskOptions({ streamFn, onModelCalls: (_calls, _usage, toolCallId) => ids.push(toolCallId) }),
+		});
+		await tools.find((t) => t.name === "task").execute("tool-call-42", { label: "l", prompt: "p" });
+		assert.deepEqual(ids, ["tool-call-42"]);
+		// a scheduled run has no tool call
+		await runIsolatedTask(
+			fakeTaskOptions({ getTools: () => [], streamFn: scriptedStreamFn([{ ...finalTextTurn("OK"), usage: usageOf(1, 1, 0.1) }]), onModelCalls: (_c, _u, id) => ids.push(id) }),
+			"p",
+			"l",
+		);
+		assert.deepEqual(ids, ["tool-call-42", undefined]);
+	} finally {
+		delete process.env.IRIS_TASKS_ENABLED;
+	}
+});

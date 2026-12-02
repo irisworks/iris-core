@@ -32,6 +32,9 @@ export interface TaskScope {
 	context?: TaskContext;
 	/** Tool names the inner agent gets; omitted or empty means every tool. */
 	tools?: string[];
+	/** The calling `task` tool call, passed on to `onModelCalls` so the caller can nest the task's model calls
+	 * under that tool call in its trace (#316). Absent for scheduled `--as-task` runs. */
+	toolCallId?: string;
 }
 
 /**
@@ -59,7 +62,7 @@ export interface TaskRunnerOptions {
 	 * model call it made and their summed usage (#316). The caller decides what to do with them (agent.ts adds
 	 * them to its run totals and trace); the task itself writes nothing into the outer run. Not called when
 	 * the task made no model call. Errors thrown from here are swallowed: accounting never fails a task. */
-	onModelCalls?: (calls: TaskCall[], usage: RunUsage) => void;
+	onModelCalls?: (calls: TaskCall[], usage: RunUsage, toolCallId?: string) => void;
 	/** Mandatory as of pi-agent-core 0.84 (Agent no longer defaults this itself).
 	 * Production callers (agent.ts) pass the same ModelRuntime-backed streamFn
 	 * their own outer Agent uses; unit tests pass a scripted/fake one to drive
@@ -337,7 +340,7 @@ async function runIsolatedTaskInner(
 		// however the run ended: a failed or timed-out task spent tokens too (#316)
 		if (calls.length > 0) {
 			try {
-				options.onModelCalls?.(calls, usage);
+				options.onModelCalls?.(calls, usage, scope.toolCallId);
 			} catch {
 				// accounting must never fail a task
 			}
@@ -408,11 +411,11 @@ export function createTaskTool(options: TaskRunnerOptions): AgentTool<typeof tas
 			'Pass context: "lean" and a tools allow-list for tasks that only run commands and summarise, to keep them cheap.',
 		parameters: taskSchema,
 		execute: async (
-			_toolCallId: string,
+			toolCallId: string,
 			{ label, prompt, context, tools }: { label: string; prompt: string; context?: TaskContext; tools?: string[] },
 			signal?: AbortSignal,
 		) => {
-			const { text, ran } = await runIsolatedTask(options, prompt, label, signal, { context, tools });
+			const { text, ran } = await runIsolatedTask(options, prompt, label, signal, { context, tools, toolCallId });
 			// The trail rides along in the result so the calling agent knows what
 			// ran; agent.ts posts details.ran into the channel as a visible record.
 			const trail = formatTaskTrail(ran);

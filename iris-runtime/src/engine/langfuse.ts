@@ -18,7 +18,7 @@
  * endpoint (/api/public/ingestion) is intentionally avoided.
  */
 
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import * as log from "./log.js";
 
 const DEFAULT_BASE_URL = "https://cloud.langfuse.com";
@@ -74,10 +74,14 @@ export interface GenerationRecord {
 	output?: unknown;
 	usage?: RunUsage;
 	errorMessage?: string;
+	/** Nest this generation under the tool span recorded with the same `spanKey` (a task's own model calls). */
+	parentSpanKey?: string;
 }
 
 export interface ToolRecord {
 	name: string;
+	/** A key (the tool call id) that other records can name as their `parentSpanKey` to nest under this span. */
+	spanKey?: string;
 	startTime: Date;
 	endTime: Date;
 	input?: unknown;
@@ -296,7 +300,7 @@ export class LangfuseTrace {
 			if (record.errorMessage) attrs.push(strAttr("langfuse.observation.status_message", record.errorMessage));
 			if (this.client.config.environment) attrs.push(strAttr("langfuse.environment", this.client.config.environment));
 
-			this.pushChild(record.name ?? "llm-call", record.startTime, record.endTime, attrs);
+			this.pushChild(record.name ?? "llm-call", record.startTime, record.endTime, attrs, undefined, record.parentSpanKey);
 		} catch {
 			// Tracing must never break a run.
 		}
@@ -314,7 +318,7 @@ export class LangfuseTrace {
 			if (ioOutput) attrs.push(ioOutput);
 			if (this.client.config.environment) attrs.push(strAttr("langfuse.environment", this.client.config.environment));
 
-			this.pushChild(record.name, record.startTime, record.endTime, attrs);
+			this.pushChild(record.name, record.startTime, record.endTime, attrs, record.spanKey);
 		} catch {
 			// Tracing must never break a run.
 		}
@@ -401,11 +405,16 @@ export class LangfuseTrace {
 		return this.client.config.captureIo ? clip(value) : undefined;
 	}
 
-	private pushChild(name: string, startTime: Date, endTime: Date, attributes: OtelAttr[]): void {
+	/** Stable span id for a caller-chosen key, so a child can name its parent before that parent is recorded. */
+	private spanIdForKey(key: string): string {
+		return createHash("sha256").update(`${this.traceId}:${key}`).digest("hex").slice(0, 16);
+	}
+
+	private pushChild(name: string, startTime: Date, endTime: Date, attributes: OtelAttr[], spanKey?: string, parentSpanKey?: string): void {
 		this.childSpans.push({
 			traceId: this._traceIdHex,
-			spanId: spanIdHex(randomUUID()),
-			parentSpanId: this.rootSpanId,
+			spanId: spanKey ? this.spanIdForKey(spanKey) : spanIdHex(randomUUID()),
+			parentSpanId: parentSpanKey ? this.spanIdForKey(parentSpanKey) : this.rootSpanId,
 			name,
 			kind: 1,
 			startTimeUnixNano: toNano(startTime),
