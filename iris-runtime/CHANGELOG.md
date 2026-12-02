@@ -2,9 +2,9 @@
 
 ## [Unreleased]
 
-## [1.14.0] - 2026-12-02
+## [1.13.1] - 2026-12-02
 
-### Added
+### Fixed
 
 - Everything a `task` does is now recorded. Its tokens and cost are added to
   the run's totals, each of its model calls is a `task-llm-call` generation in
