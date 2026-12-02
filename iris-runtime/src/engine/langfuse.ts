@@ -18,7 +18,7 @@
  * endpoint (/api/public/ingestion) is intentionally avoided.
  */
 
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { resolve } from "path";
 import { pathToFileURL } from "url";
 import { stripDynamicContext } from "./context.js";
@@ -83,6 +83,8 @@ export interface GenerationRecord {
 	output?: unknown;
 	usage?: RunUsage;
 	errorMessage?: string;
+	/** Nest this generation under the tool span recorded with the same `spanKey` (a task's own model calls). */
+	parentSpanKey?: string;
 }
 
 /** One message in the OpenAI-style chat shape Langfuse renders as a conversation. */
@@ -170,6 +172,10 @@ export function chatWindow(messages: ChatMessage[]): ChatMessage[] {
 
 export interface ToolRecord {
 	name: string;
+	/** A key (the tool call id) that other records can name as their `parentSpanKey` to nest under this span. */
+	spanKey?: string;
+	/** Nest this tool span under the tool span recorded with the same `spanKey` (a tool a task ran inside its isolated run). */
+	parentSpanKey?: string;
 	startTime: Date;
 	endTime: Date;
 	input?: unknown;
@@ -439,6 +445,8 @@ export class LangfuseTrace {
 	 */
 	private readonly shared: OtelAttr[];
 	private ended?: TraceEnd;
+	/** Every child span id recorded so far, so a child naming a parent that never was recorded can be re-rooted. */
+	private readonly recordedSpanIds = new Set<string>();
 
 	constructor(
 		private readonly client: LangfuseClient,
@@ -511,7 +519,7 @@ export class LangfuseTrace {
 			}
 			if (record.errorMessage) attrs.push(strAttr("langfuse.observation.status_message", record.errorMessage));
 
-			this.pushChild(record.name ?? "llm-call", record.startTime, record.endTime, attrs);
+			this.pushChild(record.name ?? "llm-call", record.startTime, record.endTime, attrs, undefined, record.parentSpanKey);
 		} catch {
 			// Tracing must never break a run.
 		}
@@ -528,7 +536,7 @@ export class LangfuseTrace {
 			const ioOutput = jsonStrAttr("langfuse.observation.output", this.io(record.output));
 			if (ioOutput) attrs.push(ioOutput);
 
-			this.pushChild(record.name, record.startTime, record.endTime, attrs);
+			this.pushChild(record.name, record.startTime, record.endTime, attrs, record.spanKey, record.parentSpanKey);
 		} catch {
 			// Tracing must never break a run.
 		}
@@ -541,6 +549,13 @@ export class LangfuseTrace {
 	/** Ship everything buffered so far. Resolves even when Langfuse is down. */
 	async flush(): Promise<void> {
 		try {
+			// a child naming a parent that was never recorded (a task's tool call that never ended, an aborted run)
+			// hangs under the root instead of dangling
+			for (const child of this.childSpans) {
+				if (child.parentSpanId !== this.rootSpanId && child.parentSpanId && !this.recordedSpanIds.has(child.parentSpanId)) {
+					child.parentSpanId = this.rootSpanId;
+				}
+			}
 			const spans = [this.rootSpan(), ...this.childSpans];
 			this.childSpans.length = 0;
 			await this.client.send(spans);
@@ -629,11 +644,18 @@ export class LangfuseTrace {
 		return this.client.config.captureIo ? clip(value) : undefined;
 	}
 
-	private pushChild(name: string, startTime: Date, endTime: Date, attributes: OtelAttr[]): void {
+	/** Stable span id for a caller-chosen key, so a child can name its parent before that parent is recorded. */
+	private spanIdForKey(key: string): string {
+		return createHash("sha256").update(`${this.traceId}:${key}`).digest("hex").slice(0, 16);
+	}
+
+	private pushChild(name: string, startTime: Date, endTime: Date, attributes: OtelAttr[], spanKey?: string, parentSpanKey?: string): void {
+		const spanId = spanKey ? this.spanIdForKey(spanKey) : spanIdHex(randomUUID());
+		this.recordedSpanIds.add(spanId);
 		this.childSpans.push({
 			traceId: this._traceIdHex,
-			spanId: spanIdHex(randomUUID()),
-			parentSpanId: this.rootSpanId,
+			spanId,
+			parentSpanId: parentSpanKey ? this.spanIdForKey(parentSpanKey) : this.rootSpanId,
 			name,
 			kind: 1,
 			startTimeUnixNano: toNano(startTime),
