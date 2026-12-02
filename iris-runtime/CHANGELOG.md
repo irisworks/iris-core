@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-02
+
 ### Added
 
 - `POST /sessions/:id/message` accepts `userId`, `userName` and `role`. With a
