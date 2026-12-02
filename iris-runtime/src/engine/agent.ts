@@ -19,7 +19,7 @@ import { homedir } from "os";
 import { join } from "path";
 import { loadAgentRegistry, type AgentRegistry } from "./bridge.js";
 import { publishChannelEvent } from "./channel-observers.js";
-import { getLangfuseClient, langfuseSessionId, type LangfuseTrace, type RunUsage } from "./langfuse.js";
+import { getLangfuseClient, langfuseSessionId, type LangfuseTrace } from "./langfuse.js";
 import {
 	createIrisSettingsManager,
 	readResetWatermark,
@@ -51,7 +51,6 @@ import {
 	formatTaskTrail,
 	runIsolatedTask,
 	splitTaskTrail,
-	type TaskCall,
 	type TaskContext,
 	type TaskResult,
 	type TaskRunnerOptions,
@@ -910,6 +909,12 @@ Each built-in tool requires a "label" parameter (shown to user).
 		convertToLlm,
 		buildSystemPrompt: buildTaskSystemPrompt,
 		streamFn: runnerStreamFn,
+		// A task's own model calls (#316): its tokens and cost belong to this run's totals, and each call is
+		// a generation in the trace. The task only reports them (when it ends, however it ends); this run records them.
+		onModelCalls: (calls, usage) => {
+			addUsage(runState.totalUsage, usage);
+			for (const call of calls) runState.trace?.recordGeneration({ name: "task-llm-call", ...call });
+		},
 		// Mirrors the outer agent's per-turn MCP merge below (agent.state.tools =
 		// [...tools, ...mcpManager.getTools()]) so a task sees the same MCP tools
 		// a normal turn would, instead of a permanent snapshot taken before any
@@ -1136,16 +1141,7 @@ Each built-in tool requires a "label" parameter (shown to user).
 			if (agentEvent.isError && !isHeadlessChannel) {
 				queue.enqueue(() => ctx.respond(`_Error: ${truncate(error, 200)}_`, false), "tool error");
 			}
-			const taskDetails = isTask
-				? (agentEvent.result as { details?: { ran?: string[]; calls?: TaskCall[]; usage?: RunUsage } })?.details
-				: undefined;
-			const taskRan = taskDetails?.ran;
-			// The task's own model calls (#316): its tokens and cost belong to this run's totals, and each call
-			// is a generation in the trace (the task only collects them; recording is this run's job).
-			if (taskDetails?.usage) addUsage(runState.totalUsage, taskDetails.usage);
-			for (const call of taskDetails?.calls ?? []) {
-				runState.trace?.recordGeneration({ name: "task-llm-call", ...call });
-			}
+			const taskRan = isTask ? (agentEvent.result as { details?: { ran?: string[] } })?.details?.ran : undefined;
 			const taskTrail = failedTaskTrail || formatTaskTrail(taskRan ?? []);
 			if (taskTrail && !isHeadlessChannel) {
 				queue.enqueue(() => ctx.respond(taskTrail, false), "task trail");

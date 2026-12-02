@@ -680,17 +680,49 @@ test("runIsolatedTask: returns one call per inner model call and their summed us
 	assert.equal(result.usage.cost.total, 1.5);
 });
 
-test("task tool: details carry the inner calls and usage for the caller to record (#316)", async () => {
-	process.env.IRIS_TASKS_ENABLED = "true";
-	try {
-		const streamFn = scriptedStreamFn([{ ...finalTextTurn("OK"), usage: usageOf(50, 5, 0.25) }]);
-		const tools = createIrisTools(fakeExecutor(), { supportsImageInput: false, workspaceDir: "/tmp", task: fakeTaskOptions({ streamFn }) });
-		const res = await tools.find((t) => t.name === "task").execute("tc", { label: "l", prompt: "p" });
-		assert.equal(res.details.calls.length, 1);
-		assert.equal(res.details.calls[0].input.context, "full");
-		assert.equal(res.details.usage.input, 50);
-		assert.equal(res.details.usage.cost.total, 0.25);
-	} finally {
-		delete process.env.IRIS_TASKS_ENABLED;
-	}
+test("onModelCalls: called once with the calls and summed usage when a task finishes (#316)", async () => {
+	const got = [];
+	const streamFn = scriptedStreamFn([{ ...finalTextTurn("OK"), usage: usageOf(50, 5, 0.25) }]);
+	await runIsolatedTask(fakeTaskOptions({ getTools: () => [], streamFn, onModelCalls: (calls, usage) => got.push({ calls, usage }) }), "p", "l");
+	assert.equal(got.length, 1);
+	assert.equal(got[0].calls.length, 1);
+	assert.equal(got[0].calls[0].input.context, "full");
+	assert.equal(got[0].usage.input, 50);
+	assert.equal(got[0].usage.cost.total, 0.25);
+});
+
+test("onModelCalls: a failed task still reports the calls it made before failing (#316)", async () => {
+	const got = [];
+	let turn = 0;
+	const streamFn = async (...args) => {
+		if (turn++ === 0) return scriptedStreamFn([{ ...toolCallTurn("read", { path: "/etc/x" }), usage: usageOf(100, 10, 0.5) }])(...args);
+		throw new Error("model down");
+	};
+	await assert.rejects(
+		() => runIsolatedTask(fakeTaskOptions({ getTools: () => [namedTool("read")], streamFn, onModelCalls: (calls, usage) => got.push({ calls, usage }) }), "p", "l"),
+		/task failed/,
+	);
+	assert.equal(got.length, 1);
+	// the call that worked, then the failing call itself, carried as an error
+	assert.equal(got[0].calls.length, 2);
+	assert.equal(got[0].calls[1].errorMessage, "model down");
+	assert.equal(got[0].usage.input, 100);
+});
+
+test("onModelCalls: not called when the task made no model call, and a throwing callback does not fail the task (#316)", async () => {
+	let called = 0;
+	const hanging = () => new Promise(() => {});
+	await assert.rejects(() => runIsolatedTask(fakeTaskOptions({ getTools: () => [], streamFn: hanging, maxMs: 50, onModelCalls: () => called++ }), "p", "l"), /exceeded/);
+	assert.equal(called, 0);
+	const streamFn = scriptedStreamFn([{ ...finalTextTurn("fine"), usage: usageOf(1, 1, 0.1) }]);
+	const result = await runIsolatedTask(fakeTaskOptions({ getTools: () => [], streamFn, onModelCalls: () => { throw new Error("boom"); } }), "p", "l");
+	assert.equal(result.text, "fine");
+});
+
+test("runIsolatedTask: usage without a cost block is counted, not a crash; a provider error is carried on the call (#316)", async () => {
+	const streamFn = scriptedStreamFn([{ ...finalTextTurn("partial"), usage: { input: 7, output: 3, cacheRead: 0, cacheWrite: 0, totalTokens: 10 }, errorMessage: "overloaded" }]);
+	const result = await runIsolatedTask(fakeTaskOptions({ getTools: () => [], streamFn }), "p", "l");
+	assert.equal(result.usage.input, 7);
+	assert.equal(result.usage.cost.total, 0);
+	assert.equal(result.calls[0].errorMessage, "overloaded");
 });

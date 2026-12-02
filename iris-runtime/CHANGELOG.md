@@ -15,8 +15,8 @@
 - A `task`'s own model calls are now counted: their tokens and cost are added
   to the run's totals, and each call is a `task-llm-call` generation in the
   Langfuse trace (the `input` is only the context, system prompt size and tool
-  names). Before, a task's spend was missing from both. A failed task is still
-  not counted.
+  names). Before, a task's spend was missing from both. This includes tasks
+  that fail or time out; scheduled `--as-task` runs are not recorded yet.
 
 ### Changed
 

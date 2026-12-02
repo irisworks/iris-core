@@ -59,7 +59,8 @@ Inside the trace:
   isolated run, with the same usage and cost, so the trace and session totals
   include task spend. Its `input` is only a short descriptor: the `context`
   (`full` or `lean`), the system prompt's size in characters, and the tool
-  names. A task that failed is not recorded.
+  names. A task that fails or times out is recorded too, with the failing call
+  at `ERROR` level. Scheduled `--as-task` runs are not recorded yet.
 
 Input/output fields are capped at 20,000 characters. Structured payloads (tool
 arguments) are measured by their serialized size and, when oversized, recorded

@@ -55,6 +55,11 @@ export interface TaskRunnerOptions {
 	buildSystemPrompt: (context: TaskContext) => string;
 	/** Hard ceiling on the inner run, ms. Defaults to IRIS_TASK_MAX_MS (300000). */
 	maxMs?: number;
+	/** Called once when a task's inner run ends, however it ends (done, failed, timed out, aborted), with every
+	 * model call it made and their summed usage (#316). The caller decides what to do with them (agent.ts adds
+	 * them to its run totals and trace); the task itself writes nothing into the outer run. Not called when
+	 * the task made no model call. Errors thrown from here are swallowed: accounting never fails a task. */
+	onModelCalls?: (calls: TaskCall[], usage: RunUsage) => void;
 	/** Mandatory as of pi-agent-core 0.84 (Agent no longer defaults this itself).
 	 * Production callers (agent.ts) pass the same ModelRuntime-backed streamFn
 	 * their own outer Agent uses; unit tests pass a scripted/fake one to drive
@@ -145,8 +150,8 @@ export interface TaskResult {
 	text: string;
 	/** One line per non-read-only inner tool call, in start order; failed calls prefixed "✗ ". */
 	ran: string[];
-	/** One entry per inner model call, in order (#316). The task never records these itself (isolation):
-	 * the caller adds `usage` to its run totals and records each call in its trace. */
+	/** One entry per inner model call, in order (#316). Also given to `onModelCalls`, which is how a caller
+	 * records them (that path covers failed and timed-out tasks too). */
 	calls: TaskCall[];
 	/** Sum of every inner call's usage. */
 	usage: RunUsage;
@@ -161,6 +166,8 @@ export interface TaskCall {
 	input: { context: TaskContext; systemPromptChars: number; tools: string[] };
 	output: string;
 	usage?: RunUsage;
+	/** Set when the provider call failed (429, overloaded, aborted), so a trace can show it as an error. */
+	errorMessage?: string;
 }
 
 export function emptyUsage(): RunUsage {
@@ -168,16 +175,17 @@ export function emptyUsage(): RunUsage {
 }
 
 /** Add `add` into `total` (mutates `total`). */
-export function addUsage(total: RunUsage, add: RunUsage): void {
-	total.input += add.input;
-	total.output += add.output;
-	total.cacheRead += add.cacheRead;
-	total.cacheWrite += add.cacheWrite;
-	total.cost.input += add.cost.input;
-	total.cost.output += add.cost.output;
-	total.cost.cacheRead += add.cost.cacheRead;
-	total.cost.cacheWrite += add.cost.cacheWrite;
-	total.cost.total += add.cost.total;
+export function addUsage(total: RunUsage, add: Partial<RunUsage>): void {
+	total.input += add.input ?? 0;
+	total.output += add.output ?? 0;
+	total.cacheRead += add.cacheRead ?? 0;
+	total.cacheWrite += add.cacheWrite ?? 0;
+	// a partial or aborted message can carry token counts without a cost block
+	total.cost.input += add.cost?.input ?? 0;
+	total.cost.output += add.cost?.output ?? 0;
+	total.cost.cacheRead += add.cost?.cacheRead ?? 0;
+	total.cost.cacheWrite += add.cost?.cacheWrite ?? 0;
+	total.cost.total += add.cost?.total ?? 0;
 }
 
 /**
@@ -255,6 +263,7 @@ async function runIsolatedTaskInner(
 				const m = event.message as {
 					model?: string | { id?: string };
 					usage?: RunUsage;
+					errorMessage?: string;
 					content?: Array<{ type: string; text?: string }>;
 				};
 				calls.push({
@@ -267,6 +276,7 @@ async function runIsolatedTaskInner(
 						.map((part) => part.text as string)
 						.join("\n"),
 					usage: m.usage,
+					errorMessage: m.errorMessage,
 				});
 				if (m.usage) addUsage(usage, m.usage);
 				generationStart = undefined;
@@ -324,6 +334,14 @@ async function runIsolatedTaskInner(
 	} finally {
 		clearTimeout(timeoutHandle);
 		signal?.removeEventListener("abort", onAbort);
+		// however the run ended: a failed or timed-out task spent tokens too (#316)
+		if (calls.length > 0) {
+			try {
+				options.onModelCalls?.(calls, usage);
+			} catch {
+				// accounting must never fail a task
+			}
+		}
 	}
 
 	const lastAssistant = innerAgent.state.messages.filter((m) => m.role === "assistant").pop() as
@@ -394,11 +412,11 @@ export function createTaskTool(options: TaskRunnerOptions): AgentTool<typeof tas
 			{ label, prompt, context, tools }: { label: string; prompt: string; context?: TaskContext; tools?: string[] },
 			signal?: AbortSignal,
 		) => {
-			const { text, ran, calls, usage } = await runIsolatedTask(options, prompt, label, signal, { context, tools });
+			const { text, ran } = await runIsolatedTask(options, prompt, label, signal, { context, tools });
 			// The trail rides along in the result so the calling agent knows what
 			// ran; agent.ts posts details.ran into the channel as a visible record.
 			const trail = formatTaskTrail(ran);
-			return { content: [{ type: "text", text: trail ? `${text}\n\n${trail}` : text }], details: { ran, calls, usage } };
+			return { content: [{ type: "text", text: trail ? `${text}\n\n${trail}` : text }], details: { ran } };
 		},
 	};
 }
