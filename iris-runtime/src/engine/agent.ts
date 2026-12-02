@@ -839,7 +839,7 @@ function createRunner(
 	// (#314) — never MEMORY.md or channel/user lists. Recomputed on every call (cheap file reads) so a task always sees
 	// the current constitution/skills, same as a normal turn does below.
 	const buildTaskSystemPrompt = (context: TaskContext): string => {
-		const taskConstitution = context === "full" ? loadConstitution(workspaceDir) : "";
+		const taskConstitution = context === "lean" ? "" : loadConstitution(workspaceDir);
 		let taskSkills = loadIrisSkills(channelDir, workspacePath, workingDir);
 		// SESSION- channels are non-admin (thread mode) — no agent spawning allowed.
 		// A task's skills index must honor the same restriction as a normal turn's
