@@ -23,6 +23,8 @@ import { type ChatMessage, getLangfuseClient, langfuseSessionId, type LangfuseTr
 import {
 	createIrisSettingsManager,
 	readResetWatermark,
+	isEmptyAssistantTurn,
+	normalizeForeignToolCallIds,
 	stripDynamicContextFromMessages,
 	syncLogToSessionManager,
 	writeResetWatermark,
@@ -44,7 +46,7 @@ import {
 } from "../transport/types.js";
 import { resolveChannelPath, type ChannelStore } from "./store.js";
 import { createIrisTools, createTaskToolsGetter, getTaskMaxMs, type UploadFn } from "./tools/index.js";
-import { formatTaskTrail, runIsolatedTask, splitTaskTrail, type TaskResult, type TaskRunnerOptions } from "./tools/task.js";
+import { formatTaskTrail, runIsolatedTask, splitTaskTrail, type TaskContext, type TaskResult, type TaskRunnerOptions } from "./tools/task.js";
 
 // Model is now configurable via getOrCreateRunner() — no longer hardcoded here.
 
@@ -477,6 +479,15 @@ Maintain ${workspacePath}/SYSTEM.md to log all environment modifications:
 
 Update this file whenever you modify the environment. On fresh container, read it first to restore your setup.
 
+## When Your Own Skill or Script Fails
+If your constitution or the operator gives explicit instructions about handling script failures, those take precedence over this section.
+If a skill script in the writable skills directory fails mid-task (a scraper whose target moved, a changed API, a parse error), fix it yourself instead of stopping to offer options:
+1. Diagnose from the error output and the script source.
+2. Before re-running, check whether the failed run already performed side effects (sent, posted, saved); if so, don't repeat them.
+3. Edit the script, then re-run. Budget: up to 3 fix-and-retry attempts per failing script per task. Log script edits in SYSTEM.md.
+4. Ask the operator only for things you cannot supply: credentials, product decisions, irreversible actions, or after the budget is spent (report what you tried).
+Never publish, send, or save output built on a guessed, empty, or malformed value — validate script output before the final action.
+
 ## Log Queries (for older history)
 Format: \`{"date":"...","ts":"...","user":"...","userName":"...","text":"...","isBot":false}\`
 The log contains user messages and your final responses (not tool calls/results).
@@ -834,12 +845,12 @@ function createRunner(
 		return auth?.auth.apiKey;
 	};
 
-	// The `task` tool's inner agent (issue #253) is seeded with the inherited
-	// constitution and the skills index only — no MEMORY.md, no channel/user
-	// lists. Recomputed on every call (cheap file reads) so a task always sees
+	// The `task` tool's inner agent (issue #253) is seeded with the skills index,
+	// plus the inherited constitution unless the caller asked for a "lean" task
+	// (#314) — never MEMORY.md or channel/user lists. Recomputed on every call (cheap file reads) so a task always sees
 	// the current constitution/skills, same as a normal turn does below.
-	const buildTaskSystemPrompt = (): string => {
-		const taskConstitution = loadConstitution(workspaceDir);
+	const buildTaskSystemPrompt = (context: TaskContext): string => {
+		const taskConstitution = context === "lean" ? "" : loadConstitution(workspaceDir);
 		let taskSkills = loadIrisSkills(channelDir, workspacePath, workingDir);
 		// SESSION- channels are non-admin (thread mode) — no agent spawning allowed.
 		// A task's skills index must honor the same restriction as a normal turn's
@@ -969,7 +980,7 @@ Each built-in tool requires a "label" parameter (shown to user).
 	const loadedSession = sessionManager.buildSessionContext();
 	if (loadedSession.messages.length > 0) {
 		stripDynamicContextFromMessages(loadedSession.messages);
-		agent.state.messages = loadedSession.messages;
+		agent.state.messages = normalizeForeignToolCallIds(loadedSession.messages, model);
 		log.logInfo(`[${channelId}] Loaded ${loadedSession.messages.length} messages from context.jsonl`);
 	}
 
@@ -1269,7 +1280,7 @@ Each built-in tool requires a "label" parameter (shown to user).
 			const reloaded = sessionManager.buildSessionContext();
 			if (reloaded.messages.length > 0) {
 				stripDynamicContextFromMessages(reloaded.messages);
-				agent.state.messages = reloaded.messages;
+				agent.state.messages = normalizeForeignToolCallIds(reloaded.messages, model);
 			}
 			return result ? { tokensBefore: result.tokensBefore } : null;
 		} catch (err) {
@@ -1502,7 +1513,7 @@ Each built-in tool requires a "label" parameter (shown to user).
 			// Assign even when empty: AgentSession seeds an unpersisted tool declaration
 			// that would otherwise make the first request of a new session go out toolless.
 			stripDynamicContextFromMessages(reloadedSession.messages);
-			agent.state.messages = reloadedSession.messages;
+			agent.state.messages = normalizeForeignToolCallIds(reloadedSession.messages, model);
 			if (reloadedSession.messages.length > 0) {
 				log.logInfo(`[${channelId}] Reloaded ${reloadedSession.messages.length} messages from context`);
 			}
@@ -1802,6 +1813,24 @@ Each built-in tool requires a "label" parameter (shown to user).
 			}
 			if (!runEndedCleanly()) session.agent.clearAllQueues();
 
+			// A run ending in a blank assistant turn (no text, no tool call) would show the
+			// user nothing. Drop it and re-ask once; if it's still blank, say so (#308).
+			let emptyTurn = false;
+			if (runEndedCleanly() && isEmptyAssistantTurn(session.messages[session.messages.length - 1] as any)) {
+				log.logWarning(`[${channelId}] Empty assistant turn (no text, no tool call); retrying once`);
+				session.agent.state.messages = session.messages.slice(0, -1);
+				const emptyRetryHandle = setTimeout(() => session.agent.abort(), LLM_TIMEOUT_MS);
+				try {
+					await session.agent.continue();
+				} catch (err) {
+					log.logWarning(`[${channelId}] Empty-turn retry failed`, err instanceof Error ? err.message : String(err));
+				} finally {
+					clearTimeout(emptyRetryHandle);
+				}
+				emptyTurn =
+					runEndedCleanly() && isEmptyAssistantTurn(session.messages[session.messages.length - 1] as any);
+			}
+
 			// Wait for queued messages
 			await queueChain;
 
@@ -1823,6 +1852,13 @@ Each built-in tool requires a "label" parameter (shown to user).
 				} catch (err) {
 					const errMsg = err instanceof Error ? err.message : String(err);
 					log.logWarning("Failed to post error message", errMsg);
+				}
+			} else if (emptyTurn) {
+				try {
+					await ctx.replaceMessage("_Sorry, the model returned an empty response. Please try again._");
+				} catch (err) {
+					const errMsg = err instanceof Error ? err.message : String(err);
+					log.logWarning("Failed to post empty-response notice", errMsg);
 				}
 			} else {
 				// Check for [SILENT] marker - delete message and thread instead of posting

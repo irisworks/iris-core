@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-02
+
 ### Added
 
 - `POST /sessions/:id/message` accepts `userId`, `userName` and `role`. With a
@@ -20,12 +22,19 @@
   characters. Langfuse's session view shows the turn as a conversation. The
   system prompt, earlier turns and thinking are not sent; `LANGFUSE_CAPTURE_IO=false`
   drops all of it (#312).
+- `task` tool takes optional `context: "lean"` (skills index only, no
+  constitution) and a `tools` allow-list, so cheap tasks skip the full system
+  prompt. `IRIS_TASK_CONTEXT=lean` makes lean the default; it stays `full`.
 
 ### Changed
 
 - Default constitution: when one of Iris's own skill scripts fails mid-task,
   she now diagnoses, fixes, and re-runs it instead of stopping to ask. Installs
   with their own `CONSTITUTION.md` are unaffected.
+- System prompt gains a "When Your Own Skill or Script Fails" section: diagnose,
+  fix, and re-run (up to 3 attempts per script) before asking; check for partial
+  side effects before retrying; never publish on a guessed value. Custom
+  constitution/operator instructions take precedence.
 
 ### Fixed
 
@@ -34,6 +43,10 @@
   so session cost/token totals and Session ID filters include the generations
   and tool calls. The turn's message and reply are also sent as the root
   observation's `input`/`output`, which v4 displays (#312).
+- Switching a thread to a chat-completions model (e.g. Kimi-K2.6) after another
+  model wrote its history no longer yields empty replies: foreign tool-call ids
+  are rewritten to `functions.<tool>:<n>` in memory on load. A run that ends with
+  no text and no tool call is retried once, then posts a visible error.
 - `attach` no longer uploads to another channel when two channels' runs overlap.
 - `github`, `spawn-agent`, and `self-extend` skills push with an
   `x-access-token:` URL, fixing `could not read Username` on token-only pushes.
