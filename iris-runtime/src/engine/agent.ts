@@ -46,7 +46,15 @@ import {
 } from "../transport/types.js";
 import { resolveChannelPath, type ChannelStore } from "./store.js";
 import { createIrisTools, createTaskToolsGetter, getTaskMaxMs, type UploadFn } from "./tools/index.js";
-import { formatTaskTrail, runIsolatedTask, splitTaskTrail, type TaskContext, type TaskResult, type TaskRunnerOptions } from "./tools/task.js";
+import {
+	addUsage,
+	formatTaskTrail,
+	runIsolatedTask,
+	splitTaskTrail,
+	type TaskContext,
+	type TaskResult,
+	type TaskRunnerOptions,
+} from "./tools/task.js";
 
 // Model is now configurable via getOrCreateRunner() — no longer hardcoded here.
 
@@ -910,6 +918,14 @@ Each built-in tool requires a "label" parameter (shown to user).
 		convertToLlm,
 		buildSystemPrompt: buildTaskSystemPrompt,
 		streamFn: runnerStreamFn,
+		// Everything a task did (#316): its tokens and cost belong to this run's totals, and its model calls and
+		// tool calls go in the trace, nested under the `task` tool span (recorded with the same key when the tool
+		// call ends). The task only reports them, when it ends however it ends; this run records them.
+		onTaskRun: ({ calls, toolCalls, usage, toolCallId }) => {
+			addUsage(runState.totalUsage, usage);
+			for (const call of calls) runState.trace?.recordGeneration({ name: "task-llm-call", parentSpanKey: toolCallId, ...call });
+			for (const tool of toolCalls) runState.trace?.recordTool({ ...tool, parentSpanKey: toolCallId });
+		},
 		// Mirrors the outer agent's per-turn MCP merge below (agent.state.tools =
 		// [...tools, ...mcpManager.getTools()]) so a task sees the same MCP tools
 		// a normal turn would, instead of a permanent snapshot taken before any
@@ -1119,6 +1135,7 @@ Each built-in tool requires a "label" parameter (shown to user).
 
 			runState.trace?.recordTool({
 				name: agentEvent.toolName,
+				spanKey: agentEvent.toolCallId,
 				startTime: new Date(pending?.startTime ?? Date.now() - durationMs),
 				endTime: new Date(),
 				input: pending?.args,
@@ -1977,7 +1994,9 @@ Each built-in tool requires a "label" parameter (shown to user).
 			currentTaskAbortController = abortController;
 			try {
 				return await runIsolatedTask(
-					{ ...taskOptions, maxMs: getTaskMaxMs(), getTools: getTaskTools },
+					// onTaskRun off: a scheduled run belongs to no turn, and the callback records into the current turn's
+					// totals and trace, so an overlapping user turn would be charged for it (#316)
+					{ ...taskOptions, onTaskRun: undefined, maxMs: getTaskMaxMs(), getTools: getTaskTools },
 					prompt,
 					label,
 					abortController.signal,
