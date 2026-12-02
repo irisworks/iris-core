@@ -56,6 +56,19 @@ Inside the trace:
   `costDetails` in USD — so Langfuse's own trace and session totals add up
 - a **`TOOL` observation** per tool call, named after the tool, with its
   arguments, result, timing, and `ERROR` level when the call failed
+- a **`task-llm-call` generation** per model call a `task` made inside its
+  isolated run, nested under that task's `TOOL` observation, with the same usage
+  and cost, so the trace and session totals include task spend. Its `input` (omitted when `LANGFUSE_CAPTURE_IO` is off) is only a short descriptor: the `context`
+  (`full` or `lean`), the system prompt's size in characters, and the tool
+  names. A turn that only asked for tools has the tool calls it asked for as
+  its output. A task that fails or times out is recorded too, with the failing
+  call at `ERROR` level.
+- a **`TOOL` observation** per tool call the task ran inside its isolated run
+  (bash, read, edit, MCP tools, and so on), nested under the same task
+  observation, with its arguments, result, timing, and `ERROR` level when the
+  call failed. Read-only calls are included.
+
+Scheduled `--as-task` runs are not recorded yet.
 
 Session, user, environment, release, trace name and tags are stamped on
 **every** observation, not only the trace's root span. Langfuse v4
@@ -81,6 +94,7 @@ show the turn as a conversation. The system prompt, the per-turn
 thinking are never sent. Token and cost figures still cover
 everything the model received, since they come from the provider's usage
 report.
+A task's `task-llm-call` generations are the exception: they carry only the short descriptor above.
 
 ## What leaves the host
 

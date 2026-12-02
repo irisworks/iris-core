@@ -150,6 +150,47 @@ test("config reads LANGFUSE_HOST, falls back to LANGFUSE_BASE_URL, trims trailin
 	);
 });
 
+test("a generation with a parentSpanKey nests under the tool span recorded with that spanKey, and without keys nothing changes (#316)", async () => {
+	const stub = await stubLangfuse();
+	const trace = client(stub.baseUrl).startTrace({ sessionId: "session-2", channelId: "SESSION-session-2" });
+	const t = new Date("2026-07-30T10:00:00.000Z");
+	// the child is recorded BEFORE its parent tool span (a task reports its calls when it ends, then the tool call ends)
+	trace.recordGeneration({ name: "task-llm-call", startTime: t, endTime: t, output: "x", usage, parentSpanKey: "call-1" });
+	trace.recordTool({ name: "task", spanKey: "call-1", startTime: t, endTime: t });
+	trace.recordGeneration({ name: "llm-call", startTime: t, endTime: t, output: "y", usage });
+	trace.recordTool({ name: "bash", startTime: t, endTime: t });
+	// a tool the task ran inside its isolated run nests the same way
+	trace.recordTool({ name: "read", startTime: t, endTime: t, parentSpanKey: "call-1" });
+	trace.end({ output: "done" });
+	await trace.flush();
+
+	const spans = getSpans(stub.payloads[0]);
+	const root = rootSpan(spans);
+	const taskSpan = childSpanNamed(spans, "task");
+	const inner = childSpanNamed(spans, "task-llm-call");
+	assert.equal(inner.parentSpanId, taskSpan.spanId, "the task's call is nested under the task span");
+	assert.equal(taskSpan.parentSpanId, root.spanId);
+	assert.equal(childSpanNamed(spans, "llm-call").parentSpanId, root.spanId, "a call without a key stays under the root");
+	assert.equal(childSpanNamed(spans, "bash").parentSpanId, root.spanId);
+	assert.equal(childSpanNamed(spans, "read").parentSpanId, taskSpan.spanId, "an inner tool call nests under the task span");
+	assert.equal(new Set(spans.map((x) => x.spanId)).size, spans.length, "every span id is unique");
+});
+
+test("a child whose parent span was never recorded hangs under the root, not dangling (#316)", async () => {
+	const stub = await stubLangfuse();
+	const trace = client(stub.baseUrl).startTrace({ sessionId: "session-3", channelId: "SESSION-session-3" });
+	const t = new Date("2026-07-30T10:00:00.000Z");
+	// the run was aborted before the task's own tool span could be recorded
+	trace.recordGeneration({ name: "task-llm-call", startTime: t, endTime: t, output: "x", usage, parentSpanKey: "never-recorded" });
+	trace.recordTool({ name: "bash", startTime: t, endTime: t, parentSpanKey: "never-recorded" });
+	trace.end({ output: "done" });
+	await trace.flush();
+	const spans = getSpans(stub.payloads[0]);
+	const root = rootSpan(spans);
+	assert.equal(childSpanNamed(spans, "task-llm-call").parentSpanId, root.spanId);
+	assert.equal(childSpanNamed(spans, "bash").parentSpanId, root.spanId);
+});
+
 test("a flushed run trace carries sessionId, usage/cost, and tool observations via OTel", async () => {
 	const stub = await stubLangfuse();
 	const trace = client(stub.baseUrl).startTrace({
