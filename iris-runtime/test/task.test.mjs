@@ -564,3 +564,87 @@ test("formatTaskTrail: empty when nothing state-changing ran; capped when a lot 
 	assert.match(long, /…and 5 more \(see logs\)$/);
 	assert.deepEqual(splitTaskTrail("task failed: boom"), { error: "task failed: boom", trail: "" });
 });
+
+// ---------------------------------------------------------------------------
+// Lean tasks (#314): caller-chosen context and tool allow-list
+// ---------------------------------------------------------------------------
+
+/** Tool names declared to the model: pi-agent-core sends them as `toolsAdded` on system messages. */
+function declaredToolNames(context) {
+	return (context.messages ?? []).flatMap((m) => m.toolsAdded ?? []).map((t) => t.name);
+}
+
+/** Records the system prompt context requested and the tool names the model saw. */
+function recordingRun(scope, env) {
+	const seen = { contexts: [], tools: undefined };
+	const inner = scriptedStreamFn([finalTextTurn("ok")]);
+	const streamFn = async (model, context, options) => {
+		seen.tools = declaredToolNames(context);
+		return inner(model, context, options);
+	};
+	const options = fakeTaskOptions({
+		getTools: () => ["read", "bash", "edit", "mcp-x"].map((n) => namedTool(n)),
+		buildSystemPrompt: (context) => {
+			seen.contexts.push(context);
+			return `prompt:${context}`;
+		},
+		streamFn,
+		maxMs: 5000,
+	});
+	const prev = process.env.IRIS_TASK_CONTEXT;
+	if (env === undefined) delete process.env.IRIS_TASK_CONTEXT;
+	else process.env.IRIS_TASK_CONTEXT = env;
+	return runIsolatedTask(options, "go", "go", undefined, scope)
+		.then((result) => ({ result, seen }))
+		.finally(() => {
+			if (prev === undefined) delete process.env.IRIS_TASK_CONTEXT;
+			else process.env.IRIS_TASK_CONTEXT = prev;
+		});
+}
+
+test("runIsolatedTask: context defaults to full, follows IRIS_TASK_CONTEXT, and a per-call value wins", async () => {
+	assert.deepEqual((await recordingRun(undefined, undefined)).seen.contexts, ["full"]);
+	assert.deepEqual((await recordingRun({}, "lean")).seen.contexts, ["lean"]);
+	assert.deepEqual((await recordingRun({}, "bogus")).seen.contexts, ["full"]);
+	assert.deepEqual((await recordingRun({ context: "lean" }, undefined)).seen.contexts, ["lean"]);
+	assert.deepEqual((await recordingRun({ context: "full" }, "lean")).seen.contexts, ["full"]);
+});
+
+test("runIsolatedTask: a tools allow-list narrows what the inner model sees; omitted or empty keeps every tool", async () => {
+	assert.deepEqual((await recordingRun({ tools: ["bash"] })).seen.tools, ["bash"]);
+	assert.deepEqual((await recordingRun({ tools: ["mcp-x", "read"] })).seen.tools, ["read", "mcp-x"]);
+	assert.deepEqual((await recordingRun({})).seen.tools, ["read", "bash", "edit", "mcp-x"]);
+	assert.deepEqual((await recordingRun({ tools: [] })).seen.tools, ["read", "bash", "edit", "mcp-x"]);
+});
+
+test("runIsolatedTask: an unknown tool in the allow-list fails the call and names what is available", async () => {
+	await assert.rejects(() => recordingRun({ tools: ["bash", "nope"] }), /^Error: task failed: unknown tool\(s\) nope — available: read, bash, edit, mcp-x$/);
+});
+
+test("task tool: passes context and tools from the call through to the inner run", async () => {
+	process.env.IRIS_TASKS_ENABLED = "true";
+	try {
+		const contexts = [];
+		let seenTools;
+		const inner = scriptedStreamFn([finalTextTurn("Done.")]);
+		const tools = createIrisTools(fakeExecutor(), {
+			supportsImageInput: false,
+			workspaceDir: "/tmp",
+			task: fakeTaskOptions({
+				buildSystemPrompt: (c) => {
+					contexts.push(c);
+					return "p";
+				},
+				streamFn: async (m, ctx, o) => {
+					seenTools = declaredToolNames(ctx);
+					return inner(m, ctx, o);
+				},
+			}),
+		});
+		await tools.find((t) => t.name === "task").execute("tc", { label: "l", prompt: "p", context: "lean", tools: ["bash"] });
+		assert.deepEqual(contexts, ["lean"]);
+		assert.deepEqual(seenTools, ["bash"]);
+	} finally {
+		delete process.env.IRIS_TASKS_ENABLED;
+	}
+});
