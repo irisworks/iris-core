@@ -292,7 +292,10 @@ async function runIsolatedTaskInner(
 	const usage = emptyUsage();
 	let generationStart: Date | undefined;
 	innerAgent.subscribe((event: AgentEvent) => {
-		if (event.type === "message_start") {
+		if (event.type === "turn_start") {
+			// a call that fails before any message starts (a 429) still has a start time
+			generationStart = new Date();
+		} else if (event.type === "message_start") {
 			if (event.message.role === "assistant") generationStart = new Date();
 		} else if (event.type === "message_end") {
 			if (event.message.role === "assistant") {
@@ -375,7 +378,9 @@ async function runIsolatedTaskInner(
 	} finally {
 		clearTimeout(timeoutHandle);
 		signal?.removeEventListener("abort", onAbort);
-		// however the run ended: a failed or timed-out task spent tokens too (#316)
+		// however the run ended: a failed or timed-out task spent tokens too (#316). After an abort the inner
+		// agent is still winding down (its last, billed message and a running tool end a moment later), so let it settle first.
+		await settle(innerAgent);
 		if (calls.length > 0 || toolCalls.length > 0) {
 			try {
 				options.onTaskRun?.({ calls, toolCalls, usage, toolCallId: scope.toolCallId });
@@ -415,6 +420,24 @@ async function runIsolatedTaskInner(
 
 	log.logInfo(`[${taskId}] Task complete: ${label}`);
 	return { text: finalText.trim() || "(task completed with no output)", ran, calls, toolCalls, usage };
+}
+
+/** Wait for an inner agent to go idle, but never hold the caller for long: after an abort the provider stream
+ * and any running tool end within a moment, a hung one is not worth waiting for. */
+async function settle(agent: Agent): Promise<void> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		await Promise.race([
+			agent.waitForIdle(),
+			new Promise<void>((resolve) => {
+				timer = setTimeout(resolve, 1500);
+			}),
+		]);
+	} catch {
+		// nothing to wait for
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 /** Narrow a task's tools to an allow-list. An unknown name fails the call

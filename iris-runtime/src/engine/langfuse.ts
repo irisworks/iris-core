@@ -246,6 +246,8 @@ export class LangfuseTrace {
 	private readonly startedAt = new Date();
 	private readonly childSpans: OtelSpan[] = [];
 	private ended?: TraceEnd;
+	/** Every child span id recorded so far, so a child naming a parent that never was recorded can be re-rooted. */
+	private readonly recordedSpanIds = new Set<string>();
 
 	constructor(
 		private readonly client: LangfuseClient,
@@ -333,6 +335,13 @@ export class LangfuseTrace {
 	/** Ship everything buffered so far. Resolves even when Langfuse is down. */
 	async flush(): Promise<void> {
 		try {
+			// a child naming a parent that was never recorded (a task's tool call that never ended, an aborted run)
+			// hangs under the root instead of dangling
+			for (const child of this.childSpans) {
+				if (child.parentSpanId !== this.rootSpanId && child.parentSpanId && !this.recordedSpanIds.has(child.parentSpanId)) {
+					child.parentSpanId = this.rootSpanId;
+				}
+			}
 			const spans = [this.rootSpan(), ...this.childSpans];
 			this.childSpans.length = 0;
 			await this.client.send(spans);
@@ -413,9 +422,11 @@ export class LangfuseTrace {
 	}
 
 	private pushChild(name: string, startTime: Date, endTime: Date, attributes: OtelAttr[], spanKey?: string, parentSpanKey?: string): void {
+		const spanId = spanKey ? this.spanIdForKey(spanKey) : spanIdHex(randomUUID());
+		this.recordedSpanIds.add(spanId);
 		this.childSpans.push({
 			traceId: this._traceIdHex,
-			spanId: spanKey ? this.spanIdForKey(spanKey) : spanIdHex(randomUUID()),
+			spanId,
 			parentSpanId: parentSpanKey ? this.spanIdForKey(parentSpanKey) : this.rootSpanId,
 			name,
 			kind: 1,

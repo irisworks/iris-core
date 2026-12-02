@@ -169,6 +169,21 @@ test("a generation with a parentSpanKey nests under the tool span recorded with 
 	assert.equal(new Set(spans.map((x) => x.spanId)).size, spans.length, "every span id is unique");
 });
 
+test("a child whose parent span was never recorded hangs under the root, not dangling (#316)", async () => {
+	const stub = await stubLangfuse();
+	const trace = client(stub.baseUrl).startTrace({ sessionId: "session-3", channelId: "SESSION-session-3" });
+	const t = new Date("2026-07-30T10:00:00.000Z");
+	// the run was aborted before the task's own tool span could be recorded
+	trace.recordGeneration({ name: "task-llm-call", startTime: t, endTime: t, output: "x", usage, parentSpanKey: "never-recorded" });
+	trace.recordTool({ name: "bash", startTime: t, endTime: t, parentSpanKey: "never-recorded" });
+	trace.end({ output: "done" });
+	await trace.flush();
+	const spans = getSpans(stub.payloads[0]);
+	const root = rootSpan(spans);
+	assert.equal(childSpanNamed(spans, "task-llm-call").parentSpanId, root.spanId);
+	assert.equal(childSpanNamed(spans, "bash").parentSpanId, root.spanId);
+});
+
 test("a flushed run trace carries sessionId, usage/cost, and tool observations via OTel", async () => {
 	const stub = await stubLangfuse();
 	const trace = client(stub.baseUrl).startTrace({

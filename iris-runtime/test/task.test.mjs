@@ -781,3 +781,19 @@ test("onTaskRun: a task that fails still reports the tool calls it made (#316)",
 	await assert.rejects(() => runIsolatedTask(fakeTaskOptions({ getTools: () => [namedTool("write")], streamFn, onTaskRun: (r) => { run = r; } }), "go", "go"), /task failed/);
 	assert.deepEqual(run.toolCalls.map((t) => t.name), ["write"]);
 });
+
+test("onTaskRun: a task that times out still reports what it did before the limit (#316)", async () => {
+	let run;
+	let turn = 0;
+	const streamFn = async (...args) => {
+		if (turn++ === 0) return scriptedStreamFn([{ ...toolCallTurn("read", { path: "/etc/x" }), usage: usageOf(100, 10, 0.5) }])(...args);
+		return new Promise(() => {}); // the second model call never answers
+	};
+	await assert.rejects(
+		() => runIsolatedTask(fakeTaskOptions({ getTools: () => [namedTool("read")], streamFn, maxMs: 100, onTaskRun: (r) => { run = r; } }), "go", "go"),
+		/exceeded/,
+	);
+	assert.equal(run.calls.length >= 1, true);
+	assert.equal(run.usage.input, 100);
+	assert.deepEqual(run.toolCalls.map((t) => t.name), ["read"]);
+});

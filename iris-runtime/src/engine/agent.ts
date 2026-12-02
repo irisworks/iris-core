@@ -1985,7 +1985,9 @@ Each built-in tool requires a "label" parameter (shown to user).
 			currentTaskAbortController = abortController;
 			try {
 				return await runIsolatedTask(
-					{ ...taskOptions, maxMs: getTaskMaxMs(), getTools: getTaskTools },
+					// onTaskRun off: a scheduled run belongs to no turn, and the callback records into the current turn's
+					// totals and trace, so an overlapping user turn would be charged for it (#316)
+					{ ...taskOptions, onTaskRun: undefined, maxMs: getTaskMaxMs(), getTools: getTaskTools },
 					prompt,
 					label,
 					abortController.signal,

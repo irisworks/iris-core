@@ -57,7 +57,7 @@ Inside the trace:
   arguments, result, timing, and `ERROR` level when the call failed
 - a **`task-llm-call` generation** per model call a `task` made inside its
   isolated run, nested under that task's `TOOL` observation, with the same usage
-  and cost, so the trace and session totals include task spend. Its `input` is only a short descriptor: the `context`
+  and cost, so the trace and session totals include task spend. Its `input` (omitted when `LANGFUSE_CAPTURE_IO` is off) is only a short descriptor: the `context`
   (`full` or `lean`), the system prompt's size in characters, and the tool
   names. A turn that only asked for tools has the tool calls it asked for as
   its output. A task that fails or times out is recorded too, with the failing
