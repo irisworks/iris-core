@@ -648,3 +648,49 @@ test("task tool: passes context and tools from the call through to the inner run
 		delete process.env.IRIS_TASKS_ENABLED;
 	}
 });
+
+// ---------------------------------------------------------------------------
+// Inner model calls come back with the result (#316)
+// ---------------------------------------------------------------------------
+
+function usageOf(input, output, total) {
+	return { input, output, cacheRead: 10, cacheWrite: 0, totalTokens: input + output + 10, cost: { input: total / 2, output: total / 2, cacheRead: 0, cacheWrite: 0, total } };
+}
+
+test("runIsolatedTask: returns one call per inner model call and their summed usage (#316)", async () => {
+	const streamFn = scriptedStreamFn([
+		{ ...toolCallTurn("read", { path: "/etc/foo" }), usage: usageOf(100, 10, 0.5) },
+		{ ...finalTextTurn("All done."), usage: usageOf(200, 20, 1) },
+	]);
+	const result = await runIsolatedTask(
+		fakeTaskOptions({ getTools: () => [namedTool("read")], buildSystemPrompt: () => "x".repeat(123), streamFn, maxMs: 5000 }),
+		"go",
+		"go",
+		undefined,
+		{ context: "lean" },
+	);
+	assert.equal(result.calls.length, 2);
+	assert.equal(result.calls[1].output, "All done.");
+	assert.deepEqual(result.calls[0].input, { context: "lean", systemPromptChars: 123, tools: ["read"] });
+	assert.equal(result.calls[0].model, "fake-model");
+	assert.ok(result.calls[0].startTime <= result.calls[0].endTime);
+	assert.equal(result.usage.input, 300);
+	assert.equal(result.usage.output, 30);
+	assert.equal(result.usage.cacheRead, 20);
+	assert.equal(result.usage.cost.total, 1.5);
+});
+
+test("task tool: details carry the inner calls and usage for the caller to record (#316)", async () => {
+	process.env.IRIS_TASKS_ENABLED = "true";
+	try {
+		const streamFn = scriptedStreamFn([{ ...finalTextTurn("OK"), usage: usageOf(50, 5, 0.25) }]);
+		const tools = createIrisTools(fakeExecutor(), { supportsImageInput: false, workspaceDir: "/tmp", task: fakeTaskOptions({ streamFn }) });
+		const res = await tools.find((t) => t.name === "task").execute("tc", { label: "l", prompt: "p" });
+		assert.equal(res.details.calls.length, 1);
+		assert.equal(res.details.calls[0].input.context, "full");
+		assert.equal(res.details.usage.input, 50);
+		assert.equal(res.details.usage.cost.total, 0.25);
+	} finally {
+		delete process.env.IRIS_TASKS_ENABLED;
+	}
+});

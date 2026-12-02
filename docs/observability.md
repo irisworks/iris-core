@@ -55,12 +55,17 @@ Inside the trace:
   `costDetails` in USD — so Langfuse's own trace and session totals add up
 - a **`TOOL` observation** per tool call, named after the tool, with its
   arguments, result, timing, and `ERROR` level when the call failed
+- a **`task-llm-call` generation** per model call a `task` made inside its
+  isolated run, with the same usage and cost, so the trace and session totals
+  include task spend. Its `input` is only a short descriptor: the `context`
+  (`full` or `lean`), the system prompt's size in characters, and the tool
+  names. A task that failed is not recorded.
 
 Input/output fields are capped at 20,000 characters. Structured payloads (tool
 arguments) are measured by their serialized size and, when oversized, recorded
 as a truncated JSON string rather than an object.
 
-Generations carry no `input` — prompts are never sent, only replies.
+Generations carry no prompt text: no system prompt and no user messages are sent, only replies (and, for a task's calls, the small descriptor above).
 
 ## What leaves the host
 

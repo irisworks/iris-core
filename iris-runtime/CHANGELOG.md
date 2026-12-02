@@ -12,6 +12,11 @@
 - `task` tool takes optional `context: "lean"` (skills index only, no
   constitution) and a `tools` allow-list, so cheap tasks skip the full system
   prompt. `IRIS_TASK_CONTEXT=lean` makes lean the default; it stays `full`.
+- A `task`'s own model calls are now counted: their tokens and cost are added
+  to the run's totals, and each call is a `task-llm-call` generation in the
+  Langfuse trace (the `input` is only the context, system prompt size and tool
+  names). Before, a task's spend was missing from both. A failed task is still
+  not counted.
 
 ### Changed
 

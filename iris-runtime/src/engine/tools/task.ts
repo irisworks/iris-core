@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Agent, type AgentEvent, type AgentMessage, type AgentTool, type StreamFn } from "@earendil-works/pi-agent-core";
 import type { Message, Model } from "@earendil-works/pi-ai";
 import { Type } from "@sinclair/typebox";
+import type { RunUsage } from "../langfuse.js";
 import * as log from "../log.js";
 
 const taskSchema = Type.Object({
@@ -144,6 +145,39 @@ export interface TaskResult {
 	text: string;
 	/** One line per non-read-only inner tool call, in start order; failed calls prefixed "✗ ". */
 	ran: string[];
+	/** One entry per inner model call, in order (#316). The task never records these itself (isolation):
+	 * the caller adds `usage` to its run totals and records each call in its trace. */
+	calls: TaskCall[];
+	/** Sum of every inner call's usage. */
+	usage: RunUsage;
+}
+
+/** One inner model call of a task (#316). */
+export interface TaskCall {
+	model: string;
+	startTime: Date;
+	endTime: Date;
+	/** What this call was given, in short: which context and tools, and how big the system prompt was. */
+	input: { context: TaskContext; systemPromptChars: number; tools: string[] };
+	output: string;
+	usage?: RunUsage;
+}
+
+export function emptyUsage(): RunUsage {
+	return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+}
+
+/** Add `add` into `total` (mutates `total`). */
+export function addUsage(total: RunUsage, add: RunUsage): void {
+	total.input += add.input;
+	total.output += add.output;
+	total.cacheRead += add.cacheRead;
+	total.cacheWrite += add.cacheWrite;
+	total.cost.input += add.cost.input;
+	total.cost.output += add.cost.output;
+	total.cost.cacheRead += add.cost.cacheRead;
+	total.cost.cacheWrite += add.cost.cacheWrite;
+	total.cost.total += add.cost.total;
 }
 
 /**
@@ -209,8 +243,35 @@ async function runIsolatedTaskInner(
 	const logCtx = { channelId: taskId };
 	const pendingTools = new Map<string, { toolName: string; args: unknown; startTime: number; ranIndex?: number }>();
 	const ran: string[] = [];
+	// Inner model calls (#316): collected here and handed back in the result, never recorded from in here.
+	const calls: TaskCall[] = [];
+	const usage = emptyUsage();
+	let generationStart: Date | undefined;
 	innerAgent.subscribe((event: AgentEvent) => {
-		if (event.type === "tool_execution_start") {
+		if (event.type === "message_start") {
+			if (event.message.role === "assistant") generationStart = new Date();
+		} else if (event.type === "message_end") {
+			if (event.message.role === "assistant") {
+				const m = event.message as {
+					model?: string | { id?: string };
+					usage?: RunUsage;
+					content?: Array<{ type: string; text?: string }>;
+				};
+				calls.push({
+					model: typeof m.model === "string" ? m.model : (m.model?.id ?? options.model.id),
+					startTime: generationStart ?? new Date(),
+					endTime: new Date(),
+					input: { context, systemPromptChars: systemPrompt.length, tools: tools.map((t) => t.name) },
+					output: (m.content ?? [])
+						.filter((part) => part.type === "text" && part.text)
+						.map((part) => part.text as string)
+						.join("\n"),
+					usage: m.usage,
+				});
+				if (m.usage) addUsage(usage, m.usage);
+				generationStart = undefined;
+			}
+		} else if (event.type === "tool_execution_start") {
 			const args = event.args as { label?: string };
 			const toolLabel = args?.label || event.toolName;
 			const ranIndex = UNRECORDED_TOOLS.has(event.toolName)
@@ -294,7 +355,7 @@ async function runIsolatedTaskInner(
 		: "";
 
 	log.logInfo(`[${taskId}] Task complete: ${label}`);
-	return { text: finalText.trim() || "(task completed with no output)", ran };
+	return { text: finalText.trim() || "(task completed with no output)", ran, calls, usage };
 }
 
 /** Narrow a task's tools to an allow-list. An unknown name fails the call
@@ -333,11 +394,11 @@ export function createTaskTool(options: TaskRunnerOptions): AgentTool<typeof tas
 			{ label, prompt, context, tools }: { label: string; prompt: string; context?: TaskContext; tools?: string[] },
 			signal?: AbortSignal,
 		) => {
-			const { text, ran } = await runIsolatedTask(options, prompt, label, signal, { context, tools });
+			const { text, ran, calls, usage } = await runIsolatedTask(options, prompt, label, signal, { context, tools });
 			// The trail rides along in the result so the calling agent knows what
 			// ran; agent.ts posts details.ran into the channel as a visible record.
 			const trail = formatTaskTrail(ran);
-			return { content: [{ type: "text", text: trail ? `${text}\n\n${trail}` : text }], details: { ran } };
+			return { content: [{ type: "text", text: trail ? `${text}\n\n${trail}` : text }], details: { ran, calls, usage } };
 		},
 	};
 }
