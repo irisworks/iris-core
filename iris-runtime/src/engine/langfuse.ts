@@ -98,14 +98,20 @@ export interface ChatMessage {
 /** Per-message cap: one large tool result must not swamp the generation's input. */
 const MAX_MESSAGE_CHARS = 2000;
 /**
+ * Cap for a generation's own reply (its output): the old text-only output was capped
+ * at the field limit, so a reply is not cut to the history cap. Kept under
+ * MAX_FIELD_CHARS so the chat wrapper still fits and the reply stays a chat object.
+ */
+export const MAX_REPLY_CHARS = 19000;
+/**
  * Most messages sent per generation (the turn's first message plus the latest
  * ones). ponytail: a fixed window; a very long turn loses its middle messages
  * in the chat view only — tool observations still carry every call in full.
  */
 const MAX_TURN_MESSAGES = 40;
 
-function clipText(value: string): string {
-	return value.length > MAX_MESSAGE_CHARS ? `${value.slice(0, MAX_MESSAGE_CHARS)}… (truncated)` : value;
+function clipText(value: string, max = MAX_MESSAGE_CHARS): string {
+	return value.length > max ? `${value.slice(0, max)}… (truncated)` : value;
 }
 
 /** Text parts of a pi-ai content value (a string or a list of parts); images become a marker. */
@@ -125,30 +131,37 @@ function contentText(content: unknown): string {
 /**
  * A pi-agent message (user, assistant, or toolResult) as a capped chat message,
  * or undefined for anything else. Assistant thinking is left out; tool calls
- * keep their name and (capped) JSON arguments.
+ * keep their name and (capped) JSON arguments. An assistant message with no text
+ * and no tool calls (an error, an abort, a thinking-only stub) is undefined too.
+ * `maxChars` caps the text, and the tool-call arguments share it.
  */
-export function toChatMessage(message: unknown): ChatMessage | undefined {
+export function toChatMessage(message: unknown, maxChars = MAX_MESSAGE_CHARS): ChatMessage | undefined {
 	try {
 		const m = message as { role?: string; content?: unknown; toolCallId?: string };
 		// The prompt's user message starts with a <dynamic_context> block (memory, user
 		// details, MCP status); only what the user wrote belongs in the trace.
-		if (m?.role === "user") return { role: "user", content: clipText(stripDynamicContext(contentText(m.content))) };
+		if (m?.role === "user") return { role: "user", content: clipText(stripDynamicContext(contentText(m.content)), maxChars) };
 		if (m?.role === "toolResult") {
-			return { role: "tool", tool_call_id: String(m.toolCallId ?? ""), content: clipText(contentText(m.content)) };
+			return { role: "tool", tool_call_id: String(m.toolCallId ?? ""), content: clipText(contentText(m.content), maxChars) };
 		}
 		if (m?.role === "assistant") {
 			const parts = (Array.isArray(m.content) ? m.content : []).filter((part: { type?: string }) => part?.type === "toolCall");
-			// The calls share one message budget, so a reply with many calls stays small.
-			const argsCap = Math.max(200, Math.floor(MAX_MESSAGE_CHARS / Math.max(parts.length, 1)));
+			// The calls share one budget (no per-call floor), so a reply with many calls stays small.
+			const argsCap = Math.floor(maxChars / Math.max(parts.length, 1));
 			const calls = parts.map((part: { id?: string; name?: string; arguments?: unknown }) => {
 				const args = JSON.stringify(part.arguments ?? {});
 				return {
-					id: String(part.id ?? ""),
+					id: clipText(String(part.id ?? ""), 100),
 					type: "function" as const,
-					function: { name: String(part.name ?? ""), arguments: args.length > argsCap ? `${args.slice(0, argsCap)}… (truncated)` : args },
+					function: {
+						name: clipText(String(part.name ?? ""), 100),
+						arguments: args.length > argsCap ? `${args.slice(0, argsCap)}… (truncated)` : args,
+					},
 				};
 			});
-			const chat: ChatMessage = { role: "assistant", content: clipText(contentText(m.content)) };
+			const text = contentText(m.content);
+			if (!text && !calls.length) return undefined;
+			const chat: ChatMessage = { role: "assistant", content: clipText(text, maxChars) };
 			if (calls.length) chat.tool_calls = calls;
 			return chat;
 		}
@@ -161,7 +174,8 @@ export function toChatMessage(message: unknown): ChatMessage | undefined {
 /**
  * The first message (what started the turn) plus the latest ones: at most
  * MAX_TURN_MESSAGES, and shrunk from the oldest middle message until the
- * serialized list fits MAX_FIELD_CHARS like every other payload field.
+ * serialized list fits MAX_FIELD_CHARS like every other payload field. Two very
+ * large messages can still exceed it; recordGeneration clips that case.
  */
 export function chatWindow(messages: ChatMessage[]): ChatMessage[] {
 	const window =
@@ -362,21 +376,49 @@ function warnHookOnce(message: string, err?: unknown): void {
 	log.logWarning(message, err === undefined ? "" : err instanceof Error ? err.message : String(err));
 }
 
+/** How long startup waits for the hook module to import before going on without it. */
+const HOOK_LOAD_TIMEOUT_MS = 5000;
+
+/** The hook in a loaded module: a named `attributes`, a default export carrying one, or a default-exported function. */
+function hookFromModule(mod: Record<string, unknown>): LangfuseHook | undefined {
+	if (typeof mod.attributes === "function") return mod as LangfuseHook;
+	const def = mod.default as LangfuseHook | ((...args: never[]) => unknown) | undefined;
+	if (typeof def === "function") return { attributes: def as LangfuseHook["attributes"] };
+	if (typeof def?.attributes === "function") return def;
+	return undefined;
+}
+
 /**
  * Load the module named by IRIS_LANGFUSE_HOOK, once at startup. A missing or
- * broken module logs one warning and leaves tracing on its defaults.
+ * broken module, or one that takes longer than HOOK_LOAD_TIMEOUT_MS to import
+ * (a top-level await that never settles), logs one warning and leaves tracing
+ * on its defaults. The CLI calls this in main.ts; a host embedding the engine
+ * as a library calls it before its first run.
  */
-export async function loadLangfuseHook(path: string | undefined = process.env.IRIS_LANGFUSE_HOOK?.trim()): Promise<void> {
+export async function loadLangfuseHook(
+	path: string | undefined = process.env.IRIS_LANGFUSE_HOOK?.trim(),
+	timeoutMs = HOOK_LOAD_TIMEOUT_MS,
+): Promise<void> {
 	setLangfuseHook(undefined);
 	if (!path) return;
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
-		const mod = await import(pathToFileURL(resolve(path)).href);
-		const candidate = typeof mod.attributes === "function" ? mod : mod.default;
-		if (typeof candidate?.attributes !== "function") throw new Error("the module exports no attributes() function");
+		const imported = import(pathToFileURL(resolve(path)).href);
+		// A late failure after the timeout must not surface as an unhandled rejection.
+		imported.catch(() => {});
+		const timeout = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => reject(new Error(`the module did not load within ${timeoutMs}ms`)), timeoutMs);
+			timer.unref?.();
+		});
+		const mod = (await Promise.race([imported, timeout])) as Record<string, unknown>;
+		const candidate = hookFromModule(mod);
+		if (!candidate) throw new Error("the module exports no attributes() function");
 		setLangfuseHook(candidate);
 		log.logInfo(`Langfuse hook loaded from ${path}`);
 	} catch (err) {
 		log.logWarning("Langfuse hook could not be loaded (tracing uses the defaults)", err instanceof Error ? err.message : String(err));
+	} finally {
+		clearTimeout(timer);
 	}
 }
 
@@ -386,12 +428,19 @@ export function setLangfuseHook(next: LangfuseHook | undefined): void {
 	hookWarned = false;
 }
 
+interface HookResult {
+	attrs: Record<string, string>;
+	/** `langfuse.trace.metadata.*` keys the hook removed, so core's own root metadata drops them too. */
+	removed: Set<string>;
+}
+
 /**
  * The defaults, adjusted by the hook if one is loaded. A hook that throws, or returns
  * a promise (it must be synchronous), falls back to the defaults with one warning.
  */
-function applyHook(start: TraceStart, defaults: Record<string, string>, captureIo: boolean): Record<string, string> {
-	if (!hook?.attributes) return defaults;
+function applyHook(start: TraceStart, defaults: Record<string, string>, captureIo: boolean): HookResult {
+	const removed = new Set<string>();
+	if (!hook?.attributes) return { attrs: defaults, removed };
 	try {
 		// Copies, so a hook cannot change what the trace sends or the caller's objects.
 		// With payload capture off the hook never sees the user's message either, so it
@@ -407,19 +456,22 @@ function applyHook(start: TraceStart, defaults: Record<string, string>, captureI
 			// Never leave a rejection unhandled: that would take the process down.
 			(out as unknown as Promise<unknown>).then(undefined, () => {});
 			warnHookOnce("Langfuse hook returned a promise; attributes() must be synchronous (tracing uses the defaults)");
-			return defaults;
+			return { attrs: defaults, removed };
 		}
-		if (!out || typeof out !== "object") return defaults;
+		if (!out || typeof out !== "object") return { attrs: defaults, removed };
 		const merged = { ...defaults };
 		for (const [key, value] of Object.entries(out)) {
 			if (!HOOK_KEYS.has(key) && !key.startsWith(HOOK_METADATA_PREFIX)) continue;
 			if (typeof value === "string" && value.trim()) merged[key] = clipText(value);
-			else if (key !== "langfuse.session.id") delete merged[key];
+			else if (key !== "langfuse.session.id") {
+				delete merged[key];
+				if (key.startsWith(HOOK_METADATA_PREFIX)) removed.add(key);
+			}
 		}
-		return merged;
+		return { attrs: merged, removed };
 	} catch (err) {
 		warnHookOnce("Langfuse hook threw (tracing uses the defaults)", err);
-		return defaults;
+		return { attrs: defaults, removed: new Set() };
 	}
 }
 
@@ -444,6 +496,8 @@ export class LangfuseTrace {
 	 * child without them is missing from session totals and session filters.
 	 */
 	private readonly shared: OtelAttr[];
+	/** Root metadata keys the hook removed (core would otherwise still write them). */
+	private readonly removedMetadata: Set<string>;
 	private ended?: TraceEnd;
 	/** Every child span id recorded so far, so a child naming a parent that never was recorded can be re-rooted. */
 	private readonly recordedSpanIds = new Set<string>();
@@ -459,7 +513,8 @@ export class LangfuseTrace {
 		if (start.userId) defaults["langfuse.user.id"] = start.userId;
 		if (client.config.environment) defaults["langfuse.environment"] = client.config.environment;
 		if (client.config.release) defaults["langfuse.release"] = client.config.release;
-		const attrs = applyHook(start, defaults, client.config.captureIo);
+		const { attrs, removed } = applyHook(start, defaults, client.config.captureIo);
+		this.removedMetadata = removed;
 		// What the spans carry is what the trace reports (log line, metadata), even when a hook changed it.
 		this.sessionId = attrs["langfuse.session.id"] ?? start.sessionId;
 		const tags = ["iris", ...(start.transportId ? [`transport:${start.transportId}`] : []), ...(start.tags ?? [])];
@@ -484,9 +539,10 @@ export class LangfuseTrace {
 
 			// Chat messages are capped per message (not as one blob), so the list stays
 			// renderable; same capture switch as every other payload.
+			// A window still over the cap (two huge messages) is sent clipped, like any oversized field.
 			const ioInput = record.messages
 				? this.client.config.captureIo
-					? strAttr("langfuse.observation.input", JSON.stringify(chatWindow(record.messages)))
+					? strAttr("langfuse.observation.input", clipString(JSON.stringify(chatWindow(record.messages))))
 					: undefined
 				: jsonStrAttr("langfuse.observation.input", this.io(record.input));
 			if (ioInput) attrs.push(ioInput);
@@ -615,7 +671,7 @@ export class LangfuseTrace {
 			kind: 1,
 			startTimeUnixNano: toNano(this.startedAt),
 			endTimeUnixNano: toNano(new Date()),
-			attributes: this.withoutSharedDuplicates(attrs),
+			attributes: this.withoutSharedDuplicates(attrs).filter((a) => !this.removedMetadata.has(a.key)),
 			status: {},
 		};
 	}

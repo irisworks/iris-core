@@ -85,8 +85,9 @@ as a truncated JSON string rather than an object.
 
 Each generation's `input` is the run's messages before that call, in chat
 format: the user's message, earlier replies with their tool calls, and tool
-results. Its `output` is the reply with its tool calls. Each message is capped
-at 2,000 characters (a reply's tool-call arguments share that budget), and the
+results. Its `output` is the reply with its tool calls, capped at 19,000
+characters. Each input message is capped at 2,000 characters (a reply's
+tool-call arguments share that budget), and the
 list keeps the first message plus the latest ones, at most 40 and within the
 same 20,000-character cap as every other field, so Langfuse's session view can
 show the turn as a conversation. The system prompt, the per-turn
@@ -141,8 +142,8 @@ Set `IRIS_LANGFUSE_HOOK` to the **absolute** path of a JavaScript module
 (`.mjs`, or `.js` in an ESM package) to change what every span carries without
 patching core. A relative path resolves against the process's working
 directory, which under systemd is usually `/`. The module is loaded once at
-startup and exports a **synchronous** `attributes` function (named, or on its
-default export):
+startup and exports a **synchronous** `attributes` function (named, on its
+default export, or as the default-exported function itself):
 
 ```js
 // langfuse-hook.mjs
@@ -160,14 +161,20 @@ export function attributes(start, defaults) {
 The returned entries are merged over the defaults and stamped on the root span
 and every child. Only the five default keys and `langfuse.trace.metadata.*`
 are accepted; other keys (observation fields, tags) are ignored. A non-string
-or empty value removes that attribute, except `langfuse.session.id`, which
-always stays. The session id a hook sets is also the one the trace logs and
+or empty value removes that attribute, including a `langfuse.trace.metadata.*`
+key Iris itself writes (such as `channelName`), except `langfuse.session.id`,
+which always stays. The session id a hook sets is also the one the trace logs and
 records in its metadata, and a metadata key the hook sets replaces the value
 core would write. The hook receives copies, so it cannot change the trace's
 payload, and with `LANGFUSE_CAPTURE_IO=false` its `start` has no `input`.
-Values are capped at 2,000 characters. If the module cannot be loaded, or
-`attributes` throws or returns a promise, tracing keeps the defaults and logs
-one warning; a hook can never fail a run.
+Values are capped at 2,000 characters. If the module cannot be loaded or does
+not finish loading within 5 seconds, or `attributes` throws or returns a
+promise, tracing keeps the defaults and logs one warning; a hook can never fail
+a run or block startup.
+
+The `iris` service loads the hook at startup. A host that embeds the runtime as
+a library calls `loadLangfuseHook()` (exported by the package) once before its
+first run.
 
 A hook that changes `langfuse.session.id` also changes how traces are found: the
 `sessionId` that `POST /sessions/:id/message` returns is still the Iris session
