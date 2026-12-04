@@ -19,6 +19,9 @@
  */
 
 import { createHash, randomUUID } from "crypto";
+import { resolve } from "path";
+import { pathToFileURL } from "url";
+import { stripDynamicContext } from "./context.js";
 import * as log from "./log.js";
 
 const DEFAULT_BASE_URL = "https://cloud.langfuse.com";
@@ -71,11 +74,114 @@ export interface GenerationRecord {
 	startTime: Date;
 	endTime: Date;
 	input?: unknown;
+	/**
+	 * The turn's messages before this call, in chat format (see toChatMessage).
+	 * Sent as the generation's input instead of `input`, each message already
+	 * capped, so the list stays valid chat data Langfuse can render.
+	 */
+	messages?: ChatMessage[];
 	output?: unknown;
 	usage?: RunUsage;
 	errorMessage?: string;
 	/** Nest this generation under the tool span recorded with the same `spanKey` (a task's own model calls). */
 	parentSpanKey?: string;
+}
+
+/** One message in the OpenAI-style chat shape Langfuse renders as a conversation. */
+export interface ChatMessage {
+	role: "user" | "assistant" | "tool";
+	content: string;
+	tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[];
+	tool_call_id?: string;
+}
+
+/** Per-message cap: one large tool result must not swamp the generation's input. */
+const MAX_MESSAGE_CHARS = 2000;
+/**
+ * Cap for a generation's own reply (its output): the old text-only output was capped
+ * at the field limit, so a reply is not cut to the history cap. Kept under
+ * MAX_FIELD_CHARS so the chat wrapper still fits and the reply stays a chat object.
+ */
+export const MAX_REPLY_CHARS = 19000;
+/**
+ * Most messages sent per generation (the turn's first message plus the latest
+ * ones). ponytail: a fixed window; a very long turn loses its middle messages
+ * in the chat view only — tool observations still carry every call in full.
+ */
+const MAX_TURN_MESSAGES = 40;
+
+function clipText(value: string, max = MAX_MESSAGE_CHARS): string {
+	return value.length > max ? `${value.slice(0, max)}… (truncated)` : value;
+}
+
+/** Text parts of a pi-ai content value (a string or a list of parts); images become a marker. */
+function contentText(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return content
+		.map((part) => {
+			if (part?.type === "text") return String(part.text ?? "");
+			if (part?.type === "image") return "[image]";
+			return ""; // thinking and tool calls are not message text
+		})
+		.filter(Boolean)
+		.join("\n");
+}
+
+/**
+ * A pi-agent message (user, assistant, or toolResult) as a capped chat message,
+ * or undefined for anything else. Assistant thinking is left out; tool calls
+ * keep their name and (capped) JSON arguments. An assistant message with no text
+ * and no tool calls (an error, an abort, a thinking-only stub) is undefined too.
+ * `maxChars` caps the text, and the tool-call arguments share it.
+ */
+export function toChatMessage(message: unknown, maxChars = MAX_MESSAGE_CHARS): ChatMessage | undefined {
+	try {
+		const m = message as { role?: string; content?: unknown; toolCallId?: string };
+		// The prompt's user message starts with a <dynamic_context> block (memory, user
+		// details, MCP status); only what the user wrote belongs in the trace.
+		if (m?.role === "user") return { role: "user", content: clipText(stripDynamicContext(contentText(m.content)), maxChars) };
+		if (m?.role === "toolResult") {
+			return { role: "tool", tool_call_id: String(m.toolCallId ?? ""), content: clipText(contentText(m.content), maxChars) };
+		}
+		if (m?.role === "assistant") {
+			const parts = (Array.isArray(m.content) ? m.content : []).filter((part: { type?: string }) => part?.type === "toolCall");
+			// The calls share one budget (no per-call floor), so a reply with many calls stays small.
+			const argsCap = Math.floor(maxChars / Math.max(parts.length, 1));
+			const calls = parts.map((part: { id?: string; name?: string; arguments?: unknown }) => {
+				const args = JSON.stringify(part.arguments ?? {});
+				return {
+					id: clipText(String(part.id ?? ""), 100),
+					type: "function" as const,
+					function: {
+						name: clipText(String(part.name ?? ""), 100),
+						arguments: args.length > argsCap ? `${args.slice(0, argsCap)}… (truncated)` : args,
+					},
+				};
+			});
+			const text = contentText(m.content);
+			if (!text && !calls.length) return undefined;
+			const chat: ChatMessage = { role: "assistant", content: clipText(text, maxChars) };
+			if (calls.length) chat.tool_calls = calls;
+			return chat;
+		}
+	} catch {
+		// Tracing must never break a run.
+	}
+	return undefined;
+}
+
+/**
+ * The first message (what started the turn) plus the latest ones: at most
+ * MAX_TURN_MESSAGES, and shrunk from the oldest middle message until the
+ * serialized list fits MAX_FIELD_CHARS like every other payload field. Two very
+ * large messages can still exceed it; recordGeneration clips that case.
+ */
+export function chatWindow(messages: ChatMessage[]): ChatMessage[] {
+	const window =
+		messages.length <= MAX_TURN_MESSAGES ? [...messages] : [messages[0], ...messages.slice(-(MAX_TURN_MESSAGES - 1))];
+	while (window.length > 2 && JSON.stringify(window).length > MAX_FIELD_CHARS) window.splice(1, 1);
+	return window;
 }
 
 export interface ToolRecord {
@@ -232,6 +338,145 @@ export function langfuseConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Lan
 	};
 }
 
+// -- Override hook (IRIS_LANGFUSE_HOOK) -----------------------------------------
+
+/**
+ * An optional module that adjusts the attributes stamped on every span of a trace,
+ * so an install can rename sessions or add trace metadata without patching core.
+ * It exports `attributes` (named, or on its default export).
+ */
+export interface LangfuseHook {
+	/**
+	 * Synchronous. Receives a copy of the trace start and a copy of the default
+	 * attributes (`langfuse.session.id`, `langfuse.user.id`, `langfuse.environment`,
+	 * `langfuse.release`, `langfuse.trace.name`). The returned entries are merged over
+	 * the defaults. Only those five keys and `langfuse.trace.metadata.*` are accepted;
+	 * anything else is ignored. A non-string or empty value removes that attribute,
+	 * except `langfuse.session.id`, which always stays.
+	 */
+	attributes?(start: TraceStart, defaults: Record<string, string>): Record<string, unknown> | undefined;
+}
+
+/** The identity keys a hook may set; plus anything under `langfuse.trace.metadata.`. */
+const HOOK_KEYS = new Set([
+	"langfuse.session.id",
+	"langfuse.user.id",
+	"langfuse.environment",
+	"langfuse.release",
+	"langfuse.trace.name",
+]);
+const HOOK_METADATA_PREFIX = "langfuse.trace.metadata.";
+
+let hook: LangfuseHook | undefined;
+let hookWarned = false;
+
+function warnHookOnce(message: string, err?: unknown): void {
+	if (hookWarned) return;
+	hookWarned = true;
+	log.logWarning(message, err === undefined ? "" : err instanceof Error ? err.message : String(err));
+}
+
+/** How long startup waits for the hook module to import before going on without it. */
+const HOOK_LOAD_TIMEOUT_MS = 5000;
+
+/** The hook in a loaded module: a named `attributes`, a default export carrying one, or a default-exported function. */
+function hookFromModule(mod: Record<string, unknown>): LangfuseHook | undefined {
+	if (typeof mod.attributes === "function") return mod as LangfuseHook;
+	const def = mod.default as LangfuseHook | ((...args: never[]) => unknown) | undefined;
+	if (typeof def === "function") return { attributes: def as LangfuseHook["attributes"] };
+	if (typeof def?.attributes === "function") return def;
+	return undefined;
+}
+
+/**
+ * Load the module named by IRIS_LANGFUSE_HOOK, once at startup. A missing or
+ * broken module, or one that takes longer than HOOK_LOAD_TIMEOUT_MS to import
+ * (a top-level await that never settles), logs one warning and leaves tracing
+ * on its defaults. The CLI calls this in main.ts; a host embedding the engine
+ * as a library calls it before its first run.
+ */
+export async function loadLangfuseHook(
+	path: string | undefined = process.env.IRIS_LANGFUSE_HOOK?.trim(),
+	timeoutMs = HOOK_LOAD_TIMEOUT_MS,
+): Promise<void> {
+	setLangfuseHook(undefined);
+	if (!path) return;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		const imported = import(pathToFileURL(resolve(path)).href);
+		// A late failure after the timeout must not surface as an unhandled rejection.
+		imported.catch(() => {});
+		const timeout = new Promise<never>((_, reject) => {
+			timer = setTimeout(() => reject(new Error(`the module did not load within ${timeoutMs}ms`)), timeoutMs);
+			timer.unref?.();
+		});
+		const mod = (await Promise.race([imported, timeout])) as Record<string, unknown>;
+		const candidate = hookFromModule(mod);
+		if (!candidate) throw new Error("the module exports no attributes() function");
+		setLangfuseHook(candidate);
+		log.logInfo(`Langfuse hook loaded from ${path}`);
+	} catch (err) {
+		log.logWarning("Langfuse hook could not be loaded (tracing uses the defaults)", err instanceof Error ? err.message : String(err));
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** Test seam: install (or clear) a hook directly. */
+export function setLangfuseHook(next: LangfuseHook | undefined): void {
+	hook = next;
+	hookWarned = false;
+}
+
+interface HookResult {
+	attrs: Record<string, string>;
+	/** `langfuse.trace.metadata.*` keys the hook removed, so core's own root metadata drops them too. */
+	removed: Set<string>;
+}
+
+/**
+ * The defaults, adjusted by the hook if one is loaded. A hook that throws, or returns
+ * a promise (it must be synchronous), falls back to the defaults with one warning.
+ */
+function applyHook(start: TraceStart, defaults: Record<string, string>, captureIo: boolean): HookResult {
+	const removed = new Set<string>();
+	if (!hook?.attributes) return { attrs: defaults, removed };
+	try {
+		// Copies, so a hook cannot change what the trace sends or the caller's objects.
+		// With payload capture off the hook never sees the user's message either, so it
+		// cannot route it around the capture switch.
+		const startCopy: TraceStart = {
+			...start,
+			input: captureIo ? start.input : undefined,
+			metadata: start.metadata ? { ...start.metadata } : undefined,
+			tags: start.tags ? [...start.tags] : undefined,
+		};
+		const out = hook.attributes(startCopy, { ...defaults });
+		if (out && typeof (out as { then?: unknown }).then === "function") {
+			// Never leave a rejection unhandled: that would take the process down.
+			(out as unknown as Promise<unknown>).then(undefined, () => {});
+			warnHookOnce("Langfuse hook returned a promise; attributes() must be synchronous (tracing uses the defaults)");
+			return { attrs: defaults, removed };
+		}
+		if (!out || typeof out !== "object") return { attrs: defaults, removed };
+		const merged = { ...defaults };
+		for (const [key, value] of Object.entries(out)) {
+			if (!HOOK_KEYS.has(key) && !key.startsWith(HOOK_METADATA_PREFIX)) continue;
+			if (typeof value === "string" && value.trim()) merged[key] = clipText(value);
+			else if (key !== "langfuse.session.id") {
+				delete merged[key];
+				if (key.startsWith(HOOK_METADATA_PREFIX)) removed.add(key);
+			}
+		}
+		return { attrs: merged, removed };
+	} catch (err) {
+		warnHookOnce("Langfuse hook threw (tracing uses the defaults)", err);
+		return { attrs: defaults, removed: new Set() };
+	}
+}
+
+// ---------------------------------------------------------------------------
+
 /**
  * One in-flight run trace. Observations are buffered as OTel child spans and
  * shipped by `flush()`; the root span (representing the trace) is rebuilt on
@@ -245,6 +490,14 @@ export class LangfuseTrace {
 	private readonly rootSpanId: string;
 	private readonly startedAt = new Date();
 	private readonly childSpans: OtelSpan[] = [];
+	/**
+	 * Session, user, environment, release, trace name and tags, stamped on EVERY span.
+	 * Langfuse v4 (events-only) reads these per observation, not from the root, so a
+	 * child without them is missing from session totals and session filters.
+	 */
+	private readonly shared: OtelAttr[];
+	/** Root metadata keys the hook removed (core would otherwise still write them). */
+	private readonly removedMetadata: Set<string>;
 	private ended?: TraceEnd;
 	/** Every child span id recorded so far, so a child naming a parent that never was recorded can be re-rooted. */
 	private readonly recordedSpanIds = new Set<string>();
@@ -253,7 +506,19 @@ export class LangfuseTrace {
 		private readonly client: LangfuseClient,
 		private readonly start: TraceStart,
 	) {
-		this.sessionId = start.sessionId;
+		const defaults: Record<string, string> = {
+			"langfuse.session.id": start.sessionId,
+			"langfuse.trace.name": start.name ?? "iris-run",
+		};
+		if (start.userId) defaults["langfuse.user.id"] = start.userId;
+		if (client.config.environment) defaults["langfuse.environment"] = client.config.environment;
+		if (client.config.release) defaults["langfuse.release"] = client.config.release;
+		const { attrs, removed } = applyHook(start, defaults, client.config.captureIo);
+		this.removedMetadata = removed;
+		// What the spans carry is what the trace reports (log line, metadata), even when a hook changed it.
+		this.sessionId = attrs["langfuse.session.id"] ?? start.sessionId;
+		const tags = ["iris", ...(start.transportId ? [`transport:${start.transportId}`] : []), ...(start.tags ?? [])];
+		this.shared = [...Object.entries(attrs).map(([key, value]) => strAttr(key, value)), arrAttr("langfuse.trace.tags", tags)];
 		this._traceIdHex = traceIdHex(this.traceId);
 		this.rootSpanId = spanIdHex(randomUUID());
 	}
@@ -272,7 +537,14 @@ export class LangfuseTrace {
 			const model = record.model ?? this.start.model;
 			if (model) attrs.push(strAttr("langfuse.observation.model.name", model));
 
-			const ioInput = jsonStrAttr("langfuse.observation.input", this.io(record.input));
+			// Chat messages are capped per message (not as one blob), so the list stays
+			// renderable; same capture switch as every other payload.
+			// A window still over the cap (two huge messages) is sent clipped, like any oversized field.
+			const ioInput = record.messages
+				? this.client.config.captureIo
+					? strAttr("langfuse.observation.input", clipString(JSON.stringify(chatWindow(record.messages))))
+					: undefined
+				: jsonStrAttr("langfuse.observation.input", this.io(record.input));
 			if (ioInput) attrs.push(ioInput);
 			const ioOutput = jsonStrAttr("langfuse.observation.output", this.io(record.output));
 			if (ioOutput) attrs.push(ioOutput);
@@ -302,7 +574,6 @@ export class LangfuseTrace {
 				);
 			}
 			if (record.errorMessage) attrs.push(strAttr("langfuse.observation.status_message", record.errorMessage));
-			if (this.client.config.environment) attrs.push(strAttr("langfuse.environment", this.client.config.environment));
 
 			this.pushChild(record.name ?? "llm-call", record.startTime, record.endTime, attrs, undefined, record.parentSpanKey);
 		} catch {
@@ -320,7 +591,6 @@ export class LangfuseTrace {
 			if (ioInput) attrs.push(ioInput);
 			const ioOutput = jsonStrAttr("langfuse.observation.output", this.io(record.output));
 			if (ioOutput) attrs.push(ioOutput);
-			if (this.client.config.environment) attrs.push(strAttr("langfuse.environment", this.client.config.environment));
 
 			this.pushChild(record.name, record.startTime, record.endTime, attrs, record.spanKey, record.parentSpanKey);
 		} catch {
@@ -352,24 +622,14 @@ export class LangfuseTrace {
 
 	private rootSpan(): OtelSpan {
 		const usage = this.ended?.usage;
-		const tags = [
-			"iris",
-			...(this.start.transportId ? [`transport:${this.start.transportId}`] : []),
-			...(this.start.tags ?? []),
-		];
 
 		const attrs: OtelAttr[] = [
-			strAttr("langfuse.session.id", this.sessionId),
-			strAttr("langfuse.trace.name", this.start.name ?? "iris-run"),
-			arrAttr("langfuse.trace.tags", tags),
+			...this.shared,
 			strAttr("langfuse.trace.metadata.source", "iris-runtime"),
 			strAttr("langfuse.trace.metadata.channelId", this.start.channelId),
 			strAttr("langfuse.trace.metadata.sessionId", this.sessionId),
 		];
 
-		if (this.start.userId) attrs.push(strAttr("langfuse.user.id", this.start.userId));
-		if (this.client.config.environment) attrs.push(strAttr("langfuse.environment", this.client.config.environment));
-		if (this.client.config.release) attrs.push(strAttr("langfuse.release", this.client.config.release));
 		if (this.start.provider) attrs.push(strAttr("langfuse.trace.metadata.provider", this.start.provider));
 		if (this.start.model) attrs.push(strAttr("langfuse.trace.metadata.model", this.start.model));
 		if (this.start.transportId) attrs.push(strAttr("langfuse.trace.metadata.transportId", this.start.transportId));
@@ -391,10 +651,18 @@ export class LangfuseTrace {
 			if (v !== undefined && v !== null) attrs.push(strAttr(`langfuse.trace.metadata.${k}`, String(v)));
 		}
 
-		const ioInput = jsonStrAttr("langfuse.trace.input", this.io(this.start.input));
-		if (ioInput) attrs.push(ioInput);
-		const ioOutput = jsonStrAttr("langfuse.trace.output", this.io(this.ended?.output));
-		if (ioOutput) attrs.push(ioOutput);
+		// The turn's message and reply, as both trace-level fields (older servers) and
+		// observation-level ones (v4 reads input/output per observation only).
+		const input = this.io(this.start.input);
+		const output = this.io(this.ended?.output);
+		for (const attr of [
+			jsonStrAttr("langfuse.trace.input", input),
+			jsonStrAttr("langfuse.trace.output", output),
+			jsonStrAttr("langfuse.observation.input", input),
+			jsonStrAttr("langfuse.observation.output", output),
+		]) {
+			if (attr) attrs.push(attr);
+		}
 
 		return {
 			traceId: this._traceIdHex,
@@ -403,9 +671,25 @@ export class LangfuseTrace {
 			kind: 1,
 			startTimeUnixNano: toNano(this.startedAt),
 			endTimeUnixNano: toNano(new Date()),
-			attributes: attrs,
+			attributes: this.withoutSharedDuplicates(attrs).filter((a) => !this.removedMetadata.has(a.key)),
 			status: {},
 		};
+	}
+
+	/**
+	 * Keep the first occurrence of every key that the shared list also sets. The shared
+	 * list leads `attrs`, so a value the hook chose (e.g. a `langfuse.trace.metadata.*`
+	 * key core also writes on the root) wins instead of being sent twice.
+	 */
+	private withoutSharedDuplicates(attrs: OtelAttr[]): OtelAttr[] {
+		const sharedKeys = new Set(this.shared.map((a) => a.key));
+		const seen = new Set<string>();
+		return attrs.filter((a) => {
+			if (!sharedKeys.has(a.key)) return true;
+			if (seen.has(a.key)) return false;
+			seen.add(a.key);
+			return true;
+		});
 	}
 
 	/**
@@ -432,7 +716,7 @@ export class LangfuseTrace {
 			kind: 1,
 			startTimeUnixNano: toNano(startTime),
 			endTimeUnixNano: toNano(endTime),
-			attributes,
+			attributes: [...attributes, ...this.shared],
 			status: {},
 		});
 	}

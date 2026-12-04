@@ -8,6 +8,7 @@ import { startBridgeServer } from "./engine/bridge.js";
 import { downloadChannel } from "./transports/slack/download.js";
 import { createEngine } from "./engine/index.js";
 import { createEventsWatcher } from "./engine/events.js";
+import { loadLangfuseHook } from "./engine/langfuse.js";
 import * as log from "./engine/log.js";
 import { shutdownMcp } from "./engine/mcp/index.js";
 import { parseSandboxArg, type SandboxConfig, validateSandbox } from "./engine/sandbox.js";
@@ -131,6 +132,10 @@ const { workingDir, sandbox, provider, model, environment, apiPort } = {
 const SLACK_ENABLED = !!(IRIS_SLACK_APP_TOKEN && IRIS_SLACK_BOT_TOKEN);
 
 await validateSandbox(sandbox);
+
+// Optional Langfuse attribute override (IRIS_LANGFUSE_HOOK), loaded before any run
+// opens a trace. A missing or broken module only logs a warning.
+await loadLangfuseHook();
 
 // ============================================================================
 // Engine (per-channel state + run/stop/compact/reset flows)

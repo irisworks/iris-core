@@ -31,6 +31,7 @@ Set these in `/iris/.env` (or the service environment):
 | `LANGFUSE_TIMEOUT_MS` | no | Per-request ingestion timeout. Default `5000`. |
 | `LANGFUSE_ENABLED` | no | Set to `false` or `0` to disable tracing even when keys are present. |
 | `LANGFUSE_CAPTURE_IO` | no | Set to `false` or `0` to omit all prompt, reply, and tool payloads while still recording names, timings, tokens, and cost. See [What leaves the host](#what-leaves-the-host). |
+| `IRIS_LANGFUSE_HOOK` | no | Path to a JavaScript module that adjusts the attributes stamped on every span. See [Overriding attributes](#overriding-attributes). |
 
 Iris talks to Langfuse's OTel ingestion API (`POST /api/public/otel/v1/traces`,
 OTLP/HTTP JSON) over plain HTTP with basic auth — no Langfuse SDK is installed.
@@ -69,11 +70,32 @@ Inside the trace:
 
 Scheduled `--as-task` runs are not recorded yet.
 
+Session, user, environment, release, trace name and tags are stamped on
+**every** observation, not only the trace's root span. Langfuse v4
+(events-only mode) reads them per observation, so a generation without them
+would be missing from the session's cost and token totals and from Session ID
+filters. Likewise the turn's message and reply are sent both as trace
+`input`/`output` and as the root observation's `input`/`output`, which is what
+v4 shows. Sending both keeps older servers working, at the cost of carrying the
+(capped) message and reply twice in the root span.
+
 Input/output fields are capped at 20,000 characters. Structured payloads (tool
 arguments) are measured by their serialized size and, when oversized, recorded
 as a truncated JSON string rather than an object.
 
-Generations carry no prompt text: no system prompt and no user messages are sent, only replies (and, for a task's calls, the small descriptor above).
+Each generation's `input` is the run's messages before that call, in chat
+format: the user's message, earlier replies with their tool calls, and tool
+results. Its `output` is the reply with its tool calls, capped at 19,000
+characters. Each input message is capped at 2,000 characters (a reply's
+tool-call arguments share that budget), and the
+list keeps the first message plus the latest ones, at most 40 and within the
+same 20,000-character cap as every other field, so Langfuse's session view can
+show the turn as a conversation. The system prompt, the per-turn
+`<dynamic_context>` block (memory, user details, MCP status), earlier turns and
+thinking are never sent. Token and cost figures still cover
+everything the model received, since they come from the provider's usage
+report.
+A task's `task-llm-call` generations are the exception: they carry only the short descriptor above.
 
 ## What leaves the host
 
@@ -110,7 +132,53 @@ response, so a caller that only holds a turn response can still resolve the
 session to look up its traces.
 
 Multi-turn sessions accumulate one trace per turn under the same session id;
-Langfuse aggregates them at the session level.
+Langfuse aggregates them at the session level. In the Langfuse UI, the Sessions
+page lists a session's turns in order, and opening a turn shows its tree of
+generations and tool calls.
+
+## Overriding attributes
+
+Set `IRIS_LANGFUSE_HOOK` to the **absolute** path of a JavaScript module
+(`.mjs`, or `.js` in an ESM package) to change what every span carries without
+patching core. A relative path resolves against the process's working
+directory, which under systemd is usually `/`. The module is loaded once at
+startup and exports a **synchronous** `attributes` function (named, on its
+default export, or as the default-exported function itself):
+
+```js
+// langfuse-hook.mjs
+export function attributes(start, defaults) {
+  // start: { sessionId, channelId, userId, name, transportId, model, provider, ... }
+  // defaults: { "langfuse.session.id", "langfuse.user.id", "langfuse.environment",
+  //             "langfuse.release", "langfuse.trace.name" } (only those that are set)
+  return {
+    "langfuse.session.id": `team-a:${defaults["langfuse.session.id"]}`,
+    "langfuse.trace.metadata.team": "team-a",
+  };
+}
+```
+
+The returned entries are merged over the defaults and stamped on the root span
+and every child. Only the five default keys and `langfuse.trace.metadata.*`
+are accepted; other keys (observation fields, tags) are ignored. A non-string
+or empty value removes that attribute, including a `langfuse.trace.metadata.*`
+key Iris itself writes (such as `channelName`), except `langfuse.session.id`,
+which always stays. The session id a hook sets is also the one the trace logs and
+records in its metadata, and a metadata key the hook sets replaces the value
+core would write. The hook receives copies, so it cannot change the trace's
+payload, and with `LANGFUSE_CAPTURE_IO=false` its `start` has no `input`.
+Values are capped at 2,000 characters. If the module cannot be loaded or does
+not finish loading within 5 seconds, or `attributes` throws or returns a
+promise, tracing keeps the defaults and logs one warning; a hook can never fail
+a run or block startup.
+
+The `iris` service loads the hook at startup. A host that embeds the runtime as
+a library calls `loadLangfuseHook()` (exported by the package) once before its
+first run.
+
+A hook that changes `langfuse.session.id` also changes how traces are found: the
+`sessionId` that `POST /sessions/:id/message` returns is still the Iris session
+id, so a caller that looks traces up by it must apply the same rename.
 
 ## Failure behaviour
 
