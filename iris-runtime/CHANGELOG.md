@@ -26,6 +26,18 @@
   and tool calls. The turn's message and reply are also sent as the root
   observation's `input`/`output`, which v4 displays (#312).
 
+## [1.13.1] - 2026-12-02
+
+### Fixed
+
+- Everything a `task` does is now recorded. Its tokens and cost are added to
+  the run's totals, each of its model calls is a `task-llm-call` generation in
+  the Langfuse trace and each of its tool calls (bash, read, edit, MCP, ...) is
+  a `TOOL` observation, all nested under the `task` observation (a generation's
+  `input` is only the context, system prompt size and tool names). Before, a
+  task's spend and inner steps were missing from both. This includes tasks that
+  fail or time out; scheduled `--as-task` runs are not recorded yet.
+
 ## [1.13.0] - 2026-12-02
 
 ### Added
@@ -38,13 +50,6 @@
 - `task` tool takes optional `context: "lean"` (skills index only, no
   constitution) and a `tools` allow-list, so cheap tasks skip the full system
   prompt. `IRIS_TASK_CONTEXT=lean` makes lean the default; it stays `full`.
-- Everything a `task` does is now recorded. Its tokens and cost are added to
-  the run's totals, each of its model calls is a `task-llm-call` generation in
-  the Langfuse trace and each of its tool calls (bash, read, edit, MCP, ...) is
-  a `TOOL` observation, all nested under the `task` observation (a generation's
-  `input` is only the context, system prompt size and tool names). Before, a
-  task's spend and inner steps were missing from both. This includes tasks that
-  fail or time out; scheduled `--as-task` runs are not recorded yet.
 
 ### Changed
 
