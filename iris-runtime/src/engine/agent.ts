@@ -19,7 +19,14 @@ import { homedir } from "os";
 import { join } from "path";
 import { loadAgentRegistry, type AgentRegistry } from "./bridge.js";
 import { publishChannelEvent } from "./channel-observers.js";
-import { type ChatMessage, getLangfuseClient, langfuseSessionId, type LangfuseTrace, toChatMessage } from "./langfuse.js";
+import {
+	type ChatMessage,
+	getLangfuseClient,
+	langfuseSessionId,
+	type LangfuseTrace,
+	MAX_REPLY_CHARS,
+	toChatMessage,
+} from "./langfuse.js";
 import {
 	createIrisSettingsManager,
 	readResetWatermark,
@@ -1218,7 +1225,8 @@ Each built-in tool requires a "label" parameter (shown to user).
 					startTime: runState.generationStart ?? new Date(),
 					endTime: new Date(),
 					messages: runState.turnMessages.slice(),
-					output: chat ?? (text || undefined),
+					// The reply itself is not cut to the history's per-message cap.
+					output: runState.trace ? toChatMessage(agentEvent.message, MAX_REPLY_CHARS) : undefined,
 					usage: assistantMsg.usage,
 					errorMessage: assistantMsg.errorMessage,
 				});

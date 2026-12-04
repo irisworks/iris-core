@@ -16,6 +16,7 @@ import {
 	setLangfuseHook,
 	toChatMessage,
 	chatWindow,
+	MAX_REPLY_CHARS,
 } from "../dist/engine/langfuse.js";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -322,6 +323,50 @@ test("the chat list fits the field cap, and many tool calls share one message bu
 	assert.ok(JSON.stringify(reply).length < 5000, "a reply with many calls stays far under the 20,000 cap");
 });
 
+test("a generation's own reply keeps its full length; only history messages are capped at 2,000", () => {
+	const long = { role: "assistant", content: [{ type: "text", text: "r".repeat(6000) }] };
+	assert.equal(toChatMessage(long, MAX_REPLY_CHARS).content.length, 6000);
+	assert.ok(toChatMessage(long).content.length < 2100);
+});
+
+test("an assistant message with no text and no tool calls (error, abort) is no chat message", () => {
+	assert.equal(toChatMessage({ role: "assistant", content: [] }), undefined);
+	assert.equal(toChatMessage({ role: "assistant", content: [{ type: "thinking", thinking: "hmm" }] }), undefined);
+});
+
+test("many tool calls have no per-call floor, and an oversized input is still clipped to the field cap", async () => {
+	const calls = Array.from({ length: 150 }, (_, i) => ({
+		type: "toolCall",
+		id: `toolu_${String(i).padStart(24, "0")}`,
+		name: "bash",
+		arguments: { command: "y".repeat(5000) },
+	}));
+	const reply = toChatMessage({ role: "assistant", content: calls });
+	assert.ok(JSON.stringify(reply).length < 20_000, "150 ordinary calls stay a chat object under the field cap");
+
+	// Pathological ids/names can still outgrow it; what is sent is clipped regardless.
+	const cap = 20_000 + "… (truncated)".length + 2;
+	const wild = calls.map((c) => ({ ...c, id: "i".repeat(300), name: "n".repeat(300) }));
+	const huge = (role) => ({ role, content: "z".repeat(15_000) });
+	const stub = await stubLangfuse();
+	const trace = client(stub.baseUrl).startTrace({ sessionId: "s", channelId: "SESSION-s" });
+	const t = new Date("2026-07-30T10:00:00.000Z");
+	trace.recordGeneration({
+		startTime: t,
+		endTime: t,
+		messages: [huge("user"), huge("tool")],
+		output: toChatMessage({ role: "assistant", content: wild }, MAX_REPLY_CHARS),
+		usage,
+	});
+	await trace.flush();
+	const gen = childSpanOfType(getSpans(stub.payloads[0]), "generation");
+	assert.ok(getAttr(gen, "langfuse.observation.input").length <= cap);
+	// An oversized structure degrades to a truncated JSON string (see "oversized structured payloads").
+	const out = jsonAttr(gen, "langfuse.observation.output");
+	assert.equal(typeof out, "string");
+	assert.ok(out.length <= cap);
+});
+
 test("with payload capture off a hook never sees the user's message, and its values are capped", async () => {
 	let seen;
 	setLangfuseHook({ attributes: (start) => ((seen = start.input), { "langfuse.trace.metadata.note": "z".repeat(5000) }) });
@@ -453,6 +498,19 @@ test("a hook cannot set core-owned keys, cannot drop the session, and its metada
 	}
 });
 
+test("a hook can remove trace metadata core writes on the root (e.g. channelName)", async () => {
+	setLangfuseHook({ attributes: () => ({ "langfuse.trace.metadata.channelName": "" }) });
+	try {
+		const stub = await stubLangfuse();
+		await flushOne(stub.baseUrl, { metadata: { channelName: "secret-channel" } });
+		const root = rootSpan(getSpans(stub.payloads[0]));
+		assert.equal(getAttr(root, "langfuse.trace.metadata.channelName"), undefined);
+		assert.equal(getAttr(root, "langfuse.trace.metadata.channelId"), "SESSION-session-1", "other metadata stays");
+	} finally {
+		setLangfuseHook(undefined);
+	}
+});
+
 test("a hook gets copies: mutating them changes neither the trace nor the caller's objects", async () => {
 	const metadata = { channelName: "c" };
 	const tags = ["t1"];
@@ -496,6 +554,34 @@ test("loadLangfuseHook imports the named module, and falls back on a bad path or
 
 		await loadLangfuseHook(undefined); // unset: defaults, no warning
 		stub = await stubLangfuse();
+		assert.equal((await flushOne(stub.baseUrl)).sessionId, "session-1");
+	} finally {
+		setLangfuseHook(undefined);
+	}
+});
+
+test("loadLangfuseHook accepts a default-exported attributes function", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lf-hook-"));
+	const path = join(dir, "default.mjs");
+	writeFileSync(path, 'export default function attributes() { return { "langfuse.session.id": "from-default" }; }\n');
+	try {
+		await loadLangfuseHook(path);
+		const stub = await stubLangfuse();
+		assert.equal((await flushOne(stub.baseUrl)).sessionId, "from-default");
+	} finally {
+		setLangfuseHook(undefined);
+	}
+});
+
+test("a hook module that never finishes loading cannot block startup", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lf-hook-"));
+	const path = join(dir, "hang.mjs");
+	writeFileSync(path, 'await new Promise(() => {});\nexport function attributes() { return { "langfuse.session.id": "late" }; }\n');
+	try {
+		const started = Date.now();
+		await loadLangfuseHook(path, 100);
+		assert.ok(Date.now() - started < 2000, "load gave up after the timeout");
+		const stub = await stubLangfuse();
 		assert.equal((await flushOne(stub.baseUrl)).sessionId, "session-1");
 	} finally {
 		setLangfuseHook(undefined);
