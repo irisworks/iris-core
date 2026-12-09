@@ -73,7 +73,7 @@ open questions on 2026-12-09:
 | Optional | A Linux sandbox for CLIs, repo work and test suites. Gated on a command-approval flow. |
 | Skills | Each skill declares what it needs; a deploy only offers skills it can run. |
 | Channels | Web UI and Telegram by default. Slack later as an add-on. |
-| Default model | Workers AI by default, so a fresh deploy answers at once. The setup page prompts the user to switch to their own key via AI Gateway. Unified Billing is left out of the first version. |
+| Default model | The user's own key via AI Gateway (bring your own key); the setup page asks for it first. Workers AI is an option for trying Iris without a key. Unified Billing is left out of the first version. |
 | Foundry and Bedrock | In scope, through a direct lane next to the gateway lane (see [Models](#models)). The Bedrock spike is not run yet. |
 | Tool-round limit | None, the same as core. See [Run limits](#run-limits). |
 | Code shared with core | Copy first; move to a small published package once both sides stabilise, or sooner if the copies drift. |
@@ -537,17 +537,18 @@ The options for the default:
 
 | Option | First five minutes | Quality | Notes |
 |---|---|---|---|
-| Bring your own key via AI Gateway | User stores an Anthropic/OpenAI key in AI Gateway | Best | One extra setup step |
-| Workers AI | Works on deploy, no key | Weaker; few models document tool calling | Good for trying it out |
+| Bring your own key via AI Gateway (default) | User stores an Anthropic/OpenAI key in AI Gateway | Best | One extra setup step |
+| Workers AI (option) | Works on deploy, no key | Weaker; few models document tool calling | Good for trying it out |
 | Unified Billing via AI Gateway | Buy credits in the Cloudflare dashboard | Best | No provider account needed; also the natural metering point for iris-cloud. Not in the first version. |
 
 Decision (2026-12-09):
 
 - Route every gateway-eligible model call through AI Gateway; other hosts take
   the direct lane.
-- Default to Workers AI so a fresh deploy answers immediately.
-- Have the setup page prompt the user to switch to their own key (bring your
-  own key via AI Gateway).
+- Default to the user's own key (bring your own key via AI Gateway). The
+  setup page asks for it first.
+- Offer Workers AI as an option for trying Iris without a key. It is weaker
+  and few of its models document tool calling, so it is not the default.
 - Leave Unified Billing out of the first version. It remains the natural
   metering point for iris-cloud later.
 
