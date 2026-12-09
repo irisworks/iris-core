@@ -6,8 +6,9 @@ description: Design proposal for a lighter, single-tenant Iris that runs on Clou
 # Design: Iris Lite — serverless Iris on Cloudflare Workers
 
 Status: draft for review. Not yet implemented. Tracking issue:
-[#304](https://github.com/irisworks/iris-core/issues/304). Two decisions are
-still open and block the build; see [Open questions](#open-questions).
+[#304](https://github.com/irisworks/iris-core/issues/304). Two questions are
+still open, both about Foundry and Bedrock parity; see
+[Open questions](#open-questions).
 
 ## Context
 
@@ -60,7 +61,8 @@ Non-goals for the first version:
 
 ## Decisions taken so far
 
-From the brainstorm with the maintainer on 2026-10-27:
+From the brainstorm with the maintainer on 2026-10-27, and the review of the
+open questions on 2026-12-09:
 
 | Topic | Decision |
 |---|---|
@@ -71,6 +73,12 @@ From the brainstorm with the maintainer on 2026-10-27:
 | Optional | A Linux sandbox for CLIs, repo work and test suites. Gated on a command-approval flow. |
 | Skills | Each skill declares what it needs; a deploy only offers skills it can run. |
 | Channels | Web UI and Telegram by default. Slack later as an add-on. |
+| Default model | Workers AI by default, so a fresh deploy answers at once. The setup page prompts the user to switch to their own key via AI Gateway. Unified Billing is left out of the first version. |
+| Foundry and Bedrock | In scope, through a direct lane next to the gateway lane (see [Models](#models)). The Bedrock spike is not run yet. |
+| Tool-round limit | None, the same as core. See [Run limits](#run-limits). |
+| Code shared with core | Copy first; move to a small published package once both sides stabilise, or sooner if the copies drift. |
+| Gateway routes core lacks | Not needed for self-serve, since nothing calls them there. Built in phase 3, before iris-cloud. |
+| Pi 1.4 bump for `iris-runtime` | Not now. Lite does not need it; it would only align the model and provider layer (`pi-ai`) with core. |
 
 ## What the spike showed
 
@@ -190,17 +198,20 @@ registry. Iris Lite installs one extension, `iris`, which carries what
   (`engine/context.ts`). Sections replace that.
 - **Tools.** Covered in [Capabilities](#capabilities).
 
-### Limits Iris has to add
+### Run limits
 
 Pi Durable has no maximum number of tool rounds and no spend budget; its
-settings have neither. In the spike, a model that kept calling the same tool
-ran about 150 rounds before compaction stopped it. Lite adds a
-`GenerationTask` `afterTools` hook. It counts rounds per run and aborts the
-run with a clear message past a limit (proposed default 50, configurable).
-The same hook can enforce a token or cost ceiling per run, using Pi's usage
-records.
+settings have neither. Core has none either: the loop in `pi-agent-core`
+(`agent-loop.js`) runs until the model stops calling tools, a tool ends the
+run, or the run is aborted. Lite matches core and adds no limit. In the spike,
+a model that kept calling the same tool ran about 150 rounds before compaction
+stopped it. The backstop on the gateway lane is AI Gateway's spend limits (see
+[Models](#models)); direct-lane calls (Foundry, Bedrock, custom) bypass the
+gateway and rely on the provider's own limits. In both cases the user can stop
+a run at any time. A limit can be added later with a
+`GenerationTask` `afterTools` hook if it proves necessary.
 
-Pi handles the rest:
+Pi handles:
 
 - compaction (on by default; it also compacts and retries once when a
   provider rejects a request as too long)
@@ -457,16 +468,18 @@ that iris-core does not implement:
 | `POST /sessions/:id/abort` | `proxy.controller.ts:217` | `POST /sessions/:id/stop` |
 
 These would return 404 against iris-core. Iris-cloud's vendored fork has some
-of them. Lite should implement all five:
+of them. Only the control-plane calls them, so a standalone self-serve deploy
+does not need them; they are built in phase 3, before iris-cloud. Lite should
+implement all five:
 
 - `warm` is a cheap no-op that wakes the object.
 - `watch` streams activity from the workspace object.
 - `DELETE` deletes the conversation's object storage.
 - `upload` and `abort` are aliases of the existing routes.
 
-Core should close the same gap in a separate change, so the contract has one
-definition. Both implementations need a shared contract test that runs
-against core and Lite.
+Core can close the same gap in a separate change, so the contract has one
+definition; whether it does so first is decided in phase 3. Both
+implementations need a shared contract test that runs against core and Lite.
 
 Not carried over: the secrets HTTP routes for sub-agents (`agents.json`
 tokens), `/escalate`, the bridge server and the `X-Iris-Agent-Target` header
@@ -526,14 +539,17 @@ The options for the default:
 |---|---|---|---|
 | Bring your own key via AI Gateway | User stores an Anthropic/OpenAI key in AI Gateway | Best | One extra setup step |
 | Workers AI | Works on deploy, no key | Weaker; few models document tool calling | Good for trying it out |
-| Unified Billing via AI Gateway | Buy credits in the Cloudflare dashboard | Best | No provider account needed; also the natural metering point for iris-cloud |
+| Unified Billing via AI Gateway | Buy credits in the Cloudflare dashboard | Best | No provider account needed; also the natural metering point for iris-cloud. Not in the first version. |
 
-Proposal, pending the maintainer's decision:
+Decision (2026-12-09):
 
-- Route every model call through AI Gateway.
+- Route every gateway-eligible model call through AI Gateway; other hosts take
+  the direct lane.
 - Default to Workers AI so a fresh deploy answers immediately.
-- Have the setup page prompt the user to switch to their own key or Unified
-  Billing.
+- Have the setup page prompt the user to switch to their own key (bring your
+  own key via AI Gateway).
+- Leave Unified Billing out of the first version. It remains the natural
+  metering point for iris-cloud later.
 
 The gateway also gives every deploy request logs, caching and spend limits.
 Later, iris-cloud can meter per tenant there.
@@ -561,7 +577,7 @@ iris-lite/
     index.ts            # fetch router: web, telegram, control-plane API
     channel.ts          # IrisChannel DO: PiHarness, iris extension, WebSocket
     workspace.ts        # IrisWorkspace DO: registry, memory, claim, secrets, schedules
-    extension/          # sections, tools, hooks (round limit, approval)
+    extension/          # sections, tools, hooks (approval)
     transports/         # web, telegram
     api/                # control-plane routes
   skills/               # bundled Lite skills
@@ -609,7 +625,8 @@ On Paid, an idle Lite deploy costs only the plan fee. The plan includes:
 - **Browser:** 10 browser-hours per month, then $0.09/hour.
 - **Containers:** 375 vCPU-minutes per month.
 
-Model usage is billed by the provider or through Unified Billing.
+Model usage is billed by the provider (or by Workers AI). Unified Billing is
+not part of the first version.
 
 ## Path to iris-cloud
 
@@ -631,35 +648,26 @@ This needs its own design doc once the self-serve version works.
 | Risk | Mitigation |
 |---|---|
 | Pi Durable is experimental; `PiHarness` is beta; each `agents` release supports one Pi minor | Pin `agents` and the Pi packages exactly; upgrade deliberately with the contract tests |
-| No tool-round limit or approval pause in Pi | Lite's own `afterTools` limit and approval flow (above) |
+| No approval pause in Pi | Lite's own approval flow (above) |
+| No tool-round limit or spend budget in Pi (or in core) | Accepted, as in core; AI Gateway spend limits are the backstop on the gateway lane only |
 | Skills can't run scripts under Pi | `requires:` field; rewrite the few HTTP-script skills |
 | The 15-minute alarm cap cuts very long single model streams | Document; rare in practice |
 | Deploy button and Durable Object migrations untested | Test before launch; `deploy` script fallback |
 | Workers for Platforms support for DOs, loader and containers unverified | Verify before the iris-cloud design |
-| Control-plane already depends on routes core lacks | Implement them in Lite; fix core separately; shared contract tests |
+| Control-plane already depends on routes core lacks | Implement them in Lite in phase 3; whether core is fixed first is decided then; shared contract tests |
 
 ## Open questions
 
-Blocking:
+Both are about Foundry and Bedrock parity. Direct-lane support for
+`azure-foundry` and `amazon-bedrock` is in scope.
 
-1. **Default model path.** Workers AI by default with a prompt to switch, or
-   bring-your-own key or Unified Billing from the first deploy? (Proposal
-   above.)
-2. **The five missing gateway routes.** Confirm Lite implements them, and
-   whether core gets the same change first.
+1. **Bedrock spike.** Does the Converse wire plus SigV4 (or Bedrock API keys)
+   run in workerd? Not run yet.
+2. **Direct-lane timing.** Does the direct lane land with the skeleton or just
+   after it? Phase 1 below assumes the gateway lane only until this is decided.
 
-3. **Foundry and Bedrock parity.** Direct-lane support for `azure-foundry`
-   and `amazon-bedrock`, including a Bedrock spike in workerd.
-
-Non-blocking:
-
-4. Tool-round default (proposed 50) and whether to add a per-run cost
-   ceiling.
-5. Whether Lite should share code with core through a published package now,
-   or copy first (proposed: copy first).
-6. Whether to bump `iris-runtime` to Pi 1.4. It is not needed for Lite,
-   because the engines differ anyway, but it would align the model and
-   provider layer (`pi-ai`).
+The other questions from the first draft are resolved; see
+[Decisions taken so far](#decisions-taken-so-far).
 
 ## Sequencing
 
@@ -668,7 +676,7 @@ Each phase ends with something deployable.
 1. **Skeleton.**
    - `iris-lite/` package with both Durable Objects and `PiHarness`
    - models through AI Gateway
-   - the `iris` extension (constitution, memory, round limit)
+   - the `iris` extension (constitution, memory)
    - Web UI chat with streaming
    - a Deploy button that works on a fresh account
 2. **Telegram.** Webhook, secret-token check, update-id deduplication, and
