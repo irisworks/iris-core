@@ -59,6 +59,16 @@ Domain and business skills — cost dashboards, finance trackers, CRM integratio
 belong in your install's [overlay](overlay.md). The test: *does this skill help
 Iris run the platform, or is it a task capability an operator happens to want?*
 
+## When a skill fails
+
+If a skill script in Iris's writable skills directory fails mid-task, she diagnoses
+the error, checks whether the failed run already had side effects, edits the
+script, and re-runs it (up to 3 attempts per script) rather than stopping to ask.
+Explicit instructions in a custom constitution take precedence. She
+asks only for operator-only input (credentials, product decisions, irreversible
+actions) or once the attempts are spent. Validate script output before any
+publish step so a guessed or empty value is never sent.
+
 ## Bare-command usage
 
 If a `SKILL.md` documents its executable as a bare command (`send-email ...`
@@ -71,9 +81,27 @@ that the model recovers by falling back to the absolute path on a `command not
 found` error, but that's a wasted call on every single invocation. Name the
 symlink after the documented command, not the source filename, if they differ.
 
+## Credentials in skills
+
+Skills read secrets with `get-secret NAME` and store them with `set-secret` —
+never from the process environment (`$FOO_TOKEN`) or by reading `/iris/.env`,
+in scripts or in `SKILL.md` instructions. In `store` and `proxy` secrets
+modes the runtime removes migrated secrets from its environment, so a skill
+that reads them directly breaks after migration; `get-secret` resolves in
+every mode. Don't print a secret value — show at most its last 4 characters —
+and when a credential can't be resolved, say `get-secret NAME` failed rather
+than that an environment variable is unset. See [Secrets](secrets.md).
+
 ## Writing a skill
 
 Ask Iris. The `self-extend` skill lets her scaffold, test, and commit new skills
 herself — every skill she writes is committed to GitHub before use (constitution
 rule 2). To write one by hand: create the directory, write `SKILL.md` with
 frontmatter, drop in your script, done — no registration step.
+
+When a skill script fails mid-task (for example, a scraper whose target page
+changed), Iris diagnoses and fixes the script, then re-runs it, rather than
+stopping to ask (constitution rule 9). She asks only for operator-only inputs
+such as credentials, product decisions, or irreversible actions. Guarantees
+like "never publish on a missing value" belong in the script's own checks, not
+just in its `SKILL.md`.

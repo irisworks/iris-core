@@ -147,6 +147,12 @@ on an env-mode install it prints which vars would move, and
 `upgrade-iris --migrate-secrets` passes `IRIS_SECRETS_MODE=store` through to
 `bootstrap.sh`. Afterwards, `iris-secret list` shows the migrated names.
 
+Migrated vars are stored with `_` turned into `-` (`AZURE_FOUNDRY_KEY` becomes
+`AZURE-FOUNDRY-KEY`). A `models.json` provider's `apiKey` names the secret it
+uses: the runtime looks that name up in the store first, then
+`<PROVIDER-ID>-API-KEY`, then the `<PROVIDER_ID>_API_KEY` env var. Providers
+that share one key (`azure-foundry`, `azure-foundry-responses`) need no aliases.
+
 That built-in list isn't the full story on installs with secret names it
 doesn't know about (a custom API key, a storage connection string). Add
 `meta/secrets-config.json` (next to `agents.json`) with an
