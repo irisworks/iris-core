@@ -140,7 +140,11 @@ const LOGIN_FORGET_MS = 60 * 60 * 1000;
 
 /** Upload cap in bytes: IRIS_WEBUI_MAX_UPLOAD_MB (default 25 MB, matching the session-attach API). */
 function maxUploadBytes(): number {
-	const mb = Number(process.env.IRIS_WEBUI_MAX_UPLOAD_MB);
+	const raw = process.env.IRIS_WEBUI_MAX_UPLOAD_MB;
+	const mb = Number(raw);
+	if (raw && !(Number.isFinite(mb) && mb > 0)) {
+		log.logWarning(`[web] ignoring invalid IRIS_WEBUI_MAX_UPLOAD_MB=${raw}; using ${DEFAULT_MAX_UPLOAD_BYTES / (1024 * 1024)}`);
+	}
 	return Number.isFinite(mb) && mb > 0 ? Math.floor(mb * 1024 * 1024) : DEFAULT_MAX_UPLOAD_BYTES;
 }
 
@@ -451,7 +455,11 @@ export class WebTransport implements ChannelTransport {
 		}
 	}
 
-	/** Re-reads the password; when it changed, every existing session is revoked. */
+	/**
+	 * Re-reads IRIS_WEBUI_PASSWORD; when it changed, every existing session is revoked.
+	 * In production the env is fixed per process, so a password change normally arrives as a
+	 * restart (which also drops the in-memory sessions); this covers an in-process env reload.
+	 */
 	private syncPassword(): void {
 		const current = process.env.IRIS_WEBUI_PASSWORD || undefined;
 		if (current === this.password) return;
@@ -474,20 +482,31 @@ export class WebTransport implements ChannelTransport {
 		return true;
 	}
 
-	/** Client IP; X-Real-IP is only trusted when the peer is loopback (i.e. our own reverse proxy). */
-	private clientIp(req: IncomingMessage): string {
-		const peer = req.socket.remoteAddress ?? "unknown";
-		if (peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1") {
-			const real = req.headers["x-real-ip"];
-			const value = Array.isArray(real) ? real[0] : real;
-			if (value) return value.trim();
-		}
-		return peer;
+	private isLoopbackPeer(req: IncomingMessage): boolean {
+		const peer = req.socket.remoteAddress;
+		return peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
 	}
 
-	/** True when the request reached us over TLS, directly or via a proxy that says so. */
+	/**
+	 * Client IP. Proxy headers are trusted only when the peer is loopback (our own reverse
+	 * proxy): X-Real-IP first, else the last X-Forwarded-For hop (the one the proxy appended).
+	 * A loopback front end that sets neither puts every client in one bucket.
+	 */
+	private clientIp(req: IncomingMessage): string {
+		const peer = req.socket.remoteAddress ?? "unknown";
+		if (!this.isLoopbackPeer(req)) return peer;
+		const real = req.headers["x-real-ip"];
+		const realValue = (Array.isArray(real) ? real[0] : real)?.trim();
+		if (realValue) return realValue;
+		const fwd = req.headers["x-forwarded-for"];
+		const last = (Array.isArray(fwd) ? fwd.join(",") : fwd)?.split(",").pop()?.trim();
+		return last || peer;
+	}
+
+	/** True when the request reached us over TLS, directly or via a loopback proxy that says so. */
 	private isSecureRequest(req: IncomingMessage): boolean {
 		if ((req.socket as { encrypted?: boolean }).encrypted) return true;
+		if (!this.isLoopbackPeer(req)) return false;
 		const proto = req.headers["x-forwarded-proto"];
 		const value = Array.isArray(proto) ? proto[0] : proto;
 		return value?.split(",").pop()?.trim().toLowerCase() === "https";
@@ -697,7 +716,7 @@ export class WebTransport implements ChannelTransport {
 		const maxBytes = maxUploadBytes();
 		const declared = Number(req.headers["content-length"]);
 		if (Number.isFinite(declared) && declared > maxBytes) {
-			this.rejectUpload(req, res, maxBytes);
+			this.rejectUpload(req, res, maxBytes, channelId);
 			return;
 		}
 		const attachmentsDir = join(resolveChannelDir(this.workingDir, channelId), "attachments");
@@ -720,8 +739,8 @@ export class WebTransport implements ChannelTransport {
 			try {
 				unlinkSync(target);
 			} catch {}
-			if (status === 413) this.rejectUpload(req, res, maxBytes);
-			else if (!res.headersSent) {
+			if (status === 413) this.rejectUpload(req, res, maxBytes, channelId);
+			else if (status !== 499 && !res.headersSent) {
 				res.writeHead(status, { "Content-Type": "application/json" });
 				res.end(JSON.stringify({ error: message }));
 			}
@@ -731,6 +750,10 @@ export class WebTransport implements ChannelTransport {
 			if (total > maxBytes) fail(413, "upload too large");
 		});
 		req.on("error", () => fail(500, "upload failed"));
+		req.on("aborted", () => fail(499, "upload aborted"));
+		req.on("close", () => {
+			if (!req.complete) fail(499, "upload aborted");
+		});
 		out.on("error", () => fail(500, "upload failed"));
 		out.on("finish", () => {
 			if (done) return;
@@ -742,10 +765,16 @@ export class WebTransport implements ChannelTransport {
 		req.pipe(out);
 	}
 
-	private rejectUpload(req: IncomingMessage, res: ServerResponse, maxBytes: number): void {
-		log.logWarning(`[web] upload rejected: exceeds ${maxBytes} bytes`);
+	private rejectUpload(req: IncomingMessage, res: ServerResponse, maxBytes: number, channelId: string): void {
+		log.logWarning(`[web] upload rejected: exceeds ${maxBytes} bytes (channel ${channelId}, from ${this.clientIp(req)})`);
 		res.writeHead(413, { "Content-Type": "application/json", Connection: "close" });
-		res.end(JSON.stringify({ error: `upload exceeds ${Math.floor(maxBytes / (1024 * 1024))} MB limit` }), () => req.destroy());
+		res.end(JSON.stringify({ error: `upload exceeds ${Math.floor(maxBytes / (1024 * 1024))} MB limit` }));
+		// Discard the rest of the body briefly so the client can read the 413 instead of
+		// hitting a connection reset, then drop the socket.
+		req.resume();
+		const timer = setTimeout(() => req.destroy(), 2000);
+		timer.unref();
+		req.on("close", () => clearTimeout(timer));
 	}
 
 	private handleSecretDropForm(res: ServerResponse, token: string): void {

@@ -9,7 +9,10 @@ CERTBOT_EMAIL="${CERTBOT_EMAIL:-admin@${BASE_DOMAIN#*.}}"
 FQDN="${NAME}.${BASE_DOMAIN}"
 # Keep in step with the web UI upload cap (IRIS_WEBUI_MAX_UPLOAD_MB, default 25).
 MAX_UPLOAD_MB="${IRIS_WEBUI_MAX_UPLOAD_MB:-25}"
-[[ "$MAX_UPLOAD_MB" =~ ^[0-9]+$ ]] || MAX_UPLOAD_MB=25
+if ! [[ "$MAX_UPLOAD_MB" =~ ^[0-9]+$ ]]; then
+    echo "[serve-public] IRIS_WEBUI_MAX_UPLOAD_MB='$MAX_UPLOAD_MB' is not a whole number; using 25" >&2
+    MAX_UPLOAD_MB=25
+fi
 CONF="/etc/nginx/sites-available/${FQDN}"
 
 echo "[serve-public] Exposing http://localhost:${PORT} as https://${FQDN}"

@@ -67,10 +67,15 @@ loopback-only use, but set it before running `serve-public` against this port.
 `POST /login` — body `{"password": "..."}`. On success, sets an
 `iris_webui_session` cookie (`HttpOnly`, `SameSite=Strict`, plus `Secure` when
 the request arrived over TLS or via a proxy sending `X-Forwarded-Proto: https`)
-required for the WebSocket upgrade and every route below. Sessions expire after
-30 days and are all revoked if `IRIS_WEBUI_PASSWORD` changes. After 3 failed
+required for the WebSocket upgrade and every route below. Sessions last up to
+30 days (a restart also ends them) and are all revoked if `IRIS_WEBUI_PASSWORD` changes. After 3 failed
 logins from one client IP, further attempts get `429` with a `Retry-After` that
-doubles per failure (up to 15 minutes); each failure is logged. If no password
+doubles per failure (up to 15 minutes), and the correct password is also refused
+while locked, so someone sharing a NAT with an attacker can be locked out too. Each
+failure is logged. The client IP comes from `X-Real-IP` (or the last
+`X-Forwarded-For` hop) and only when the connection is from loopback, so a reverse
+proxy in front of the UI must set one of them — `serve-public` does; without it all
+clients share one lockout bucket. If no password
 is configured, any request succeeds.
 
 `GET /agents` — lists `agents.json` entries as `{"agents": [{"name",
