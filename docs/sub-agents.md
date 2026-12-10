@@ -150,7 +150,9 @@ JSON line per event with a monotonic `seq`. The bridge server serves that log
 back via `GET /bridge/jobs/{requestId}?since={seq}` — events after `seq` plus
 a `done` flag — so a caller whose connection dropped mid-run resumes from its
 last seen `seq` and still gets the reply; `callAgentBridge()` does exactly
-that automatically (poll-to-recover under the live stream). A disconnect is
+that automatically (poll-to-recover under the live stream). A terminal
+`error` line is already the answer, so it surfaces immediately without
+polling the job log. A disconnect is
 deliberately *not* recorded as a failure: the run keeps going and the reply
 stays recoverable until the retention sweep removes the log. Two limits
 remain by design: recovery gives up when no new event arrives for

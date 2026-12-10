@@ -26,6 +26,27 @@
   and tool calls. The turn's message and reply are also sent as the root
   observation's `input`/`output`, which v4 displays (#312).
 
+### Fixed
+
+- A sub-agent's terminal `error` on the bridge stream now surfaces immediately instead of first polling the job log for up to 60s.
+
+### Security
+
+- Web UI `/upload` is streamed to disk and capped by `IRIS_WEBUI_MAX_UPLOAD_MB`
+  (default 25); `serve-public` sets nginx `client_max_body_size` to match.
+- Web UI login backs off per IP after 3 failures (429 + `Retry-After`) and logs
+  each failed attempt.
+- Web UI session cookie gets `Secure` over TLS; sessions now last up to 30
+  days and are revoked when `IRIS_WEBUI_PASSWORD` changes.
+- Bump `ws` to 8.23.2 (unbounded automatic pong responses could exhaust memory).
+- Bump `cross-spawn` to 7.1.2 via an override (command injection on Windows when spawning batch files).
+
+### Fixed
+
+- Store mode: LLM provider keys now resolve from the store by the `models.json`
+  `apiKey` name (e.g. `AZURE_FOUNDRY_KEY`), so providers whose id differs from
+  their env var keep working after `iris-secret import-env` (#287).
+
 ## [1.13.1] - 2026-12-02
 
 ### Fixed
