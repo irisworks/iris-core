@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Security
+
+- Bump `ws` to 8.23.2 (unbounded automatic pong responses could exhaust memory).
+
 ## [1.13.1] - 2026-12-02
 
 ### Fixed
