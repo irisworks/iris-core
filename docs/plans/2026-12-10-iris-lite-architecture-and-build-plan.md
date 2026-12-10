@@ -72,7 +72,7 @@ Out for now:
 | 15 | Secrets | Encrypted rows in `IrisWorkspace`. They enter only through the authenticated API. | Locked |
 | 16 | Schedules | A table in `IrisWorkspace`, fired by its single alarm. | Locked |
 | 17 | Telegram claim and setup | Claim API behind `IRIS_API_TOKEN`; setup status endpoint; bot silent until claimed. | Locked |
-| 18 | Model fields | `IRIS_MODEL_PROVIDER`, `IRIS_MODEL_API_KEY`, `IRIS_MODEL`; explicit, no silent fallback. | Locked |
+| 18 | Model fields | `IRIS_MODEL_PROVIDER`, `IRIS_MODEL_API_KEY`, `IRIS_MODEL`; explicit, no silent fallback. Gateway forwarding of a Worker-supplied key is unverified (Phase 0 spike 2); the fallback is a key stored in the gateway. | Locked |
 | 19 | Install routes | Both a script and a Deploy button. Script first in build order. | Locked |
 | 20 | Packaging | Lite is published as its own public package, `@iris-core/lite`; users get a thin template. | Locked |
 | 21 | Skills strategy | TypeScript tools first; `run_code` optional; sandbox last. | Proposed |
@@ -198,7 +198,7 @@ Keeping it fresh:
 | Action | What it does |
 |---|---|
 | **Reset** | Pi `reset()`. The model starts a fresh context. Old entries stay stored behind the reset marker. `GET /history` returns `messages()`, the entries since the newest reset, so it looks empty like core's. |
-| **Delete** | Mark the registry row `deleting`, wipe the object (`ctx.storage.deleteAll()`, which also removes that chat's workspace files), then remove the row. A crash mid-way leaves a `deleting` row to finish. |
+| **Delete** | Mark the registry row `deleting`, wipe the object (`ctx.storage.deleteAll()`, which also removes that chat's workspace files), then remove the row. It also cancels that conversation's schedules. A crash mid-way leaves a `deleting` row to finish. |
 
 Rules:
 
@@ -312,6 +312,9 @@ resumes it. This replaces the design doc's block-and-resubmit pattern.
   the files it sees belong to the conversation's object. The built-in `memory`
   tool takes a scope (`global`, `chat`, `user`).
 - **User ids** follow core's `SESSION_USER_ID_RE`.
+- **Telegram has no user layer of its own.** A claimed Telegram bot has one owner,
+  so Telegram conversations use the owner's user layer under the fixed user id
+  `owner`. Only sessions API chats that send a `userId` get per-user memory.
 - **Files.** Uploads and files the agent makes go in the conversation's
   workspace, within the per-conversation cap, with large files in R2.
 
@@ -470,6 +473,10 @@ which the VM Iris or the optional sandbox serves.
 - **`proxyOnly`:** the model never sees the value. A TypeScript tool, or an
   egress `Fetcher` (an outbound handler), adds the credential to requests to the
   listed hosts. Core's broker service map (`broker/services.ts`) seeds the list.
+- **Losing or changing `IRIS_ENCRYPTION_KEY`** makes every stored user secret
+  unreadable. Lite does not rotate it in v1: the user keeps a copy, and after a
+  loss re-enters the secrets with `PUT /secrets/:name`. `GET /setup/status` flags
+  rows that no longer decrypt. Rotation (re-encrypt under a new key) is later work.
 - **Redaction:** core's `redact.ts` (pure) masks any secret value the agent does
   read, through the subpath exports.
 
@@ -481,8 +488,11 @@ which the VM Iris or the optional sandbox serves.
 - **Telegram webhook:** the secret header check. Only the claimed owner gets
   answers; everyone else is ignored silently.
 - **Claim without a terminal:**
-  - `POST /telegram/claim` creates a single-use token with a 10-minute lifetime
-    and returns the `t.me/<bot>?start=<token>` link.
+  - `POST /telegram/claim` registers the webhook with `setWebhook` (with the
+    secret token; idempotent), creates a single-use token with a 10-minute
+    lifetime and returns the `t.me/<bot>?start=<token>` link. Because the Worker
+    registers its own webhook, the Deploy button needs no separate post-deploy
+    step beyond one call to this route.
   - The first chat to send `/start <token>` becomes the owner, stored in
     `IrisWorkspace`.
   - Until a claim exists, the bot answers nobody. Core's bot replies "not claimed
@@ -505,7 +515,11 @@ which the VM Iris or the optional sandbox serves.
 
 With `anthropic` or `openai` and no key, the Worker does not fall back to Workers
 AI. It reports "model key missing" in `/setup/status` and in its replies. The
-model can be changed later with `PUT /config/model`, with no redeploy. The
+model can be changed later with `PUT /config/model`, with no redeploy. A key sent
+that way is stored as an encrypted row in `secrets` (name `model-api-key`), never
+in the plain `settings` table, so the secrets table and `IRIS_ENCRYPTION_KEY`
+exist from phase 1. A value set through the API overrides the deploy-time
+`IRIS_MODEL_API_KEY`, and `GET /setup/status` reports which source is active. The
 Workers AI choice uses a model flagged for tool calling (about 15 current models
 are) and says in its first reply that it is the limited option.
 
@@ -559,6 +573,8 @@ are) and says in its first reply that it is the limited option.
   periodic event fires once, not for every missed tick.
 - Schedules live in the workspace object because `PiHarness` already uses each
   conversation object's alarm, and sharing it is undocumented.
+- Deleting a conversation cancels its schedules, so a later event cannot revive a
+  deleted chat. An event for a missing conversation is dropped and logged.
 - Needs a cron parser that runs in workerd. Core uses `croner`; check it in the
   spike.
 - Core's `task` tool (an isolated sub-run, off by default there) is not ported.
@@ -612,8 +628,9 @@ Subpath exports only, with these rules:
 2. Cloudflare clones the folder into a new repo in the user's GitHub (as the root
    of that repo), creates the objects and Workers AI, runs the `deploy` script,
    and sets up auto-redeploy on push.
-3. Afterwards: the Telegram webhook registration and claim still need a
-   post-deploy step.
+3. Afterwards: one call to `POST /telegram/claim` registers the webhook and
+   returns the claim link. Who makes that call without a terminal (a setup page,
+   or a link the user opens) is still open.
 
 | | Script | Deploy button |
 |---|---|---|
@@ -711,6 +728,8 @@ Done when each spike has a written answer.
   history, stop, reset. `IRIS_API_TOKEN` auth. The registry and the reset and
   delete semantics.
 - Models: the gateway lane with the locked fields, Workers AI as an option.
+- The encrypted `secrets` table and `IRIS_ENCRYPTION_KEY`, used first for the model
+  key set through `PUT /config/model`.
 
 Done when: a bearer-authenticated `POST /sessions/:id/message` gets an answer, the
 transcript and registry survive a redeploy, and a deleted chat is gone.
@@ -737,8 +756,8 @@ Done when: a claimed bot chats on Telegram, and any other chat gets no answer.
 
 ### Phase 4: secrets and schedules
 
-- Encrypted secrets table and the secrets API, redaction, and `proxyOnly`
-  injection.
+- The secrets API for user secrets (the table exists from phase 1), redaction, and
+  `proxyOnly` injection.
 - Schedules table, the workspace alarm, the `schedule` tool and `POST /event`.
 
 Done when: a stored secret is used by a tool without the model seeing it, and a
@@ -811,6 +830,7 @@ backup.
 | SQLite storage billing and Dynamic Workers beta terms | Check current pricing pages |
 | Workers for Platforms support for Durable Objects, Worker Loader and containers | Verify before the iris-cloud design |
 | The 15-minute alarm cap cuts very long single streams | Document |
+| `IRIS_ENCRYPTION_KEY` lost or changed makes stored secrets unreadable | User keeps a copy; re-enter secrets; setup status flags undecryptable rows |
 | Registry and object drift | Repair on wake; ordered delete with a `deleting` state |
 
 ## 20. Open questions
@@ -865,7 +885,7 @@ subpath export.
 | Observer event kinds | `engine/channel-observers.ts` | Pure, expose. |
 | Redaction | `engine/redact.ts` | Pure, expose. |
 | Bash policy (`classifyCommand`, `AFFIRMATION_RE`) | `engine/tools/bash-policy.ts` | Pure function; the confirmation state uses fs, leave it. Needed for the sandbox phase. |
-| MCP naming and mapping | `engine/mcp/tools.ts`, `tools/truncate.ts` | Uses `createHash` (fine under `nodejs_compat`). |
+| MCP naming and mapping | `engine/mcp/tools.ts`, `engine/tools/truncate.ts` | Uses `createHash` (fine under `nodejs_compat`). |
 | Telegram HTML and chunking, reply context | `transports/telegram/telegram.ts` | Extract into its own file. |
 | Telegram claim logic | `transports/telegram/telegram-claim.ts` | Extract; swap fs persistence for storage. |
 | Event parsing and `[EVENT:…]` format | `engine/events.ts` | Extract `parseEvent`. |
