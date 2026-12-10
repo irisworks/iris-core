@@ -65,9 +65,18 @@ loopback-only use, but set it before running `serve-public` against this port.
 ## Protocol
 
 `POST /login` — body `{"password": "..."}`. On success, sets an
-`iris_webui_session` cookie (`HttpOnly`, `SameSite=Strict`) required for the
-WebSocket upgrade and every route below. If no password is configured, any
-request succeeds.
+`iris_webui_session` cookie (`HttpOnly`, `SameSite=Strict`, plus `Secure` when
+the request arrived over TLS or via a proxy sending `X-Forwarded-Proto: https`)
+required for the WebSocket upgrade and every route below. Sessions last up to
+30 days (a restart also ends them) and are all revoked if `IRIS_WEBUI_PASSWORD` changes. After 3 failed
+logins from one client IP, further attempts get `429` with a `Retry-After` that
+doubles per failure (up to 15 minutes), and the correct password is also refused
+while locked, so someone sharing a NAT with an attacker can be locked out too. Each
+failure is logged. The client IP comes from `X-Real-IP` (or the last
+`X-Forwarded-For` hop) and only when the connection is from loopback, so a reverse
+proxy in front of the UI must set one of them — `serve-public` does; without it all
+clients share one lockout bucket. If no password
+is configured, any request succeeds.
 
 `GET /agents` — lists `agents.json` entries as `{"agents": [{"name",
 "description"?}]}`. Never includes `bridge_url` or `secrets` — this is a
@@ -80,7 +89,10 @@ including other transports' channel dirs, is a 400). Body is the raw file bytes,
 `X-Filename: <name>` (no path separators). Saves under that channel's
 `attachments/` directory (via `resolveChannelDir`/`resolveChannelPath` in
 `store.ts` — nothing hand-builds the path) and returns `{"local": "..."}`,
-suitable for the `attachments` array on an inbound `message` frame.
+suitable for the `attachments` array on an inbound `message` frame. The body is
+streamed to disk and capped at `IRIS_WEBUI_MAX_UPLOAD_MB` (default 25); larger
+uploads get `413`. `serve-public` sets nginx's `client_max_body_size` to the same
+value.
 
 `GET /files/<channelId>/<filename>` — serves a previously uploaded or
 Iris-attached file. `filename` may not contain `/` or `..`.
@@ -125,6 +137,11 @@ Outbound (server → browser), one frame per JSON message over the socket:
 | `{"type": "file", "url", "title"?}` | A file Iris attached to her response |
 | `{"type": "delete", "id"}` | The message should be removed (`[SILENT]`) |
 | `{"type": "error", "message"}` | Request-level error (e.g. unknown `agent`/`command`) |
+
+A `file` frame always goes to the thread whose run attached the file, even when
+other threads (or other transports such as Slack) have runs in flight at the
+same time. Each thread's runs deliver their own attachments, so a long-running
+turn in one thread never has its files appear in another.
 
 ## Reference page (IRIS-113)
 

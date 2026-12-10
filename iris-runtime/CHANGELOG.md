@@ -2,11 +2,81 @@
 
 ## [Unreleased]
 
+### Security
+
+- Web UI `/upload` is streamed to disk and capped by `IRIS_WEBUI_MAX_UPLOAD_MB`
+  (default 25); `serve-public` sets nginx `client_max_body_size` to match.
+- Web UI login backs off per IP after 3 failures (429 + `Retry-After`) and logs
+  each failed attempt.
+- Web UI session cookie gets `Secure` over TLS; sessions now last up to 30
+  days and are revoked when `IRIS_WEBUI_PASSWORD` changes.
+- Bump `ws` to 8.23.2 (unbounded automatic pong responses could exhaust memory).
+
 ### Fixed
 
 - Store mode: LLM provider keys now resolve from the store by the `models.json`
   `apiKey` name (e.g. `AZURE_FOUNDRY_KEY`), so providers whose id differs from
   their env var keep working after `iris-secret import-env` (#287).
+
+## [1.13.1] - 2026-12-02
+
+### Fixed
+
+- Everything a `task` does is now recorded. Its tokens and cost are added to
+  the run's totals, each of its model calls is a `task-llm-call` generation in
+  the Langfuse trace and each of its tool calls (bash, read, edit, MCP, ...) is
+  a `TOOL` observation, all nested under the `task` observation (a generation's
+  `input` is only the context, system prompt size and tool names). Before, a
+  task's spend and inner steps were missing from both. This includes tasks that
+  fail or time out; scheduled `--as-task` runs are not recorded yet.
+
+## [1.13.0] - 2026-12-02
+
+### Added
+
+- `POST /sessions/:id/message` accepts `userId`, `userName` and `role`. With a
+  `userId`, Iris also loads `users/<userId>/MEMORY.md` and `PREFERENCES.md` for
+  that turn and saves personal facts there. Under `--sandbox=bwrap` only that
+  user's directory is mounted, writable, for the turn. A message from a
+  different user is queued for its own turn, not folded into the running one.
+- `task` tool takes optional `context: "lean"` (skills index only, no
+  constitution) and a `tools` allow-list, so cheap tasks skip the full system
+  prompt. `IRIS_TASK_CONTEXT=lean` makes lean the default; it stays `full`.
+
+### Changed
+
+- Default constitution: when one of Iris's own skill scripts fails mid-task,
+  she now diagnoses, fixes, and re-runs it instead of stopping to ask. Installs
+  with their own `CONSTITUTION.md` are unaffected.
+- System prompt gains a "When Your Own Skill or Script Fails" section: diagnose,
+  fix, and re-run (up to 3 attempts per script) before asking; check for partial
+  side effects before retrying; never publish on a guessed value. Custom
+  constitution/operator instructions take precedence.
+
+### Fixed
+
+- Switching a thread to a chat-completions model (e.g. Kimi-K2.6) after another
+  model wrote its history no longer yields empty replies: foreign tool-call ids
+  are rewritten to `functions.<tool>:<n>` in memory on load. A run that ends with
+  no text and no tool call is retried once, then posts a visible error.
+- `attach` no longer uploads to another channel when two channels' runs overlap.
+- `github`, `spawn-agent`, and `self-extend` skills push with an
+  `x-access-token:` URL, fixing `could not read Username` on token-only pushes.
+- `github`, `spawn-agent` and `self-extend` skills fetch the PAT with `get-secret GITHUB-TOKEN`
+  instead of `$GITHUB_TOKEN`, so pushes work in store/proxy secrets mode.
+- The system prompt tells the agent to resolve credentials with `get-secret`
+  rather than concluding they are missing from the environment; the rule is
+  documented for skill authors in `docs/skills.md`.
+
+### Security
+
+- Bumped transitive `hono` 4.13.7 -> 4.13.13 (GHSA: `serveStatic` double path decoding).
+- Removed unused dependency `@anthropic-ai/sandbox-runtime` (and its
+  `shell-quote` override); it was the last consumer pinning `zod` to 3.x.
+- Bumped transitive `undici` 8.10.2 -> 8.12.3, `zod` 3.25.76 -> 4.6.7,
+  `body-parser` 2.3.0 -> 2.4.0, `fast-uri` 3.1.8 -> 3.1.9 and `ip-address`
+  10.7.3 -> 10.7.4 (DoS, SRI bypass and URI-parsing GHSAs). `undici` is pinned
+  via `overrides` since `pi-coding-agent` locks 8.10.2 exactly.
 
 ## [1.12.1] - 2026-10-14
 
