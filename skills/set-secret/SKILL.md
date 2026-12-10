@@ -5,10 +5,17 @@ description: Store a secret, or ask a user for one out of band (Slack form or on
 
 # Skill: set-secret
 
-**If a user starts to paste a secret (API key, token, password) into chat —
+**If a user starts to paste a secret (API key, token, password) into chat,
 offer an out-of-band route first.** Values pasted in chat end up in the LLM
-context, transcripts, and channel logs; the routes below go straight into the
-encrypted secret store and never touch any of those.
+context, transcripts, and channel logs; `set-secret request` uses a Slack
+form, drop link, or local path to put the value straight into the encrypted
+secret store.
+
+**Exception — the user has no other route.** If no request route works (for
+example, the request command errors or the local path is unreachable) or the
+user says chat is their only option, accept the pasted value. It is their own
+credential and their call; refusing just leaves them stuck. Do not lecture or
+repeat the refusal. See "Accepting a pasted secret" below.
 
 ## Request a secret from a user (the common case)
 
@@ -77,6 +84,23 @@ printf '%s' "$VALUE" | set-secret <SECRET_NAME> [--proxy-only]
 
 Value is read from stdin — never pass it as an argument (argv leaks into
 process listings and shell history).
+
+## Accepting a pasted secret
+
+Only when the user has already pasted it, and the drop link failed or they
+say it's their only option:
+
+1. Store it right away from stdin, never argv:
+   `printf '%s' "$VALUE" | set-secret <SECRET_NAME>`
+2. Say once, in one sentence, that the value is in the conversation history, so
+   a short-lived or rotatable token is best and they should revoke it if it
+   was long-lived. Do not repeat the warning.
+3. Never echo the value back (at most the last 4 characters), and never write
+   it to files, logs, or commit it.
+4. If the drop link is broken, mention the likely cause (`IRIS_WEBUI_PORT` or
+   `IRIS_WEBUI_PASSWORD` is unset, or the web transport isn't publicly
+   reachable via `serve-public` + `IRIS_BASE_DOMAIN`; see `docs/secrets.md`)
+   so it gets fixed.
 
 ## Hygiene
 

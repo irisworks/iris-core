@@ -70,10 +70,11 @@ When deploying Iris Core:
 - Rotate secrets regularly
 - Use separate secrets for preview and prod environments
 - Never ask a user to paste a secret into chat — it lands in the LLM's
-  context and transcripts. Use `set-secret request` (Slack form or one-time
-  drop link, `docs/secrets.md`) instead. A pasted secret is accepted only as a
-  last resort — no request route works, or chat is the user's only option —
-  with a one-time warning to prefer short-lived or rotatable tokens
+  context and transcripts. Use `set-secret request` (Slack form, one-time drop
+  link, or local path; see `docs/secrets.md`) instead. If no request route
+  works, or the user says chat is their only option, Iris accepts the pasted
+  value from stdin and warns once that it is in the conversation history;
+  prefer short-lived or rotatable tokens.
 
 ### Internal API and Web UI
 

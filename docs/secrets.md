@@ -100,7 +100,21 @@ Both files are 0600; paths are overridable via `IRIS_SECRET_KEY_FILE` /
 ## Getting secrets in — not through chat
 
 Pasting a credential into chat puts it in the LLM context, transcripts, and
-channel logs. The routes below bypass all three.
+channel logs. The `set-secret request` routes below bypass all three, so Iris
+offers an out-of-band route first.
+
+Drop links need the web transport (`IRIS_WEBUI_PORT`). With
+`IRIS_BASE_DOMAIN`, expose it over HTTPS with `serve-public`; otherwise, if
+`cloudflared` is installed, Iris opens a temporary tunnel scoped to the drop
+path. Without either public route, the local path works for someone who can
+reach the web UI directly. Set `IRIS_WEBUI_PASSWORD` before exposing the
+general web UI.
+
+If no request route works or the user says chat is their only option, Iris
+still accepts a pasted secret: she stores it straight from stdin, never
+repeats it, and warns once that it remains in the conversation history. Use
+short-lived or rotatable tokens this way and revoke them if they were
+long-lived.
 
 **Requesting a secret (any user, no shell access).** Iris runs
 `set-secret request NAME --channel <id>` (or `POST /secret-drops` on the

@@ -24,6 +24,9 @@
   includes tool results (each capped at 2,000 characters). A windowed input
   never separates a tool result from its call, and a reply's text and tool-call
   arguments share one budget so it stays a chat object.
+- `upgrade-iris --migrate-secrets` moves a legacy env-mode install to the
+  encrypted store; without it, `upgrade-iris` lists what would move.
+  `iris-secret import-env --dry-run` lists without importing.
 
 ### Changed
 
@@ -59,11 +62,9 @@
   `apiKey` name (e.g. `AZURE_FOUNDRY_KEY`), so providers whose id differs from
   their env var keep working after `iris-secret import-env` (#287).
 
-### Added
+### Changed
 
-- `upgrade-iris --migrate-secrets` moves a legacy env-mode install to the
-  encrypted store; without it, `upgrade-iris` lists what would move.
-  `iris-secret import-env --dry-run` lists without importing.
+- `set-secret` skill: Iris accepts a secret pasted into chat when the drop link is unavailable or chat is the user's only route. She still offers a drop link first and never asks for a paste; a pasted value is stored from stdin, never echoed, with a one-time warning that it is in the conversation history.
 
 ## [1.13.1] - 2026-12-02
 
