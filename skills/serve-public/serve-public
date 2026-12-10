@@ -7,6 +7,9 @@ PORT="${2:?Usage: serve-public <name> <host-port>}"
 BASE_DOMAIN="${IRIS_BASE_DOMAIN:?IRIS_BASE_DOMAIN not set — configure in /iris/.env}"
 CERTBOT_EMAIL="${CERTBOT_EMAIL:-admin@${BASE_DOMAIN#*.}}"
 FQDN="${NAME}.${BASE_DOMAIN}"
+# Keep in step with the web UI upload cap (IRIS_WEBUI_MAX_UPLOAD_MB, default 25).
+MAX_UPLOAD_MB="${IRIS_WEBUI_MAX_UPLOAD_MB:-25}"
+[[ "$MAX_UPLOAD_MB" =~ ^[0-9]+$ ]] || MAX_UPLOAD_MB=25
 CONF="/etc/nginx/sites-available/${FQDN}"
 
 echo "[serve-public] Exposing http://localhost:${PORT} as https://${FQDN}"
@@ -17,6 +20,7 @@ server {
     listen 80;
     listen [::]:80;
     server_name ${FQDN};
+    client_max_body_size ${MAX_UPLOAD_MB}m;
 
     location / {
         proxy_pass         http://localhost:${PORT};

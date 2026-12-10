@@ -20,13 +20,13 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "http";
 import { randomBytes } from "crypto";
-import { createReadStream, existsSync, mkdirSync, writeFileSync, appendFileSync } from "fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, unlinkSync, writeFileSync, appendFileSync } from "fs";
 import { basename, join } from "path";
 import { WebSocketServer, type WebSocket } from "ws";
 import { ChannelQueue } from "../../engine/channel-queue.js";
 import * as log from "../../engine/log.js";
 import { loadAgentRegistry, callAgentBridge } from "../../engine/bridge.js";
-import { readBody, secretMatches, secretsBackendRequest } from "../../engine/api.js";
+import { DEFAULT_MAX_UPLOAD_BYTES, readBody, secretMatches, secretsBackendRequest } from "../../engine/api.js";
 import { consumeDrop, peekDrop, type SecretDrop } from "../../engine/secret-drops.js";
 import type { ChannelState, EngineTransport } from "../../engine/index.js";
 import {
@@ -132,6 +132,18 @@ function resolveWebChannelId(threadId: string): string {
 	return isSession ? threadId : `WEBUI-${threadId}`;
 }
 
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** Failed logins allowed per IP before backoff starts (1s, 2s, 4s ... capped). */
+const LOGIN_FREE_ATTEMPTS = 3;
+const LOGIN_MAX_DELAY_MS = 15 * 60 * 1000;
+const LOGIN_FORGET_MS = 60 * 60 * 1000;
+
+/** Upload cap in bytes: IRIS_WEBUI_MAX_UPLOAD_MB (default 25 MB, matching the session-attach API). */
+function maxUploadBytes(): number {
+	const mb = Number(process.env.IRIS_WEBUI_MAX_UPLOAD_MB);
+	return Number.isFinite(mb) && mb > 0 ? Math.floor(mb * 1024 * 1024) : DEFAULT_MAX_UPLOAD_BYTES;
+}
+
 export class WebTransport implements ChannelTransport {
 	readonly transportId = "web";
 	readonly promptProfile = webPromptProfile;
@@ -142,8 +154,11 @@ export class WebTransport implements ChannelTransport {
 	private readonly steer: WebTransportOptions["steer"];
 	private readonly commands: WebTransportOptions["commands"];
 	private readonly port: number;
-	private readonly password: string | undefined;
-	private readonly sessionTokens = new Set<string>();
+	private password: string | undefined;
+	/** Session token -> expiry (epoch ms). Expired entries are dropped on check and on login. */
+	private readonly sessionTokens = new Map<string, number>();
+	/** Failed-login state per client IP, for exponential backoff. */
+	private readonly loginFailures = new Map<string, { count: number; blockedUntil: number; last: number }>();
 	/** Per-channel FIFO used whenever a message cannot be folded into a running turn. */
 	private readonly queues = new Map<string, ChannelQueue>();
 	/** Connections currently subscribed to a given WEBUI-/SESSION- channel. */
@@ -436,11 +451,46 @@ export class WebTransport implements ChannelTransport {
 		}
 	}
 
+	/** Re-reads the password; when it changed, every existing session is revoked. */
+	private syncPassword(): void {
+		const current = process.env.IRIS_WEBUI_PASSWORD || undefined;
+		if (current === this.password) return;
+		this.password = current;
+		this.sessionTokens.clear();
+	}
+
 	private isAuthed(req: IncomingMessage): boolean {
+		this.syncPassword();
 		if (!this.password) return true;
 		const cookie = req.headers.cookie ?? "";
 		const match = /(?:^|;\s*)iris_webui_session=([^;]+)/.exec(cookie);
-		return !!match && this.sessionTokens.has(match[1]);
+		if (!match) return false;
+		const expiresAt = this.sessionTokens.get(match[1]);
+		if (expiresAt === undefined) return false;
+		if (expiresAt <= Date.now()) {
+			this.sessionTokens.delete(match[1]);
+			return false;
+		}
+		return true;
+	}
+
+	/** Client IP; X-Real-IP is only trusted when the peer is loopback (i.e. our own reverse proxy). */
+	private clientIp(req: IncomingMessage): string {
+		const peer = req.socket.remoteAddress ?? "unknown";
+		if (peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1") {
+			const real = req.headers["x-real-ip"];
+			const value = Array.isArray(real) ? real[0] : real;
+			if (value) return value.trim();
+		}
+		return peer;
+	}
+
+	/** True when the request reached us over TLS, directly or via a proxy that says so. */
+	private isSecureRequest(req: IncomingMessage): boolean {
+		if ((req.socket as { encrypted?: boolean }).encrypted) return true;
+		const proto = req.headers["x-forwarded-proto"];
+		const value = Array.isArray(proto) ? proto[0] : proto;
+		return value?.split(",").pop()?.trim().toLowerCase() === "https";
 	}
 
 	/** Rejects requests before the WS handshake if `thread`/`agent` don't match SAFE_ID. */
@@ -644,23 +694,58 @@ export class WebTransport implements ChannelTransport {
 			res.end(JSON.stringify({ error: "channel query param (WEBUI-<safe-id> or SESSION-<safe-id>) and X-Filename header (no path separators) are required" }));
 			return;
 		}
-		const chunks: Buffer[] = [];
-		req.on("data", (c: Buffer) => chunks.push(c));
-		req.on("end", () => {
-			const attachmentsDir = join(resolveChannelDir(this.workingDir, channelId), "attachments");
-			mkdirSync(attachmentsDir, { recursive: true });
-			const safeName = `${Date.now()}_${filename}`;
-			const target = safeJoin(attachmentsDir, safeName);
-			if (!target) {
-				res.writeHead(400, { "Content-Type": "application/json" });
-				res.end(JSON.stringify({ error: "invalid filename" }));
-				return;
+		const maxBytes = maxUploadBytes();
+		const declared = Number(req.headers["content-length"]);
+		if (Number.isFinite(declared) && declared > maxBytes) {
+			this.rejectUpload(req, res, maxBytes);
+			return;
+		}
+		const attachmentsDir = join(resolveChannelDir(this.workingDir, channelId), "attachments");
+		mkdirSync(attachmentsDir, { recursive: true });
+		const safeName = `${Date.now()}_${filename}`;
+		const target = safeJoin(attachmentsDir, safeName);
+		if (!target) {
+			res.writeHead(400, { "Content-Type": "application/json" });
+			res.end(JSON.stringify({ error: "invalid filename" }));
+			return;
+		}
+		const out = createWriteStream(target);
+		let total = 0;
+		let done = false;
+		const fail = (status: number, message: string): void => {
+			if (done) return;
+			done = true;
+			req.unpipe(out);
+			out.destroy();
+			try {
+				unlinkSync(target);
+			} catch {}
+			if (status === 413) this.rejectUpload(req, res, maxBytes);
+			else if (!res.headersSent) {
+				res.writeHead(status, { "Content-Type": "application/json" });
+				res.end(JSON.stringify({ error: message }));
 			}
-			writeFileSync(target, Buffer.concat(chunks));
+		};
+		req.on("data", (c: Buffer) => {
+			total += c.length;
+			if (total > maxBytes) fail(413, "upload too large");
+		});
+		req.on("error", () => fail(500, "upload failed"));
+		out.on("error", () => fail(500, "upload failed"));
+		out.on("finish", () => {
+			if (done) return;
+			done = true;
 			const local = join(resolveChannelPath(channelId), "attachments", safeName);
 			res.writeHead(200, { "Content-Type": "application/json" });
 			res.end(JSON.stringify({ local }));
 		});
+		req.pipe(out);
+	}
+
+	private rejectUpload(req: IncomingMessage, res: ServerResponse, maxBytes: number): void {
+		log.logWarning(`[web] upload rejected: exceeds ${maxBytes} bytes`);
+		res.writeHead(413, { "Content-Type": "application/json", Connection: "close" });
+		res.end(JSON.stringify({ error: `upload exceeds ${Math.floor(maxBytes / (1024 * 1024))} MB limit` }), () => req.destroy());
 	}
 
 	private handleSecretDropForm(res: ServerResponse, token: string): void {
@@ -735,26 +820,51 @@ export class WebTransport implements ChannelTransport {
 	}
 
 	private async handleLogin(req: IncomingMessage, res: ServerResponse): Promise<void> {
+		this.syncPassword();
+		const ip = this.clientIp(req);
+		const now = Date.now();
+		this.pruneLoginState(now);
+		const state = this.loginFailures.get(ip);
+		if (this.password && state && state.blockedUntil > now) {
+			const retryAfter = Math.ceil((state.blockedUntil - now) / 1000);
+			res.writeHead(429, { "Content-Type": "application/json", "Retry-After": String(retryAfter) });
+			res.end(JSON.stringify({ error: "too many failed attempts", retryAfter }));
+			return;
+		}
 		let body: { password?: string };
 		try {
-			body = JSON.parse(await readBody(req));
+			body = JSON.parse(await readBody(req, 16 * 1024));
 		} catch {
 			res.writeHead(400, { "Content-Type": "application/json" });
 			res.end(JSON.stringify({ error: "invalid JSON" }));
 			return;
 		}
 		if (this.password && !secretMatches(body.password ?? "", this.password)) {
+			const count = (state?.count ?? 0) + 1;
+			const delayMs = count > LOGIN_FREE_ATTEMPTS ? Math.min(2 ** (count - LOGIN_FREE_ATTEMPTS - 1) * 1000, LOGIN_MAX_DELAY_MS) : 0;
+			this.loginFailures.set(ip, { count, blockedUntil: now + delayMs, last: now });
+			log.logWarning(`[web] failed login from ${ip} (attempt ${count}${delayMs ? `, locked ${Math.round(delayMs / 1000)}s` : ""})`);
 			res.writeHead(401, { "Content-Type": "application/json" });
 			res.end(JSON.stringify({ error: "wrong password" }));
 			return;
 		}
+		this.loginFailures.delete(ip);
 		const token = randomToken();
-		this.sessionTokens.add(token);
+		this.sessionTokens.set(token, now + SESSION_TTL_MS);
+		for (const [t, exp] of this.sessionTokens) if (exp <= now) this.sessionTokens.delete(t);
+		const secure = this.isSecureRequest(req) ? "; Secure" : "";
 		res.writeHead(200, {
 			"Content-Type": "application/json",
-			"Set-Cookie": `iris_webui_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000`,
+			"Set-Cookie": `iris_webui_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}${secure}`,
 		});
 		res.end(JSON.stringify({ ok: true }));
+	}
+
+	/** Drops stale per-IP failure records so the map cannot grow without bound. */
+	private pruneLoginState(now: number): void {
+		for (const [ip, st] of this.loginFailures) {
+			if (st.blockedUntil <= now && now - st.last > LOGIN_FORGET_MS) this.loginFailures.delete(ip);
+		}
 	}
 }
 
