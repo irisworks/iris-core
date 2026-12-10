@@ -146,8 +146,10 @@ export function toChatMessage(message: unknown, maxChars = MAX_MESSAGE_CHARS): C
 		}
 		if (m?.role === "assistant") {
 			const parts = (Array.isArray(m.content) ? m.content : []).filter((part: { type?: string }) => part?.type === "toolCall");
-			// The calls share one budget (no per-call floor), so a reply with many calls stays small.
-			const argsCap = Math.floor(maxChars / Math.max(parts.length, 1));
+			// The text and the calls share one budget (no per-call floor), so a reply with
+			// large text plus large arguments still fits and stays a chat object.
+			const text = clipText(contentText(m.content), maxChars);
+			const argsCap = Math.floor(Math.max(maxChars - text.length, 0) / Math.max(parts.length, 1));
 			const calls = parts.map((part: { id?: string; name?: string; arguments?: unknown }) => {
 				const args = JSON.stringify(part.arguments ?? {});
 				return {
@@ -159,9 +161,8 @@ export function toChatMessage(message: unknown, maxChars = MAX_MESSAGE_CHARS): C
 					},
 				};
 			});
-			const text = contentText(m.content);
 			if (!text && !calls.length) return undefined;
-			const chat: ChatMessage = { role: "assistant", content: clipText(text, maxChars) };
+			const chat: ChatMessage = { role: "assistant", content: text };
 			if (calls.length) chat.tool_calls = calls;
 			return chat;
 		}
@@ -177,11 +178,33 @@ export function toChatMessage(message: unknown, maxChars = MAX_MESSAGE_CHARS): C
  * serialized list fits MAX_FIELD_CHARS like every other payload field. Two very
  * large messages can still exceed it; recordGeneration clips that case.
  */
+/**
+ * Windowing can cut an assistant message from its tool results (or the reverse).
+ * Drop tool messages with no preceding call and strip calls with no result, so
+ * chat renderers and OpenAI-format replays always see matched tool_call_ids.
+ */
+function pairToolMessages(messages: ChatMessage[]): ChatMessage[] {
+	const answered = new Set(messages.filter((m) => m.role === "tool").map((m) => m.tool_call_id));
+	const called = new Set<string>();
+	const out: ChatMessage[] = [];
+	for (const m of messages) {
+		if (m.role === "assistant" && m.tool_calls) {
+			const calls = m.tool_calls.filter((c) => answered.has(c.id));
+			for (const c of calls) called.add(c.id);
+			const { tool_calls: _drop, ...rest } = m;
+			out.push(calls.length ? { ...rest, tool_calls: calls } : rest);
+		} else if (m.role === "tool" && !called.has(m.tool_call_id ?? "")) {
+			continue;
+		} else out.push(m);
+	}
+	return out;
+}
+
 export function chatWindow(messages: ChatMessage[]): ChatMessage[] {
 	const window =
 		messages.length <= MAX_TURN_MESSAGES ? [...messages] : [messages[0], ...messages.slice(-(MAX_TURN_MESSAGES - 1))];
 	while (window.length > 2 && JSON.stringify(window).length > MAX_FIELD_CHARS) window.splice(1, 1);
-	return window;
+	return pairToolMessages(window);
 }
 
 export interface ToolRecord {

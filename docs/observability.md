@@ -172,6 +172,17 @@ not finish loading within 5 seconds, or `attributes` throws or returns a
 promise, tracing keeps the defaults and logs one warning; a hook can never fail
 a run or block startup.
 
+The hook runs in-process with the service's full privileges, so treat the module
+like the rest of `/iris/.env`. With input capture on, the hook also receives the
+user's message; with `LANGFUSE_CAPTURE_IO=false` it does not.
+
+Each generation re-sends the turn's message window (up to 40 messages, 20,000
+characters), so a long tool-heavy turn buffers a noticeable amount of input
+attributes until the trace flushes. Windowing keeps tool results paired with
+their calls. Default capture now includes tool results (each capped at 2,000
+characters), which can contain file contents; set `LANGFUSE_CAPTURE_IO=false`
+to send none of it.
+
 The `iris` service loads the hook at startup. A host that embeds the runtime as
 a library calls `loadLangfuseHook()` (exported by the package) once before its
 first run.

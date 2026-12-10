@@ -16,7 +16,10 @@
   each message capped at 2,000 characters, and its reply with tool calls as
   output, capped at 19,000. Langfuse's session view shows the turn as a
   conversation. The system prompt, earlier turns and thinking are not sent;
-  `LANGFUSE_CAPTURE_IO=false` drops all of it (#312).
+  `LANGFUSE_CAPTURE_IO=false` drops all of it (#312). Default capture now
+  includes tool results (each capped at 2,000 characters). A windowed input
+  never separates a tool result from its call, and a reply's text and tool-call
+  arguments share one budget so it stays a chat object.
 
 ### Fixed
 

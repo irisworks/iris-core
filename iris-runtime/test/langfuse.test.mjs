@@ -313,7 +313,11 @@ test("a user message loses its <dynamic_context> block (memory never leaves the 
 
 test("the chat list fits the field cap, and many tool calls share one message budget", () => {
 	const big = (i) => ({ role: "tool", tool_call_id: String(i), content: "x".repeat(1990) });
-	const window = chatWindow([{ role: "user", content: "start" }, ...Array.from({ length: 30 }, (_, i) => big(i))]);
+	const pair = (i) => [
+		{ role: "assistant", content: "", tool_calls: [{ id: String(i), type: "function", function: { name: "t", arguments: "{}" } }] },
+		big(i),
+	];
+	const window = chatWindow([{ role: "user", content: "start" }, ...Array.from({ length: 30 }, (_, i) => pair(i)).flat()]);
 	assert.ok(JSON.stringify(window).length <= 20_000);
 	assert.equal(window[0].content, "start");
 	assert.equal(window.at(-1).tool_call_id, "29"); // newest kept, oldest middle ones dropped
@@ -754,4 +758,34 @@ test("getLangfuseClient is a no-op without env configuration", () => {
 		if (saved.sk) process.env.LANGFUSE_SECRET_KEY = saved.sk;
 		setLangfuseClient(undefined);
 	}
+});
+
+test("chatWindow never leaves orphaned tool messages", () => {
+	const call = (id) => ({ id, type: "function", function: { name: "t", arguments: "{}" } });
+	const msgs = [{ role: "user", content: "go" }];
+	for (let i = 0; i < 30; i++) {
+		msgs.push({ role: "assistant", content: "", tool_calls: [call(`c${i}`)] });
+		msgs.push({ role: "tool", tool_call_id: `c${i}`, content: "r" });
+	}
+	const window = chatWindow(msgs);
+	const called = new Set();
+	for (const m of window) {
+		for (const c of m.tool_calls ?? []) called.add(c.id);
+		if (m.role === "tool") assert.ok(called.has(m.tool_call_id), "tool result has its call");
+	}
+	for (const m of window) for (const c of m.tool_calls ?? []) assert.ok(window.some((t) => t.tool_call_id === c.id));
+});
+
+test("a reply with large text and large tool arguments stays a chat object", () => {
+	const reply = toChatMessage(
+		{
+			role: "assistant",
+			content: [
+				{ type: "text", text: "x".repeat(30000) },
+				{ type: "toolCall", id: "a", name: "t", arguments: { v: "y".repeat(30000) } },
+			],
+		},
+		MAX_REPLY_CHARS,
+	);
+	assert.ok(JSON.stringify(reply).length < 20000);
 });
