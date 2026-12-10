@@ -18,6 +18,7 @@ env vars.
 | `TELEGRAM_BOT_TOKEN` | — | Telegram token; presence enables the Telegram transport |
 | `IRIS_WEBUI_PORT` / `IRIS_WEBUI_HOST` | — / `127.0.0.1` | Presence of `IRIS_WEBUI_PORT` enables the built-in web chat transport; `IRIS_WEBUI_HOST` widens the bind |
 | `IRIS_WEBUI_PASSWORD` | — | Shared-secret login for the web UI. Unset = no auth gate (fine for loopback-only use; set before widening `IRIS_WEBUI_HOST` or exposing via `serve-public`) |
+| `IRIS_WEBUI_MAX_UPLOAD_MB` | `25` | Max web UI upload size; `serve-public` uses it for nginx `client_max_body_size` |
 | `IRIS_ENV` | `prod` | `preview` \| `prod` |
 | `IRIS_API_PORT` / `IRIS_API_HOST` | `3000` / `127.0.0.1` | Internal HTTP API bind (always on) |
 | `IRIS_API_TOKEN` | — | When set, API requires `Authorization: Bearer <token>` (except `/health`) |
@@ -39,6 +40,7 @@ env vars.
 | `IRIS_BASH_AUDIT_FILE` | `<workspace>/meta/bash-audit.log` | Location of the append-only bash command audit log — see [Bash Policy Layer](bash-policy.md) |
 | `IRIS_FULL_OUTPUT_RETENTION_MS` | `86400000` (24h) | Age at which full, untruncated tool output saved for `read_full(id)` becomes eligible for cleanup from `<channel dir>/tool-output/` — swept opportunistically the next time that channel saves new output, not on a fixed timer |
 | `IRIS_TASKS_ENABLED` | — (off) | Set `true` to wire up the `task` tool — an isolated, fresh-context sub-agent Iris can run noisy multi-step investigation through, discarding every intermediate tool call/reasoning turn and returning only the final text. Each state-changing call a task makes (`bash`/`edit`/`write`/MCP — not reads) is still posted to the channel as a one-line `↳ task ran:` record, on success and failure. Also gates `--as-task` scheduled events (the `schedule` skill) |
+| `IRIS_TASK_CONTEXT` | `full` | Default system prompt for a `task` run (including `--as-task` events). `full`: workspace constitution plus skills index. `lean`: skills index only, no constitution — cheaper per inner LLM call. A `task` call can override it with `context: "full"` or `"lean"`, and narrow its tools with a `tools` allow-list (e.g. `["bash"]`); an unknown tool name fails the call |
 | `IRIS_TASK_MAX_MS` | `300000` (5m) | Hard ceiling on one `task` tool run; the inner agent is aborted past this |
 | `IRIS_TASK_MAX_CONCURRENT` | `3` | Cap on `task` runs in flight at once, process-wide across every channel and scheduled `--as-task` event; a call past the cap fails immediately with a `task failed: ...` tool error instead of queuing |
 | `IRIS_GITHUB_ORG` / `IRIS_GITHUB_REPO` | — | The repo Iris commits her own skills, sub-agents, and self-edits to (the `github` skill's push target — see [Extending Iris](overlay.md)). Use your own private overlay repo, or a private mirror of `iris-core` — never the upstream you cloned from, and never a public fork, since Iris's memory lands here. Prompted by bootstrap alongside the GitHub token; also injected into the constitution as Iris's identity source |

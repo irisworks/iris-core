@@ -31,11 +31,13 @@ rootfs destroyed with the VM.
 call for a channel in a fresh [bwrap](https://github.com/containers/bubblewrap)
 sandbox: new mount/pid/ipc/uts namespaces, network shared (outbound APIs still
 work), `/usr`, `/bin`, `/lib`, `/etc` read-only, the workspace `skills/` dir
-read-only, and the channel's own directory as the only writable path (also the
-working directory and `$HOME`). Other channels' directories, the rest of the
-workspace (`MEMORY.md`, `events/`), and the runtime's environment variables are
-not visible, and system packages cannot be installed. This is a
-filesystem/process boundary, not a kernel-exploit boundary — use
+read-only, and the channel's own directory writable (also the working
+directory and `$HOME`). A session turn that carries a `userId` also gets that
+user's `users/<userId>/` directory writable for that turn only (see
+[Per-user memory](integration.md#per-user-memory)). Other channels' and users'
+directories, the rest of the workspace (`MEMORY.md`, `events/`), and the
+runtime's environment variables are not visible, and system packages cannot
+be installed. This is a filesystem/process boundary, not a kernel-exploit boundary — use
 `firecracker-pool` where kernel-level isolation is required. Requires
 unprivileged user namespaces (on Ubuntu 24.04+, an AppArmor profile permitting
 them for `bwrap`). Set `IRIS_API_TOKEN` before starting Iris in this mode:
@@ -148,7 +150,9 @@ JSON line per event with a monotonic `seq`. The bridge server serves that log
 back via `GET /bridge/jobs/{requestId}?since={seq}` — events after `seq` plus
 a `done` flag — so a caller whose connection dropped mid-run resumes from its
 last seen `seq` and still gets the reply; `callAgentBridge()` does exactly
-that automatically (poll-to-recover under the live stream). A disconnect is
+that automatically (poll-to-recover under the live stream). A terminal
+`error` line is already the answer, so it surfaces immediately without
+polling the job log. A disconnect is
 deliberately *not* recorded as a failure: the run keeps going and the reply
 stays recoverable until the retention sweep removes the log. Two limits
 remain by design: recovery gives up when no new event arrives for

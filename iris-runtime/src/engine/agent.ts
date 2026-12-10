@@ -23,6 +23,8 @@ import { getLangfuseClient, langfuseSessionId, type LangfuseTrace } from "./lang
 import {
 	createIrisSettingsManager,
 	readResetWatermark,
+	isEmptyAssistantTurn,
+	normalizeForeignToolCallIds,
 	stripDynamicContextFromMessages,
 	syncLogToSessionManager,
 	writeResetWatermark,
@@ -38,12 +40,21 @@ import {
 	getPromptProfile,
 	type ChannelInfo,
 	type MessageContext,
+	type SessionUserIdentity,
 	type TransportPromptProfile,
 	type UserInfo,
 } from "../transport/types.js";
 import { resolveChannelPath, type ChannelStore } from "./store.js";
-import { createIrisTools, createTaskToolsGetter, getTaskMaxMs, setUploadFunction } from "./tools/index.js";
-import { formatTaskTrail, runIsolatedTask, splitTaskTrail, type TaskResult, type TaskRunnerOptions } from "./tools/task.js";
+import { createIrisTools, createTaskToolsGetter, getTaskMaxMs, type UploadFn } from "./tools/index.js";
+import {
+	addUsage,
+	formatTaskTrail,
+	runIsolatedTask,
+	splitTaskTrail,
+	type TaskContext,
+	type TaskResult,
+	type TaskRunnerOptions,
+} from "./tools/task.js";
 
 // Model is now configurable via getOrCreateRunner() — no longer hardcoded here.
 
@@ -153,7 +164,15 @@ function loadConstitution(workspaceDir: string): string {
 	}
 }
 
-function getMemory(channelDir: string, workingDir: string): string {
+/** Per-user memory dir for a session API caller (issue #297). `userId` is
+ * path-safe by the time it gets here (api.ts checks SESSION_USER_ID_RE). Used
+ * verbatim, so ids differing only by case share a dir on a case-insensitive
+ * filesystem — docs/integration.md requires a case-sensitive workspace. */
+export function userMemoryRelPath(userId: string): string {
+	return `users/${userId}`;
+}
+
+export function getMemory(channelDir: string, workingDir: string, userId?: string): string {
 	const parts: string[] = [];
 
 	// Read workspace-level memory (shared across all channels)
@@ -179,6 +198,26 @@ function getMemory(channelDir: string, workingDir: string): string {
 			}
 		} catch (error) {
 			log.logWarning("Failed to read channel memory", `${channelMemoryPath}: ${error}`);
+		}
+	}
+
+	// Read the current user's memory and preferences (session API callers with a userId)
+	if (userId) {
+		const userDir = join(workingDir, userMemoryRelPath(userId));
+		for (const [file, heading] of [
+			["MEMORY.md", "User Memory"],
+			["PREFERENCES.md", "User Preferences"],
+		] as const) {
+			const path = join(userDir, file);
+			if (!existsSync(path)) continue;
+			try {
+				const content = readFileSync(path, "utf-8").trim();
+				if (content) {
+					parts.push(`### ${heading} (${userId})\n${content}`);
+				}
+			} catch (error) {
+				log.logWarning("Failed to read user memory", `${path}: ${error}`);
+			}
 		}
 	}
 
@@ -291,7 +330,7 @@ export function buildSystemPrompt(
 		: sandboxConfig.type === "bwrap"
 			? `You are running in a bubblewrap sandbox on the host machine.
 - Bash working directory: ${channelPath}
-- Only ${channelPath} is writable; system directories are read-only and other workspace paths are not visible
+- Only ${channelPath} and the Current User's memory dir (when one is named) are writable; system directories are read-only and other workspace paths are not visible
 - You cannot install system packages`
 			: `You are running directly on the host machine.
 - Bash working directory: ${process.cwd()}
@@ -344,6 +383,9 @@ Scripts are in: {baseDir}/
 \`\`\`
 
 \`name\` and \`description\` are required. Use \`{baseDir}\` as placeholder for the skill's directory path.
+
+### Credentials
+Read secrets with \`get-secret NAME\` and save them with \`set-secret\` — never from your environment or \`/iris/.env\`. In store/proxy secrets mode secrets are deliberately absent from the environment, so an unset \`$FOO_TOKEN\` does not mean the credential is missing: check \`get-secret\` before reporting it missing. Never print a secret; show at most its last 4 characters.
 
 ### Available Skills
 ${skills.length > 0 ? formatSkillsForIrisPrompt(skills) : "(no skills installed yet)"}
@@ -432,6 +474,7 @@ Maximum 5 events can be queued. Don't create excessive immediate or periodic eve
 Write to MEMORY.md files to persist context across conversations.
 - Global (${workspacePath}/MEMORY.md): skills, preferences, project info
 - Channel (${channelPath}/MEMORY.md): channel-specific decisions, ongoing work
+- User (${workspacePath}/users/<userId>/MEMORY.md and PREFERENCES.md): only when the turn's dynamic context names a Current User — facts about that person and how they like to work. Put anything personal here, never in global or channel memory, which every user sees.
 Update when you learn something important or when asked to remember something.
 Current memory contents are included with each message below, since they can change between turns.
 
@@ -443,6 +486,15 @@ Maintain ${workspacePath}/SYSTEM.md to log all environment modifications:
 - Skill dependencies installed
 
 Update this file whenever you modify the environment. On fresh container, read it first to restore your setup.
+
+## When Your Own Skill or Script Fails
+If your constitution or the operator gives explicit instructions about handling script failures, those take precedence over this section.
+If a skill script in the writable skills directory fails mid-task (a scraper whose target moved, a changed API, a parse error), fix it yourself instead of stopping to offer options:
+1. Diagnose from the error output and the script source.
+2. Before re-running, check whether the failed run already performed side effects (sent, posted, saved); if so, don't repeat them.
+3. Edit the script, then re-run. Budget: up to 3 fix-and-retry attempts per failing script per task. Log script edits in SYSTEM.md.
+4. Ask the operator only for things you cannot supply: credentials, product decisions, irreversible actions, or after the budget is spent (report what you tried).
+Never publish, send, or save output built on a guessed, empty, or malformed value — validate script output before the final action.
 
 ## Log Queries (for older history)
 Format: \`{"date":"...","ts":"...","user":"...","userName":"...","text":"...","isBot":false}\`
@@ -479,14 +531,29 @@ Each built-in tool requires a "label" parameter (shown to user). MCP tools (mcp_
  * on every turn. Prepended to the new user message instead, after the cached
  * history, where its churn doesn't cost anything.
  */
-function buildDynamicContext(memory: string, mcpStatus: McpStatusSummary | null, workspacePath: string): string {
+export function buildDynamicContext(
+	memory: string,
+	mcpStatus: McpStatusSummary | null,
+	workspacePath: string,
+	identity?: SessionUserIdentity,
+): string {
 	return `<dynamic_context>
-## Current Memory
+${identity ? `${formatCurrentUser(identity, workspacePath)}\n\n` : ""}## Current Memory
 ${memory}
 
 ## MCP Servers
 ${formatMcpSection(mcpStatus, workspacePath)}
 </dynamic_context>`;
+}
+
+function formatCurrentUser(identity: SessionUserIdentity, workspacePath: string): string {
+	const userPath = `${workspacePath}/${userMemoryRelPath(identity.userId)}`;
+	const lines = [`## Current User`, `- id: ${identity.userId}`];
+	if (identity.userName) lines.push(`- name: ${identity.userName}`);
+	if (identity.role) lines.push(`- role: ${identity.role}`);
+	lines.push(`- memory: ${userPath}/MEMORY.md (facts about this user)`);
+	lines.push(`- preferences: ${userPath}/PREFERENCES.md (how this user wants you to work)`);
+	return lines.join("\n");
 }
 
 function formatMcpSection(mcpStatus: McpStatusSummary | null, workspacePath: string): string {
@@ -682,6 +749,20 @@ export function applySecretStoreApiKeyFallback(modelRuntime: ModelRuntime, works
 		}
 	})();
 
+	// Secret names to try for a provider: the models.json apiKey field first (a bare
+	// or $-prefixed env var name, stored by `iris-secret import-env` with "_" turned
+	// into "-"), so providers sharing one key or named differently from their env var
+	// (azure-foundry-responses -> AZURE_FOUNDRY_KEY) still resolve once it is scrubbed
+	// from process.env (#287); then the derived <PROVIDER-ID>-API-KEY name.
+	const secretNamesFor = (providerId: string): string[] => {
+		const names: string[] = [];
+		const configured = configuredApiKeysByProvider[providerId]?.replace(/^\$/, "");
+		if (configured && LEGACY_ENV_VAR_NAME_RE.test(configured)) names.push(configured.replace(/_/g, "-"));
+		const derived = `${providerId.toUpperCase().replace(/[_-]/g, "-")}-API-KEY`;
+		if (!names.includes(derived)) names.push(derived);
+		return names;
+	};
+
 	type GetAuthResult = Awaited<ReturnType<ModelRuntime["getAuth"]>>;
 
 	const resolveApiKeyWithSecretFallback = async (
@@ -695,11 +776,12 @@ export function applySecretStoreApiKeyFallback(modelRuntime: ModelRuntime, works
 		// Secrets provider (store/broker in store/proxy modes; env-backed
 		// otherwise) — this is what keeps the LLM key working once it no longer
 		// lives in .env/process.env.
-		const brokered = await getSecretProvider().get(`${providerId.toUpperCase().replace(/[_-]/g, "-")}-API-KEY`);
-		if (brokered) return brokered;
-		// Fallback env var: ANTHROPIC_API_KEY, DEEPSEEK_API_KEY, etc. (models.json's
-		// per-provider "apiKey" field, handled above, is checked first — that's how
-		// providers with a non-standard env var name like AZURE_FOUNDRY_KEY work.)
+		const secretProvider = getSecretProvider();
+		for (const name of secretNamesFor(providerId)) {
+			const brokered = await secretProvider.get(name);
+			if (brokered) return brokered;
+		}
+		// Fallback env var: ANTHROPIC_API_KEY, DEEPSEEK_API_KEY, etc.
 		return process.env[`${providerId.toUpperCase().replace(/-/g, "_")}_API_KEY`];
 	};
 
@@ -731,8 +813,8 @@ export function applySecretStoreApiKeyFallback(modelRuntime: ModelRuntime, works
 	modelRuntime.hasConfiguredAuth = (providerId: string) => {
 		if (originalHasConfiguredAuth(providerId)) return true;
 		if (secretsMode() === "store") {
-			const storeKey = `${providerId.toUpperCase().replace(/[_-]/g, "-")}-API-KEY`;
-			if (SecretStore.open()?.get(storeKey) !== undefined) return true;
+			const store = SecretStore.open();
+			if (secretNamesFor(providerId).some((name) => store?.get(name) !== undefined)) return true;
 		}
 		const envKey = `${providerId.toUpperCase().replace(/-/g, "_")}_API_KEY`;
 		return process.env[envKey] !== undefined;
@@ -786,12 +868,12 @@ function createRunner(
 		return auth?.auth.apiKey;
 	};
 
-	// The `task` tool's inner agent (issue #253) is seeded with the inherited
-	// constitution and the skills index only — no MEMORY.md, no channel/user
-	// lists. Recomputed on every call (cheap file reads) so a task always sees
+	// The `task` tool's inner agent (issue #253) is seeded with the skills index,
+	// plus the inherited constitution unless the caller asked for a "lean" task
+	// (#314) — never MEMORY.md or channel/user lists. Recomputed on every call (cheap file reads) so a task always sees
 	// the current constitution/skills, same as a normal turn does below.
-	const buildTaskSystemPrompt = (): string => {
-		const taskConstitution = loadConstitution(workspaceDir);
+	const buildTaskSystemPrompt = (context: TaskContext): string => {
+		const taskConstitution = context === "lean" ? "" : loadConstitution(workspaceDir);
 		let taskSkills = loadIrisSkills(channelDir, workspacePath, workingDir);
 		// SESSION- channels are non-admin (thread mode) — no agent spawning allowed.
 		// A task's skills index must honor the same restriction as a normal turn's
@@ -851,18 +933,31 @@ Each built-in tool requires a "label" parameter (shown to user).
 		convertToLlm,
 		buildSystemPrompt: buildTaskSystemPrompt,
 		streamFn: runnerStreamFn,
+		// Everything a task did (#316): its tokens and cost belong to this run's totals, and its model calls and
+		// tool calls go in the trace, nested under the `task` tool span (recorded with the same key when the tool
+		// call ends). The task only reports them, when it ends however it ends; this run records them.
+		onTaskRun: ({ calls, toolCalls, usage, toolCallId }) => {
+			addUsage(runState.totalUsage, usage);
+			for (const call of calls) runState.trace?.recordGeneration({ name: "task-llm-call", parentSpanKey: toolCallId, ...call });
+			for (const tool of toolCalls) runState.trace?.recordTool({ ...tool, parentSpanKey: toolCallId });
+		},
 		// Mirrors the outer agent's per-turn MCP merge below (agent.state.tools =
 		// [...tools, ...mcpManager.getTools()]) so a task sees the same MCP tools
 		// a normal turn would, instead of a permanent snapshot taken before any
 		// MCP server ever connected.
 		getMcpTools: () => getMcpManager(workingDir).getTools(),
 	};
+	// Per-runner upload function: written at the start of each of this channel's turns and
+	// read only by this runner's attach tool (main tools, task inner agent, scheduled
+	// --as-task runs), so overlapping runs on other channels can't redirect it.
+	let uploadFn: UploadFn | null = null;
 	const toolsOptions = {
 		supportsImageInput,
 		workspaceDir: workingDir,
 		channelId,
 		channelDir,
 		task: taskOptions,
+		getUpload: () => uploadFn,
 	};
 	const tools = createIrisTools(executor, toolsOptions);
 	// Scheduled `--as-task` events (runTask below) use the same inner tool
@@ -916,7 +1011,7 @@ Each built-in tool requires a "label" parameter (shown to user).
 	const loadedSession = sessionManager.buildSessionContext();
 	if (loadedSession.messages.length > 0) {
 		stripDynamicContextFromMessages(loadedSession.messages);
-		agent.state.messages = loadedSession.messages;
+		agent.state.messages = normalizeForeignToolCallIds(loadedSession.messages, model);
 		log.logInfo(`[${channelId}] Loaded ${loadedSession.messages.length} messages from context.jsonl`);
 	}
 
@@ -1055,6 +1150,7 @@ Each built-in tool requires a "label" parameter (shown to user).
 
 			runState.trace?.recordTool({
 				name: agentEvent.toolName,
+				spanKey: agentEvent.toolCallId,
 				startTime: new Date(pending?.startTime ?? Date.now() - durationMs),
 				endTime: new Date(),
 				input: pending?.args,
@@ -1205,7 +1301,7 @@ Each built-in tool requires a "label" parameter (shown to user).
 			const reloaded = sessionManager.buildSessionContext();
 			if (reloaded.messages.length > 0) {
 				stripDynamicContextFromMessages(reloaded.messages);
-				agent.state.messages = reloaded.messages;
+				agent.state.messages = normalizeForeignToolCallIds(reloaded.messages, model);
 			}
 			return result ? { tokensBefore: result.tokensBefore } : null;
 		} catch (err) {
@@ -1438,7 +1534,7 @@ Each built-in tool requires a "label" parameter (shown to user).
 			// Assign even when empty: AgentSession seeds an unpersisted tool declaration
 			// that would otherwise make the first request of a new session go out toolless.
 			stripDynamicContextFromMessages(reloadedSession.messages);
-			agent.state.messages = reloadedSession.messages;
+			agent.state.messages = normalizeForeignToolCallIds(reloadedSession.messages, model);
 			if (reloadedSession.messages.length > 0) {
 				log.logInfo(`[${channelId}] Reloaded ${reloadedSession.messages.length} messages from context`);
 			}
@@ -1458,7 +1554,10 @@ Each built-in tool requires a "label" parameter (shown to user).
 			// invalidate the entire cached prefix (tools + system + full history) on
 			// every turn. They're prepended to the per-turn user message instead,
 			// after the cached prefix, where their churn is free (see buildDynamicContext).
-			const memory = getMemory(channelDir, workingDir);
+			const identity = ctx.message.identity;
+			const memory = getMemory(channelDir, workingDir, identity?.userId);
+			// Every turn, so a shared session never leaves the previous user's dir bound.
+			executor.setUserDir?.(identity ? join(workingDir, userMemoryRelPath(identity.userId)) : undefined);
 			const constitution = loadConstitution(workspaceDir);
 			let skills = loadIrisSkills(channelDir, workspacePath, workingDir);
 			// SESSION- channels are non-admin (thread mode) — no agent spawning allowed
@@ -1483,10 +1582,10 @@ Each built-in tool requires a "label" parameter (shown to user).
 			session.setActiveToolsByName(session.getActiveToolNames());
 
 			// Set up file upload function
-			setUploadFunction(async (filePath: string, title?: string) => {
+			uploadFn = async (filePath: string, title?: string) => {
 				const hostPath = translateToHostPath(filePath, channelDir, workspacePath, channelId, workingDir);
 				await ctx.uploadFile(hostPath, title);
-			});
+			};
 
 			// Reset per-run state
 			runState.ctx = ctx;
@@ -1514,7 +1613,7 @@ Each built-in tool requires a "label" parameter (shown to user).
 				sessionId: langfuseSessionId(channelId),
 				channelId,
 				name: "iris-turn",
-				userId: ctx.message.userName,
+				userId: identity?.userId ?? ctx.message.userName,
 				input: ctx.message.text,
 				model: modelId,
 				provider,
@@ -1582,7 +1681,7 @@ Each built-in tool requires a "label" parameter (shown to user).
 			log.logInfo(`Context sizes - system: ${systemPrompt.length} chars, memory: ${memory.length} chars`);
 			log.logInfo(`Channels: ${ctx.channels.length}, Users: ${ctx.users.length}`);
 
-			const dynamicContext = buildDynamicContext(memory, mcpManager.getStatus(), workspacePath);
+			const dynamicContext = buildDynamicContext(memory, mcpManager.getStatus(), workspacePath, identity);
 			const userInput = await buildUserInput(ctx.message, store, profile.attachmentsTagName);
 			const userMessage = `${dynamicContext}\n\n${userInput.text}`;
 			const imageAttachments = userInput.images;
@@ -1734,6 +1833,24 @@ Each built-in tool requires a "label" parameter (shown to user).
 			}
 			if (!runEndedCleanly()) session.agent.clearAllQueues();
 
+			// A run ending in a blank assistant turn (no text, no tool call) would show the
+			// user nothing. Drop it and re-ask once; if it's still blank, say so (#308).
+			let emptyTurn = false;
+			if (runEndedCleanly() && isEmptyAssistantTurn(session.messages[session.messages.length - 1] as any)) {
+				log.logWarning(`[${channelId}] Empty assistant turn (no text, no tool call); retrying once`);
+				session.agent.state.messages = session.messages.slice(0, -1);
+				const emptyRetryHandle = setTimeout(() => session.agent.abort(), LLM_TIMEOUT_MS);
+				try {
+					await session.agent.continue();
+				} catch (err) {
+					log.logWarning(`[${channelId}] Empty-turn retry failed`, err instanceof Error ? err.message : String(err));
+				} finally {
+					clearTimeout(emptyRetryHandle);
+				}
+				emptyTurn =
+					runEndedCleanly() && isEmptyAssistantTurn(session.messages[session.messages.length - 1] as any);
+			}
+
 			// Wait for queued messages
 			await queueChain;
 
@@ -1755,6 +1872,13 @@ Each built-in tool requires a "label" parameter (shown to user).
 				} catch (err) {
 					const errMsg = err instanceof Error ? err.message : String(err);
 					log.logWarning("Failed to post error message", errMsg);
+				}
+			} else if (emptyTurn) {
+				try {
+					await ctx.replaceMessage("_Sorry, the model returned an empty response. Please try again._");
+				} catch (err) {
+					const errMsg = err instanceof Error ? err.message : String(err);
+					log.logWarning("Failed to post empty-response notice", errMsg);
 				}
 			} else {
 				// Check for [SILENT] marker - delete message and thread instead of posting
@@ -1879,11 +2003,15 @@ Each built-in tool requires a "label" parameter (shown to user).
 		},
 
 		async runTask(prompt: string, label = "task"): Promise<TaskResult> {
+			// Scheduled tasks carry no session user: unbind the last turn's users/<id>/ dir.
+			executor.setUserDir?.(undefined);
 			const abortController = new AbortController();
 			currentTaskAbortController = abortController;
 			try {
 				return await runIsolatedTask(
-					{ ...taskOptions, maxMs: getTaskMaxMs(), getTools: getTaskTools },
+					// onTaskRun off: a scheduled run belongs to no turn, and the callback records into the current turn's
+					// totals and trace, so an overlapping user turn would be charged for it (#316)
+					{ ...taskOptions, onTaskRun: undefined, maxMs: getTaskMaxMs(), getTools: getTaskTools },
 					prompt,
 					label,
 					abortController.signal,

@@ -803,7 +803,7 @@ export async function callAgentBridge(
 	const hardTimer = setTimeout(() => controller.abort(), timeoutMs);
 	// Highest seq seen on the wire, so a broken stream can resume from the
 	// durable job log without replaying statuses the caller already showed.
-	const progress = { seq: 0 };
+	const progress: { seq: number; terminalError?: boolean } = { seq: 0 };
 	let streamStarted = false;
 	let idleTimer: ReturnType<typeof setTimeout> | undefined;
 	// Armed only once a stream is actually flowing (below). Arming it up front
@@ -844,11 +844,12 @@ export async function callAgentBridge(
 		armIdle();
 		return await readBridgeStream(response, armIdle, progress, onStatus);
 	} catch (err) {
-		// The stream broke mid-run — connection dropped, sub-agent restarted.
+		// The stream broke mid-run — connection dropped, sub-agent restarted
+		// (not a terminal error line, which is already the answer).
 		// The durable job log is the recovery path; only if it yields nothing
 		// does the original error surface. (A pre-stream failure has no job to
 		// poll, and a legacy single-JSON call never started one.)
-		if (streamStarted) {
+		if (streamStarted && !progress.terminalError) {
 			const recovered = await recoverFromJobLog(bridgeUrl, requestId, progress, startedAt + timeoutMs, idleTimeoutMs);
 			if (recovered !== undefined) return recovered;
 		}
@@ -872,7 +873,7 @@ export async function callAgentBridge(
 async function readBridgeStream(
 	response: Response,
 	onLine: () => void,
-	progress: { seq: number },
+	progress: { seq: number; terminalError?: boolean },
 	onStatus?: (text: string) => void,
 ): Promise<string> {
 	if (!response.body) throw new Error("Bridge stream had no body");
@@ -896,8 +897,11 @@ async function readBridgeStream(
 		const seq = (line as { seq?: number }).seq;
 		if (typeof seq === "number" && seq > progress!.seq) progress!.seq = seq;
 		if (line.type === "status") onStatus?.(line.text);
-		else if (line.type === "error") throw new Error(`Bridge failed (${line.code}): ${line.error}`);
-		else if (line.type === "final") return line.text;
+		else if (line.type === "error") {
+			// The sub-agent reported failure; the caller has it, nothing to recover.
+			progress.terminalError = true;
+			throw new Error(`Bridge failed (${line.code}): ${line.error}`);
+		} else if (line.type === "final") return line.text;
 		return undefined;
 	};
 
