@@ -2,6 +2,33 @@
 
 ## [Unreleased]
 
+### Added
+
+- Langfuse: `IRIS_LANGFUSE_HOOK` names an optional module whose synchronous
+  `attributes()` (named export, on the default export, or the default-exported
+  function) adjusts the attributes stamped on every span (session id, user,
+  environment, release, trace name, trace metadata) without patching core. A
+  module that fails to load within 5s, throws, or returns a promise leaves the
+  defaults and logs one warning. Library hosts call the exported
+  `loadLangfuseHook()` (#312).
+- Langfuse: each generation now carries the run's messages before it (user
+  message, earlier replies and tool calls, tool results) as chat-format input,
+  each message capped at 2,000 characters, and its reply with tool calls as
+  output, capped at 19,000. Langfuse's session view shows the turn as a
+  conversation. The system prompt, earlier turns and thinking are not sent;
+  `LANGFUSE_CAPTURE_IO=false` drops all of it (#312). Default capture now
+  includes tool results (each capped at 2,000 characters). A windowed input
+  never separates a tool result from its call, and a reply's text and tool-call
+  arguments share one budget so it stays a chat object.
+
+### Fixed
+
+- Langfuse v4 (events-only mode): session, user, environment, release, trace
+  name and tags are now stamped on every observation, not only the root span,
+  so session cost/token totals and Session ID filters include the generations
+  and tool calls. The turn's message and reply are also sent as the root
+  observation's `input`/`output`, which v4 displays (#312).
+
 ### Fixed
 
 - A sub-agent's terminal `error` on the bridge stream now surfaces immediately instead of first polling the job log for up to 60s.
