@@ -8,6 +8,22 @@
   that opens a private modal (needs Slack Interactivity enabled), then the web
   drop link — public via `IRIS_BASE_DOMAIN`, or through a temporary
   `cloudflared` quick tunnel when installed, else a local path.
+- Langfuse: `IRIS_LANGFUSE_HOOK` names an optional module whose synchronous
+  `attributes()` (named export, on the default export, or the default-exported
+  function) adjusts the attributes stamped on every span (session id, user,
+  environment, release, trace name, trace metadata) without patching core. A
+  module that fails to load within 5s, throws, or returns a promise leaves the
+  defaults and logs one warning. Library hosts call the exported
+  `loadLangfuseHook()` (#312).
+- Langfuse: each generation now carries the run's messages before it (user
+  message, earlier replies and tool calls, tool results) as chat-format input,
+  each message capped at 2,000 characters, and its reply with tool calls as
+  output, capped at 19,000. Langfuse's session view shows the turn as a
+  conversation. The system prompt, earlier turns and thinking are not sent;
+  `LANGFUSE_CAPTURE_IO=false` drops all of it (#312). Default capture now
+  includes tool results (each capped at 2,000 characters). A windowed input
+  never separates a tool result from its call, and a reply's text and tool-call
+  arguments share one budget so it stays a chat object.
 
 ### Changed
 
@@ -17,6 +33,11 @@
 
 ### Fixed
 
+- Langfuse v4 (events-only mode): session, user, environment, release, trace
+  name and tags are now stamped on every observation, not only the root span,
+  so session cost/token totals and Session ID filters include the generations
+  and tool calls. The turn's message and reply are also sent as the root
+  observation's `input`/`output`, which v4 displays (#312).
 - A sub-agent's terminal `error` on the bridge stream now surfaces immediately instead of first polling the job log for up to 60s.
 
 ### Security
@@ -32,9 +53,17 @@
 
 ### Fixed
 
+- In legacy env mode, `set-secret` and the secrets API now say the install is
+  in env mode and how to migrate, instead of a generic failure.
 - Store mode: LLM provider keys now resolve from the store by the `models.json`
   `apiKey` name (e.g. `AZURE_FOUNDRY_KEY`), so providers whose id differs from
   their env var keep working after `iris-secret import-env` (#287).
+
+### Added
+
+- `upgrade-iris --migrate-secrets` moves a legacy env-mode install to the
+  encrypted store; without it, `upgrade-iris` lists what would move.
+  `iris-secret import-env --dry-run` lists without importing.
 
 ## [1.13.1] - 2026-12-02
 
