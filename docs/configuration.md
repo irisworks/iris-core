@@ -18,6 +18,7 @@ env vars.
 | `TELEGRAM_BOT_TOKEN` | — | Telegram token; presence enables the Telegram transport |
 | `IRIS_WEBUI_PORT` / `IRIS_WEBUI_HOST` | — / `127.0.0.1` | Presence of `IRIS_WEBUI_PORT` enables the built-in web chat transport; `IRIS_WEBUI_HOST` widens the bind |
 | `IRIS_WEBUI_PASSWORD` | — | Shared-secret login for the web UI. Unset = no auth gate (fine for loopback-only use; set before widening `IRIS_WEBUI_HOST` or exposing via `serve-public`) |
+| `IRIS_WEBUI_MAX_UPLOAD_MB` | `25` | Max web UI upload size; `serve-public` uses it for nginx `client_max_body_size` |
 | `IRIS_ENV` | `prod` | `preview` \| `prod` |
 | `IRIS_API_PORT` / `IRIS_API_HOST` | `3000` / `127.0.0.1` | Internal HTTP API bind (always on) |
 | `IRIS_API_TOKEN` | — | When set, API requires `Authorization: Bearer <token>` (except `/health`) |

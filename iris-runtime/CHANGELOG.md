@@ -4,6 +4,12 @@
 
 ### Security
 
+- Web UI `/upload` is streamed to disk and capped by `IRIS_WEBUI_MAX_UPLOAD_MB`
+  (default 25); `serve-public` sets nginx `client_max_body_size` to match.
+- Web UI login backs off per IP after 3 failures (429 + `Retry-After`) and logs
+  each failed attempt.
+- Web UI session cookie gets `Secure` over TLS; sessions now last up to 30
+  days and are revoked when `IRIS_WEBUI_PASSWORD` changes.
 - Bump `ws` to 8.23.2 (unbounded automatic pong responses could exhaust memory).
 
 ## [1.13.1] - 2026-12-02
