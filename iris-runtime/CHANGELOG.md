@@ -46,9 +46,17 @@
 
 ### Fixed
 
+- In legacy env mode, `set-secret` and the secrets API now say the install is
+  in env mode and how to migrate, instead of a generic failure.
 - Store mode: LLM provider keys now resolve from the store by the `models.json`
   `apiKey` name (e.g. `AZURE_FOUNDRY_KEY`), so providers whose id differs from
   their env var keep working after `iris-secret import-env` (#287).
+
+### Added
+
+- `upgrade-iris --migrate-secrets` moves a legacy env-mode install to the
+  encrypted store; without it, `upgrade-iris` lists what would move.
+  `iris-secret import-env --dry-run` lists without importing.
 
 ## [1.13.1] - 2026-12-02
 
