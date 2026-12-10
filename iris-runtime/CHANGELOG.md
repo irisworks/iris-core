@@ -11,6 +11,7 @@
 - Web UI session cookie gets `Secure` over TLS; sessions now last up to 30
   days and are revoked when `IRIS_WEBUI_PASSWORD` changes.
 - Bump `ws` to 8.23.2 (unbounded automatic pong responses could exhaust memory).
+- Bump `cross-spawn` to 7.1.2 via an override (command injection on Windows when spawning batch files).
 
 ## [1.13.1] - 2026-12-02
 
