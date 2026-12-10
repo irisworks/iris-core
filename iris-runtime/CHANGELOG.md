@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A sub-agent's terminal `error` on the bridge stream now surfaces immediately instead of first polling the job log for up to 60s.
+
 ## [1.13.1] - 2026-12-02
 
 ### Fixed
