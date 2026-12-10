@@ -13,6 +13,10 @@ export {
 	type EngineTransport,
 } from "./engine/index.js";
 
+// Optional Langfuse attribute hook (IRIS_LANGFUSE_HOOK). The CLI loads it at
+// startup; a library host calls this once before its first run.
+export { loadLangfuseHook } from "./engine/langfuse.js";
+
 export {
 	getPromptProfile,
 	registerPromptProfile,

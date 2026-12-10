@@ -19,7 +19,14 @@ import { homedir } from "os";
 import { join } from "path";
 import { loadAgentRegistry, type AgentRegistry } from "./bridge.js";
 import { publishChannelEvent } from "./channel-observers.js";
-import { getLangfuseClient, langfuseSessionId, type LangfuseTrace } from "./langfuse.js";
+import {
+	type ChatMessage,
+	getLangfuseClient,
+	langfuseSessionId,
+	type LangfuseTrace,
+	MAX_REPLY_CHARS,
+	toChatMessage,
+} from "./langfuse.js";
 import {
 	createIrisSettingsManager,
 	readResetWatermark,
@@ -1070,6 +1077,9 @@ Each built-in tool requires a "label" parameter (shown to user).
 		// unconfigured, so every trace call site is a no-op by default.
 		trace: undefined as LangfuseTrace | undefined,
 		generationStart: undefined as Date | undefined,
+		// The run's messages so far in chat form, the input of each traced
+		// generation. Only filled while a trace is open.
+		turnMessages: [] as ChatMessage[],
 	};
 
 	// Subscribe to events ONCE
@@ -1181,6 +1191,10 @@ Each built-in tool requires a "label" parameter (shown to user).
 			}
 		} else if (event.type === "message_end") {
 			const agentEvent = event as AgentEvent & { type: "message_end" };
+			// Every message of the run (the prompt, steered messages, tool results,
+			// replies) passes through here; keep it in chat form for the trace.
+			const chat = runState.trace ? toChatMessage(agentEvent.message) : undefined;
+			if (chat && agentEvent.message.role !== "assistant") runState.turnMessages.push(chat);
 			if (agentEvent.message.role === "assistant") {
 				const assistantMsg = agentEvent.message as any;
 
@@ -1218,15 +1232,20 @@ Each built-in tool requires a "label" parameter (shown to user).
 
 				// One Langfuse generation per assistant message, carrying that
 				// message's own tokens/cost so the trace totals Pupil reads add up.
+				// Input: the run's messages before this one; output: this reply with
+				// its tool calls (both in chat form, so Langfuse shows a conversation).
 				runState.trace?.recordGeneration({
 					// pi-ai reports `model` as either an id string or a model object.
 					model: typeof assistantMsg.model === "string" ? assistantMsg.model : (assistantMsg.model?.id ?? modelId),
 					startTime: runState.generationStart ?? new Date(),
 					endTime: new Date(),
-					output: text || undefined,
+					messages: runState.turnMessages.slice(),
+					// The reply itself is not cut to the history's per-message cap.
+					output: runState.trace ? toChatMessage(agentEvent.message, MAX_REPLY_CHARS) : undefined,
 					usage: assistantMsg.usage,
 					errorMessage: assistantMsg.errorMessage,
 				});
+				if (chat) runState.turnMessages.push(chat);
 				runState.generationStart = undefined;
 
 				const MAX_THINKING = 2900;
@@ -1596,6 +1615,7 @@ Each built-in tool requires a "label" parameter (shown to user).
 			};
 			runState.verbose = verbose ?? false;
 			runState.pendingTools.clear();
+			runState.turnMessages = [];
 			runState.totalUsage = {
 				input: 0,
 				output: 0,
