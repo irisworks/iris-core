@@ -100,27 +100,52 @@ Both files are 0600; paths are overridable via `IRIS_SECRET_KEY_FILE` /
 ## Getting secrets in — not through chat
 
 Pasting a credential into chat puts it in the LLM context, transcripts, and
-channel logs. Both routes below bypass all three, so Iris offers them first.
+channel logs. The `set-secret request` routes below bypass all three, so Iris
+offers an out-of-band route first.
 
-If neither route is available (for example the web transport is off) or a user
-says chat is their only option, Iris still accepts a pasted secret: she stores
-it straight from stdin, never repeats it, and warns once that it remains in the
-conversation history. Use short-lived or rotatable tokens this way and revoke
-them if they were long-lived.
+Drop links need the web transport (`IRIS_WEBUI_PORT`). With
+`IRIS_BASE_DOMAIN`, expose it over HTTPS with `serve-public`; otherwise, if
+`cloudflared` is installed, Iris opens a temporary tunnel scoped to the drop
+path. Without either public route, the local path works for someone who can
+reach the web UI directly. Set `IRIS_WEBUI_PASSWORD` before exposing the
+general web UI.
 
-Drop links are off until the web transport is on: set `IRIS_WEBUI_PORT` (and
-`IRIS_WEBUI_PASSWORD`), then expose it over HTTPS with `serve-public` and
-`IRIS_BASE_DOMAIN`. The transport binds to loopback by default, so without a
-public path the link isn't reachable.
+If no request route works or the user says chat is their only option, Iris
+still accepts a pasted secret: she stores it straight from stdin, never
+repeats it, and warns once that it remains in the conversation history. Use
+short-lived or rotatable tokens this way and revoke them if they were
+long-lived.
 
-**Drop links (any user, no shell access).** Iris mints a one-time link
-(`set-secret request NAME --channel <id>`, or `POST /secret-drops` on the
-internal API) and relays it. The user opens `/secret-drop/<token>` on the web
-transport, pastes the value into a form, and submits; the link burns
-(single-use, default 15-minute expiry) and a *name-only* notification lands
-back in the requesting conversation. Requires `IRIS_WEBUI_PORT`; share links
-only over HTTPS (`serve-public`) or an SSH tunnel. Links don't survive a
-runtime restart — ask Iris for a fresh one.
+**Requesting a secret (any user, no shell access).** Iris runs
+`set-secret request NAME --channel <id>` (or `POST /secret-drops` on the
+internal API). The runtime uses the first route that works and logs which one
+it chose (name only, never the value):
+
+1. **Slack form** — when the conversation is on Slack, Iris posts an
+   "Enter NAME" button; clicking it opens a modal and the submitted value
+   goes straight to the store. Works over Socket Mode — no public URL — but
+   the Slack app needs **Interactivity & Shortcuts** turned on (leave the
+   Request URL blank). If posting the button fails, the chain moves on.
+2. **Drop link** — a one-time `/secret-drop/<token>` page on the web
+   transport, where the user pastes the value into a form. Needs
+   `IRIS_WEBUI_PORT`. The link is public when `IRIS_BASE_DOMAIN` is set
+   (`serve-public`). Otherwise, if `cloudflared` is installed, Iris opens a
+   temporary quick tunnel (`https://….trycloudflare.com`, no account needed)
+   that exposes only that one drop path — never the rest of the web UI — and
+   closes it once the secret is submitted or the link expires.
+3. **Local path** — with neither, Iris gets only the path, which works for
+   someone who can reach the web UI directly.
+
+Telegram has no in-app form; Telegram conversations use the drop link.
+
+Every request is single-use (default 15-minute expiry), and a *name-only*
+notification lands back in the requesting conversation when the secret
+arrives. Requests don't survive a runtime restart — ask Iris for a fresh one.
+
+**Pasted in chat (last resort).** Iris never asks for a paste, but accepts one
+when no route above works or the user says chat is their only option. She
+stores it from stdin, warns once that the value is now in the conversation
+history (prefer short-lived or rotatable tokens), and never echoes it back.
 
 **`iris-secret` CLI (operators over SSH).**
 

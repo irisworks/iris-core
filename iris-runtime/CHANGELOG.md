@@ -4,6 +4,10 @@
 
 ### Added
 
+- `set-secret request` walks an intake chain: a Slack "Enter secret" button
+  that opens a private modal (needs Slack Interactivity enabled), then the web
+  drop link — public via `IRIS_BASE_DOMAIN`, or through a temporary
+  `cloudflared` quick tunnel when installed, else a local path.
 - Langfuse: `IRIS_LANGFUSE_HOOK` names an optional module whose synchronous
   `attributes()` (named export, on the default export, or the default-exported
   function) adjusts the attributes stamped on every span (session id, user,
@@ -24,6 +28,12 @@
   encrypted store; without it, `upgrade-iris` lists what would move.
   `iris-secret import-env --dry-run` lists without importing.
 
+### Changed
+
+- The `set-secret` skill accepts a secret pasted in chat as a last resort, when
+  no request route works or the user says chat is their only option. It stores
+  the value from stdin, warns once, and never echoes it.
+
 ### Fixed
 
 - Langfuse v4 (events-only mode): session, user, environment, release, trace
@@ -31,9 +41,6 @@
   so session cost/token totals and Session ID filters include the generations
   and tool calls. The turn's message and reply are also sent as the root
   observation's `input`/`output`, which v4 displays (#312).
-
-### Fixed
-
 - A sub-agent's terminal `error` on the bridge stream now surfaces immediately instead of first polling the job log for up to 60s.
 
 ### Security
