@@ -395,10 +395,13 @@ test("client: an error line becomes a thrown error carrying its code", async () 
 		{ type: "error", error: "no progress for 180s", code: "idle_timeout", requestId: "x" },
 	]);
 	try {
+		const t0 = Date.now();
 		await assert.rejects(
 			() => callAgentBridge(`http://127.0.0.1:${port}`, "hi", "u1", { conversationKey: "k" }),
 			/idle_timeout.*no progress/,
 		);
+		// A delivered terminal error must not fall into job-log recovery.
+		assert.ok(Date.now() - t0 < 1500, "error should surface without polling the job log");
 	} finally {
 		server.close();
 	}

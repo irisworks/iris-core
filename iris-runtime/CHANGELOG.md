@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A sub-agent's terminal `error` on the bridge stream now surfaces immediately instead of first polling the job log for up to 60s.
+
 ### Security
 
 - Web UI `/upload` is streamed to disk and capped by `IRIS_WEBUI_MAX_UPLOAD_MB`
