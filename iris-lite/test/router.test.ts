@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import worker from "../src/index";
+import worker from "../src/router";
 
-describe("iris-lite worker skeleton", () => {
+describe("iris-lite router", () => {
 	it("answers an unknown path with a JSON 404 until real routes land", async () => {
 		const response = await worker.fetch(new Request("https://example.com/no-such-route"), {} as never);
 		expect(response.status).toBe(404);
