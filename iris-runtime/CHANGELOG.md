@@ -30,6 +30,17 @@
 
 ### Changed
 
+- `@iris-core/runtime` now has an `exports` map: ten small pure helpers load
+  without Node-only dependencies (`/redact`, `/transport-types`,
+  `/channel-observers`, `/bash-classify`, `/telegram-format`,
+  `/telegram-claim-core`, `/event-format`, `/api-helpers`, `/context-helpers`,
+  `/session-model`) so another runtime, such as a Cloudflare Worker, can reuse
+  them. The package root is unchanged. To make that possible, the bash command
+  classifier, Telegram formatting and message types, the Telegram claim state
+  machine, event parsing and the `[EVENT:...]` message format, API caller and
+  identity helpers, `<dynamic_context>` stripping, and the session record and
+  merge moved into their own files. The old files re-export them, so existing
+  imports and behaviour are unchanged. See `docs/runtime-subpaths.md`.
 - The `set-secret` skill accepts a secret pasted in chat as a last resort, when
   no request route works or the user says chat is their only option. It stores
   the value from stdin, warns once, and never echoes it.

@@ -52,7 +52,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "http";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
-import { randomBytes, timingSafeEqual } from "crypto";
+import { randomBytes } from "crypto";
 import * as log from "./log.js";
 import { getMcpManager } from "./mcp/index.js";
 import {
@@ -73,7 +73,18 @@ import { SECRET_NAME_RE, SecretStore, secretsMode, type SecretSource } from "./s
 import { consumeDrop, createDrop, promptDrop } from "./secret-drops.js";
 import { openDropTunnel } from "./secret-drop-tunnel.js";
 import { loadServices } from "../broker/services.js";
-import { SESSION_USER_ID_RE, type SessionUserIdentity } from "../transport/types.js";
+import type { SessionUserIdentity } from "../transport/types.js";
+import {
+	DEFAULT_MAX_UPLOAD_BYTES,
+	parseSessionIdentity,
+	resolveCaller,
+	secretMatches,
+	validateSessionAttachmentsWith,
+} from "./api-helpers.js";
+
+// Re-exported so existing importers of api.ts keep working.
+export { DEFAULT_MAX_UPLOAD_BYTES, parseSessionIdentity, resolveCaller, secretMatches };
+
 
 // Minimal interfaces so api.ts doesn't import transport classes directly (avoids circular deps)
 export interface SessionInjector {
@@ -106,9 +117,6 @@ export interface ApiCommands {
 	stop: (channelId: string, transport: ApiTransport) => Promise<void>;
 }
 
-/** Cap on a single session attachment upload. Larger than a JSON body: this route carries file bytes. */
-export const DEFAULT_MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
-
 /** Default cap on any single request body read via readBody() — a caller that authenticated but sends an oversized body gets a rejection instead of unbounded memory growth. */
 export const DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024;
 
@@ -138,53 +146,6 @@ function json(res: ServerResponse, status: number, body: unknown): void {
 	const payload = JSON.stringify(body);
 	res.writeHead(status, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) });
 	res.end(payload);
-}
-
-/**
- * Identifies the caller from *which token authenticated*, not from the
- * self-reported X-Iris-Caller header (IRIS-120) — a caller holding only its
- * own per-agent token can no longer claim to be another agent (or "iris").
- *
- * - Presented token matches the shared IRIS_API_TOKEN → "iris" (unrestricted).
- * - Presented token matches an agent's own `token` in agents.json → that agent.
- * - No match → null (unauthenticated).
- * - No IRIS_API_TOKEN configured at all (local loopback-only dev) → "iris",
- *   same permissive default as before per-agent tokens existed.
- */
-export function resolveCaller(
-	authHeader: string | undefined,
-	apiToken: string,
-	registry: AgentRegistry,
-): string | null {
-	if (!apiToken) return "iris";
-	const header = authHeader ?? "";
-	const prefix = /^Bearer\s+/i.exec(header);
-	if (!prefix) return null;
-	const presented = header.slice(prefix[0].length);
-	if (!presented) return null;
-	if (secretMatches(presented, apiToken)) return "iris";
-	for (const [name, entry] of Object.entries(registry)) {
-		if (entry.token && secretMatches(presented, entry.token)) return name;
-	}
-	return null;
-}
-
-/**
- * Constant-time string comparison for secrets (tokens/passwords) already held
- * in memory — not a storage hash. Pads both sides to a fixed-size buffer so
- * timingSafeEqual gets equal-length inputs without hashing the secret (a bare
- * SHA-256 of password-shaped data trips password-hashing-strength scanners,
- * and hashing buys nothing here since we never persist or index the digest).
- */
-export function secretMatches(presented: string, expected: string): boolean {
-	const presentedBuf = Buffer.from(presented, "utf8");
-	const expectedBuf = Buffer.from(expected, "utf8");
-	const size = Math.max(presentedBuf.length, expectedBuf.length, 32);
-	const a = Buffer.alloc(size);
-	const b = Buffer.alloc(size);
-	presentedBuf.copy(a);
-	expectedBuf.copy(b);
-	return timingSafeEqual(a, b) && presentedBuf.length === expectedBuf.length;
 }
 
 /** 503 body for writes in env mode — names the mode and the migration, so callers can relay it as-is. */
@@ -256,69 +217,20 @@ function isGatewaySecret(name: string): boolean {
 }
 
 /**
- * Validates the `attachments` array on a session message. A `local` path is a
- * handle a previous upload handed out, not a path the caller composes: the only
- * accepted values resolve inside *this* session's own channel dir, so one
- * session can't attach another session's (or a Slack channel's) files, and
- * traversal is caught by safeJoin rather than a metacharacter blacklist.
- *
- * A path that doesn't exist is rejected here rather than passed through —
- * agent.ts would report it to the model as "still downloading", which is a
- * fiction for the API path where nothing downloads in the background.
+ * Core's fs-backed attachment check: the pure rules live in api-helpers.ts, this
+ * supplies the session's channel dir and `existsSync`.
  */
 export function validateSessionAttachments(
 	workingDir: string,
 	sessionId: string,
 	attachments: unknown,
 ): { attachments: Array<{ local: string }> } | { error: string } {
-	if (attachments === undefined) return { attachments: [] };
-	if (!Array.isArray(attachments)) return { error: "attachments must be an array" };
 	const channelDir = resolveChannelDir(workingDir, `SESSION-${sessionId}`);
-	const validated: Array<{ local: string }> = [];
-	for (const entry of attachments) {
-		const local = (entry as { local?: unknown } | null)?.local;
-		if (typeof local !== "string" || !local) return { error: "each attachment needs a string `local` path" };
-		// `local` is workspace-relative (agent.ts joins it onto the workspace root),
-		// so strip this session's own prefix before resolving against its dir.
-		const prefix = `${resolveChannelPath(`SESSION-${sessionId}`)}/`;
-		if (!local.startsWith(prefix)) {
-			return { error: `attachment '${local}' is not inside SESSION-${sessionId}` };
-		}
-		const fullPath = safeJoin(channelDir, local.slice(prefix.length));
-		if (!fullPath) return { error: `attachment '${local}' escapes the session directory` };
-		if (!existsSync(fullPath)) return { error: `attachment '${local}' does not exist` };
-		validated.push({ local });
-	}
-	return { attachments: validated };
-}
-
-/**
- * The caller identity on POST /sessions/:id/message (issue #297). `userId` is
- * optional (no identity → no per-user memory layer) but, when sent, must
- * already be path-safe: it names `<workspace>/users/<userId>/`, and silently
- * rewriting it could merge two users' memory. `userName`/`role` need a
- * `userId` — without one there is no user for them to describe.
- */
-export function parseSessionIdentity(
-	body: { userId?: unknown; userName?: unknown; role?: unknown },
-): { identity?: SessionUserIdentity } | { error: string } {
-	const { userId, userName, role } = body;
-	if (userId === undefined) {
-		if (userName !== undefined || role !== undefined) return { error: "userName and role require userId" };
-		return {};
-	}
-	if (typeof userId !== "string" || !SESSION_USER_ID_RE.test(userId)) {
-		return { error: "userId must be 1-128 chars of [A-Za-z0-9._@+-] and not start with '.'" };
-	}
-	if (userName !== undefined && (typeof userName !== "string" || !userName.trim() || userName.length > 128)) {
-		return { error: "userName must be a non-empty string of at most 128 chars" };
-	}
-	if (role !== undefined && (typeof role !== "string" || !role.trim() || role.length > 64)) {
-		return { error: "role must be a non-empty string of at most 64 chars" };
-	}
-	// Collapsed so a newline can't break out of its line in the `## Current User` block.
-	const oneLine = (v: string | undefined) => v?.replace(/\s+/g, " ").trim();
-	return { identity: { userId, userName: oneLine(userName), role: oneLine(role) } };
+	return validateSessionAttachmentsWith(sessionId, attachments, {
+		sessionPath: resolveChannelPath(`SESSION-${sessionId}`),
+		safeJoin: (rel) => safeJoin(channelDir, rel),
+		exists: existsSync,
+	});
 }
 
 function writeEvent(eventsDir: string, channelId: string, user: string, text: string): string {
