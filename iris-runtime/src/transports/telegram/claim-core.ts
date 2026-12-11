@@ -55,11 +55,11 @@ export class TelegramClaimCore {
 	}
 
 	private load(): ClaimState {
-		const raw = this.storage.read();
-		if (raw == null) {
-			return emptyState();
-		}
 		try {
+			const raw = this.storage.read();
+			if (raw == null) {
+				return emptyState();
+			}
 			const parsed = JSON.parse(raw) as Partial<ClaimState>;
 			// botId is a newer field — older state files won't have it. Treat missing as
 			// "unknown identity" rather than "different identity" so we don't nuke an
@@ -67,7 +67,7 @@ export class TelegramClaimCore {
 			return { ...emptyState(), ...parsed, botId: parsed.botId ?? null };
 		} catch (err) {
 			this.warn(
-				"[telegram] Failed to parse claim state — starting unclaimed",
+				"[telegram] Failed to read or parse claim state — starting unclaimed",
 				err instanceof Error ? err.message : String(err),
 			);
 			return emptyState();

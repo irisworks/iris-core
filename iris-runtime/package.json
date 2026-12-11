@@ -13,6 +13,7 @@
 			"types": "./dist/index.d.ts",
 			"default": "./dist/index.js"
 		},
+		"./package.json": "./package.json",
 		"./redact": {
 			"types": "./dist/engine/redact.d.ts",
 			"default": "./dist/engine/redact.js"

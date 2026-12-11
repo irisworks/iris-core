@@ -40,7 +40,10 @@
   machine, event parsing and the `[EVENT:...]` message format, API caller and
   identity helpers, `<dynamic_context>` stripping, and the session record and
   merge moved into their own files. The old files re-export them, so existing
-  imports and behaviour are unchanged. See `docs/runtime-subpaths.md`.
+  imports and behaviour are unchanged. Because `exports` closes the package to
+  unlisted paths, deep imports such as `@iris-core/runtime/dist/...` no longer
+  resolve; use the listed subpaths, the root, or `/package.json`. See
+  `docs/runtime-subpaths.md`.
 - The `set-secret` skill accepts a secret pasted in chat as a last resort, when
   no request route works or the user says chat is their only option. It stores
   the value from stdin, warns once, and never echoes it.

@@ -62,6 +62,15 @@ test("claim core: unparseable state starts unclaimed and warns", () => {
 	assert.equal(warnings.length, 1);
 });
 
+test("claim core: a storage that throws on read starts unclaimed and warns (no crash)", () => {
+	const warnings = [];
+	const storage = { read: () => { throw new Error("EACCES"); }, write: () => {} };
+	const claim = new TelegramClaimCore(storage, (m, d) => warnings.push([m, d]));
+	assert.equal(claim.isClaimed(), false);
+	assert.equal(warnings.length, 1);
+	assert.match(warnings[0][1], /EACCES/);
+});
+
 test("TelegramClaimManager still persists to meta/telegram-owner.json", () => {
 	const dir = mkdtempSync(join(tmpdir(), "iris-claim-test-"));
 	const claim = new TelegramClaimManager(dir);

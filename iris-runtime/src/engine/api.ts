@@ -85,7 +85,6 @@ import {
 // Re-exported so existing importers of api.ts keep working.
 export { DEFAULT_MAX_UPLOAD_BYTES, parseSessionIdentity, resolveCaller, secretMatches };
 
-
 // Minimal interfaces so api.ts doesn't import transport classes directly (avoids circular deps)
 export interface SessionInjector {
 	injectSessionMessage(

@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf-8"));
-const subpaths = Object.keys(pkg.exports).filter((k) => k !== ".");
+const subpaths = Object.keys(pkg.exports).filter((k) => k !== "." && k !== "./package.json");
 
 test("exports map: every subpath loads through the package name", async () => {
 	assert.ok(subpaths.length >= 10, "expected the Lite subpaths to be listed");
@@ -16,6 +16,10 @@ test("exports map: every subpath loads through the package name", async () => {
 		const mod = await import(`@iris-core/runtime/${sub.slice(2)}`);
 		assert.ok(Object.keys(mod).length > 0, `${sub} exports something`);
 	}
+});
+
+test("exports map: the package.json subpath stays reachable", () => {
+	assert.equal(pkg.exports["./package.json"], "./package.json");
 });
 
 test("exports map: the root entry for library hosts is kept", () => {
@@ -165,7 +169,7 @@ function importGraphViolations(entry) {
 
 test("exposed files only import relative files, node:crypto and node:buffer (transitively)", () => {
 	for (const [sub, target] of Object.entries(pkg.exports)) {
-		if (sub === ".") continue; // the library-host barrel pulls in the whole engine on purpose
+		if (sub === "." || sub === "./package.json") continue; // the root barrel pulls in the whole engine on purpose
 		const file = fileURLToPath(new URL(`../${target.default}`, import.meta.url));
 		assert.deepEqual(importGraphViolations(file), [], `${sub} reaches a module Workers cannot run`);
 	}
