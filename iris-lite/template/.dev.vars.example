@@ -1,0 +1,17 @@
+# Locks down every route except GET /health (see M1.5). Required.
+IRIS_API_TOKEN=
+
+# Telegram bot token from @BotFather. Leave blank until Telegram is set up.
+TELEGRAM_BOT_TOKEN=
+
+# 32-byte key, base64-encoded, used to encrypt stored secrets. Generate with: openssl rand -base64 32
+IRIS_ENCRYPTION_KEY=
+
+# Model provider: "gateway" (bring your own key, default) or "workers-ai".
+IRIS_MODEL_PROVIDER=gateway
+
+# API key for the chosen model provider. Not needed for workers-ai.
+IRIS_MODEL_API_KEY=
+
+# Model name, e.g. claude-opus-4-6, or a Workers AI model id like @cf/openai/gpt-oss-120b.
+IRIS_MODEL=
