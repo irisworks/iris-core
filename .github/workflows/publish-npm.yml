@@ -38,6 +38,7 @@ jobs:
     environment: npm-publish
     permissions:
       contents: read
+      checks: read # to see CI's result on the tagged commit
       id-token: write # npm provenance
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
@@ -46,7 +47,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'push' && github.ref || 'main' }}
-          fetch-depth: 0
+          fetch-depth: 0 # full history and tags: the guards need origin/main and the tag
       - name: Select the tag to publish
         run: |
           if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
@@ -66,6 +67,16 @@ jobs:
           cache-dependency-path: iris-runtime/package-lock.json
       - name: Guards (tag format, version match, commit is on main)
         run: bash scripts/check-npm-publish.sh "$TAG"
+      - name: Require a green CI build on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # CI (ci.yml) runs the full tests and the workerd import test; this job runs
+          # the tests but not workerd, so insist CI has finished and passed on the commit.
+          SHA="$(git rev-parse HEAD)"
+          result="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?per_page=100" \
+            --jq '[.check_runs[] | select(.name == "build")] | sort_by(.started_at) | last | .conclusion')"
+          [ "$result" = "success" ] || { echo "::error::CI 'build' is '${result:-missing}' on $SHA; wait for it to pass"; exit 1; }
       - name: Refuse to publish a version that is already on npm
         run: |
           VERSION="${TAG#npm-v}"

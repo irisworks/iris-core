@@ -112,8 +112,10 @@ To publish a version:
 
 The workflow refuses to publish unless the tag is `npm-vX.Y.Z`, `X.Y.Z` equals
 the `package.json` version, the tag's commit is on `main`, the build and tests
-pass, and that version is not already on npm. CI separately loads and runs every
-exposed subpath in workerd on each change to `main`. The reviewer on the
+pass, CI's `build` check is green on that commit, and that version is not already
+on npm. That CI check includes loading and running every exposed subpath in workerd,
+which CI does on every pull request and every change to `main`. Wait for CI to finish
+before you tag. The reviewer on the
 `npm-publish` environment approves rehearsals as well as real publishes. If a
 publish fails part way, fix the cause and run the workflow by hand with the same
 tag and **dry run** unticked (the tag must already exist).

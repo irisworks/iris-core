@@ -2,7 +2,7 @@
 	"name": "workerd-import-test",
 	"private": true,
 	"type": "module",
-	"description": "Loads every exposed @iris-core/runtime subpath in workerd (via Miniflare). Separate from the main package so Miniflare stays out of the runtime's dependencies and lockfile.",
+	"description": "Loads every exposed @iris-core/runtime subpath in workerd (via Miniflare). Separate from the main package so Miniflare stays out of the runtime's dependencies and lockfile; it has its own lockfile (install with npm ci).",
 	"scripts": {
 		"test": "node run.mjs"
 	},

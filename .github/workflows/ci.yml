@@ -41,7 +41,7 @@ jobs:
       - name: Workerd import test (exposed subpaths load and run in workerd)
         working-directory: iris-runtime/test/workerd
         run: |
-          npm install --no-package-lock --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npm test
       - name: Bootstrap environment-input regression suite
         working-directory: .

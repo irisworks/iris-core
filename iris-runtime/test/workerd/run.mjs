@@ -4,7 +4,7 @@
 // fail when used. The import-graph test in ../runtime-exports.test.mjs covers that
 // side; this one proves the exposed code actually runs in workerd.
 //
-// Run from iris-runtime after `npm run build`:  cd test/workerd && npm install --no-package-lock && npm test
+// Run from iris-runtime after `npm run build`:  cd test/workerd && npm ci && npm test
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
