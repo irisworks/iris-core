@@ -7,12 +7,17 @@
  * sessions.json lives at workingDir/meta/sessions.json.
  */
 
+import { mergeSessionPatch, type Session } from "./session-model.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { randomUUID } from "crypto";
-import { mergeSessionPatch, type Session } from "./session-model.js";
 
-// Re-exported so existing importers of sessions.ts keep working.
+// ============================================================================
+// Types
+// ============================================================================
+
+// The Session type lives in session-model.ts (import-clean, shared with Iris
+// Lite); re-exported so existing importers of sessions.ts keep working.
 export { mergeSessionPatch };
 export type { Session };
 
