@@ -43,3 +43,20 @@ jobs:
         run: bash scripts/test-bootstrap-env.sh
       - name: Smoke test (bridge-only boot)
         run: bash scripts/smoke.sh
+
+  iris-lite:
+    if: github.repository == 'irisworks/iris-core'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: iris-lite
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: iris-lite/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test

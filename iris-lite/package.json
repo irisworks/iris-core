@@ -1,0 +1,35 @@
+{
+	"name": "@iris-core/lite",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Iris Lite — Iris running as a serverless Cloudflare Worker, no server to manage",
+	"type": "module",
+	"main": "./src/index.ts",
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"agents": "0.36.0",
+		"@earendil-works/chord": "1.9.1",
+		"@earendil-works/pi-ai": "1.9.1",
+		"@earendil-works/pi-durable": "1.9.1",
+		"@earendil-works/pi-schema": "1.9.1",
+		"@earendil-works/pi-telemetry": "1.9.1"
+	},
+	"devDependencies": {
+		"@cloudflare/workers-types": "^5.20261209.1",
+		"typescript": "^5.9.3",
+		"vitest": "^5.1.2",
+		"wrangler": "^4.173.1"
+	},
+	"license": "Apache-2.0",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/irisworks/iris-core.git",
+		"directory": "iris-lite"
+	},
+	"engines": {
+		"node": ">=22.19.0"
+	}
+}
