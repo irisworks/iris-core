@@ -8,6 +8,53 @@
 	},
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		},
+		"./package.json": "./package.json",
+		"./redact": {
+			"types": "./dist/engine/redact.d.ts",
+			"default": "./dist/engine/redact.js"
+		},
+		"./transport-types": {
+			"types": "./dist/transport/types.d.ts",
+			"default": "./dist/transport/types.js"
+		},
+		"./channel-observers": {
+			"types": "./dist/engine/channel-observers.d.ts",
+			"default": "./dist/engine/channel-observers.js"
+		},
+		"./bash-classify": {
+			"types": "./dist/engine/tools/bash-classify.d.ts",
+			"default": "./dist/engine/tools/bash-classify.js"
+		},
+		"./telegram-format": {
+			"types": "./dist/transports/telegram/format.d.ts",
+			"default": "./dist/transports/telegram/format.js"
+		},
+		"./telegram-claim-core": {
+			"types": "./dist/transports/telegram/claim-core.d.ts",
+			"default": "./dist/transports/telegram/claim-core.js"
+		},
+		"./event-format": {
+			"types": "./dist/engine/event-format.d.ts",
+			"default": "./dist/engine/event-format.js"
+		},
+		"./api-helpers": {
+			"types": "./dist/engine/api-helpers.d.ts",
+			"default": "./dist/engine/api-helpers.js"
+		},
+		"./context-helpers": {
+			"types": "./dist/engine/context-helpers.d.ts",
+			"default": "./dist/engine/context-helpers.js"
+		},
+		"./session-model": {
+			"types": "./dist/engine/session-model.d.ts",
+			"default": "./dist/engine/session-model.js"
+		}
+	},
 	"files": [
 		"dist",
 		"CHANGELOG.md"

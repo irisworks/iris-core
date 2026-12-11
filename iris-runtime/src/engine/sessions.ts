@@ -7,6 +7,7 @@
  * sessions.json lives at workingDir/meta/sessions.json.
  */
 
+import { mergeSessionPatch, type Session } from "./session-model.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { randomUUID } from "crypto";
@@ -15,24 +16,10 @@ import { randomUUID } from "crypto";
 // Types
 // ============================================================================
 
-export interface Session {
-	sessionId: string; // UUID
-	createdAt: string; // ISO timestamp
-
-	integrations: {
-		slack: {
-			originChannel: string; // channel where session was created
-			originThreadTs: string; // thread_ts of the originating message
-			workingChannel?: string; // optional separate channel for work threads
-			workingThreadTs?: string; // thread_ts of the working thread
-		};
-		email: {
-			clientEmail?: string; // inbound email routing key
-		};
-	};
-
-	metadata: Record<string, unknown>; // workspace-defined (trips, tickets, etc.)
-}
+// The Session type lives in session-model.ts (import-clean, shared with Iris
+// Lite); re-exported so existing importers of sessions.ts keep working.
+export { mergeSessionPatch };
+export type { Session };
 
 // ============================================================================
 // Storage
@@ -128,18 +115,7 @@ export function updateSession(
 	const sessions = loadSessions(workingDir);
 	const existing = sessions.get(sessionId);
 	if (!existing) throw new Error(`Session not found: ${sessionId}`);
-	const updated: Session = {
-		...existing,
-		...(patch.metadata !== undefined && { metadata: { ...existing.metadata, ...patch.metadata } }),
-		...(patch.integrations !== undefined && {
-			integrations: {
-				slack: { ...existing.integrations.slack, ...patch.integrations.slack },
-				email: { ...existing.integrations.email, ...patch.integrations.email },
-			},
-		}),
-		sessionId: existing.sessionId,
-		createdAt: existing.createdAt,
-	};
+	const updated = mergeSessionPatch(existing, patch);
 	sessions.set(sessionId, updated);
 	saveSessions(workingDir, sessions);
 	return updated;
