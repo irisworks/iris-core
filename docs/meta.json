@@ -3,6 +3,7 @@
 	"pages": [
 		"index",
 		"SETUP",
+		"iris-lite",
 		"configuration",
 		"integration",
 		"channel-modes",
