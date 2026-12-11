@@ -34,9 +34,91 @@ const DENY_METADATA_PATTERNS: RegExp[] = [
 // ── Confirmation required ────────────────────────────────────────────────────
 
 // rm with force/recursive flags targeting / itself or top-level system dirs.
-const CONFIRM_RM_ROOT = /\brm\b[^;&|\n]*\s(?:-[A-Za-z]*[rf][A-Za-z]*|--recursive|--force)\b[^;&|\n]*\s\/(?:\*|\s|$)/;
-const TOP_LEVEL_DIRS = "(?:bin|boot|dev|etc|home|lib|opt|root|run|sbin|srv|sys|usr|var)";
-const CONFIRM_RM_TOP_LEVEL = new RegExp(`\\brm\\b[^;&|\\n]*\\s(?:-[A-Za-z]*[rf][A-Za-z]*|--recursive|--force)\\b[^;&|\\n]*\\s\\/${TOP_LEVEL_DIRS}(?:\\/\\*|\\/\\s*$|\\s|$)`);
+//
+// This was two regexes (`\brm\b[^;&|\n]*\s<flag>\b[^;&|\n]*\s\/<tail>`), which CodeQL flags
+// as polynomial-time on long crafted input (several adjacent quantifiers overlap on
+// whitespace and letters). The scanner below accepts exactly the same strings in
+// linear time. Reading guide, same as the old pattern: after an `rm` word, a run of
+// non-separator chars (not `;` `&` `|` `\n`) then ONE whitespace char (a `\n` counts
+// here) then a flag (`-<letters containing r or f>`, `--recursive`, `--force`) ending at
+// a word boundary; then again a separator-free run, one whitespace char, and `/`
+// followed by `*`, whitespace or end, or by a top-level dir (`/usr`, `/usr/*`, `/usr/ `).
+const TOP_LEVEL_DIRS = ["bin", "boot", "dev", "etc", "home", "lib", "opt", "root", "run", "sbin", "srv", "sys", "usr", "var"];
+const WORD = /\w/;
+const SPACE = /\s/;
+const LETTER = /[A-Za-z]/;
+const isSep = (c: string) => c === ";" || c === "&" || c === "|" || c === "\n";
+
+function rmForceRecursiveAtRoot(command: string): boolean {
+	const n = command.length;
+	const at = (k: number) => (k < n ? command[k] : "");
+	const ws = (k: number) => k < n && SPACE.test(command[k]);
+	const wordAt = (k: number) => k >= 0 && k < n && WORD.test(command[k]);
+
+	// nextSep[k]: first separator at or after k (n when none); restWs[k]: command[k..] is all whitespace.
+	const nextSep = new Int32Array(n + 2);
+	const restWs = new Uint8Array(n + 2);
+	nextSep[n] = nextSep[n + 1] = n;
+	restWs[n] = restWs[n + 1] = 1;
+	for (let k = n - 1; k >= 0; k--) {
+		nextSep[k] = isSep(command[k]) ? k : nextSep[k + 1];
+		restWs[k] = ws(k) && restWs[k + 1] ? 1 : 0;
+	}
+
+	// Does `/` at k start a root or top-level-dir target?
+	const targetAt = (k: number): boolean => {
+		if (at(k) !== "/") return false;
+		const next = at(k + 1);
+		if (next === "*" || k + 1 >= n || ws(k + 1)) return true; // "/", "/*", "/ ..."
+		for (const dir of TOP_LEVEL_DIRS) {
+			if (!command.startsWith(dir, k + 1)) continue;
+			const t = k + 1 + dir.length; // just after the dir name
+			if (t >= n || ws(t)) return true; // "/usr", "/usr "
+			if (command[t] === "/" && (at(t + 1) === "*" || restWs[t + 1])) return true; // "/usr/*", "/usr/  "
+		}
+		return false;
+	};
+
+	// goodTarget[k]: smallest q >= k with whitespace at q and a target right after it.
+	const NONE = n + 5;
+	const goodTarget = new Int32Array(n + 2).fill(NONE);
+	for (let k = n - 1; k >= 0; k--) goodTarget[k] = ws(k) && targetAt(k + 1) ? k : goodTarget[k + 1];
+
+	// End index of a force/recursive flag starting at f (word boundary required after it), or -1.
+	const flagEnd = (f: number): number => {
+		if (at(f) !== "-") return -1;
+		if (at(f + 1) === "-") {
+			for (const long of ["--recursive", "--force"]) {
+				if (command.startsWith(long, f)) return wordAt(f + long.length) ? -1 : f + long.length;
+			}
+			return -1;
+		}
+		let j = f + 1;
+		let hasRf = false;
+		while (j < n && LETTER.test(command[j])) {
+			if (command[j] === "r" || command[j] === "f") hasRf = true;
+			j++;
+		}
+		return hasRf && !wordAt(j) ? j : -1;
+	};
+
+	// goodFlag[k]: smallest p >= k with whitespace at p, a flag after it, and a target later in the same run.
+	const goodFlag = new Int32Array(n + 2).fill(NONE);
+	for (let k = n - 1; k >= 0; k--) {
+		let ok = false;
+		if (ws(k)) {
+			const e = flagEnd(k + 1);
+			ok = e >= 0 && goodTarget[e] <= nextSep[e];
+		}
+		goodFlag[k] = ok ? k : goodFlag[k + 1];
+	}
+
+	for (let i = command.indexOf("rm"); i !== -1; i = command.indexOf("rm", i + 1)) {
+		if (wordAt(i - 1) || wordAt(i + 2)) continue; // \brm\b
+		if (goodFlag[i + 2] <= nextSep[i + 2]) return true;
+	}
+	return false;
+}
 
 const CONFIRM_MKFS = /\bmkfs(\.\w+)?\b/;
 const CONFIRM_DD_TO_DEVICE = /\bdd\b[^;&|\n]*\bof=\/dev\//;
@@ -69,7 +151,7 @@ export function classifyCommand(command: string): PolicyDecision {
 		}
 	}
 
-	if (CONFIRM_RM_ROOT.test(command) || CONFIRM_RM_TOP_LEVEL.test(command)) {
+	if (rmForceRecursiveAtRoot(command)) {
 		return { action: "confirm", reason: "recursive forced delete at filesystem root" };
 	}
 	if (CONFIRM_MKFS.test(command)) return { action: "confirm", reason: "filesystem format (mkfs)" };

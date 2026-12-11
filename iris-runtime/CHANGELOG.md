@@ -43,7 +43,9 @@
   imports and behaviour are unchanged. Because `exports` closes the package to
   unlisted paths, deep imports such as `@iris-core/runtime/dist/...` no longer
   resolve; use the listed subpaths, the root, or `/package.json`. See
-  `docs/runtime-subpaths.md`.
+  `docs/runtime-subpaths.md`. Three regexes CodeQL flagged as slow on long
+  input (the `rm -rf /` check and two code-fence patterns in Telegram
+  chunking) are now linear-time code with identical results.
 - The `set-secret` skill accepts a secret pasted in chat as a last resort, when
   no request route works or the user says chat is their only option. It stores
   the value from stdin, warns once, and never echoes it.

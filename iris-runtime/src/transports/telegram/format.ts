@@ -204,25 +204,45 @@ function splitUnits(text: string): string[] {
 	const pushLines = (s: string) => {
 		for (const line of s.split(/(?<=\n)/)) if (line) units.push(line);
 	};
-	const fenceRe = /```[\w]*\n?[\s\S]*?```\n?/g;
+	// A fence runs from an opening ``` to the next ``` plus one optional newline.
+	// (A regex for this, with an info-string prefix, was quadratic on long input.)
 	let last = 0;
-	let m: RegExpExecArray | null;
-	while ((m = fenceRe.exec(text)) !== null) {
-		pushLines(text.slice(last, m.index));
-		units.push(m[0]);
-		last = m.index + m[0].length;
+	let open = text.indexOf("```");
+	while (open !== -1) {
+		const close = text.indexOf("```", open + 3);
+		if (close === -1) break; // no closing fence: the rest is plain lines
+		let end = close + 3;
+		if (text[end] === "\n") end++;
+		pushLines(text.slice(last, open));
+		units.push(text.slice(open, end));
+		last = end;
+		open = text.indexOf("```", end);
 	}
 	pushLines(text.slice(last));
 	return units;
 }
 
+// Splits a whole fenced unit ("```lang\nbody```" with an optional trailing newline)
+// into its info string and body, or undefined when `unit` is not one. The closing
+// fence can only be the final ``` or ```\n, so no search is needed.
+function parseFence(unit: string): { lang: string; body: string } | undefined {
+	if (!unit.startsWith("```")) return undefined;
+	const end = unit.endsWith("```\n") ? unit.length - 4 : unit.endsWith("```") ? unit.length - 3 : -1;
+	if (end < 3) return undefined;
+	let a = 3;
+	while (a < end && /\w/.test(unit[a])) a++;
+	const lang = unit.slice(3, a);
+	if (unit[a] === "\n") a++;
+	return a <= end ? { lang, body: unit.slice(a, end) } : undefined;
+}
+
 // A single unit that doesn't fit on its own. A fenced block is re-fenced around
 // each piece so neither half degrades into literal backticks.
 function hardSplit(unit: string, fits: (s: string) => boolean): string[] {
-	const fence = /^```([\w]*)\n?([\s\S]*?)```\n?$/.exec(unit);
+	const fence = parseFence(unit);
 	if (fence) {
-		const wrap = (body: string) => `\`\`\`${fence[1]}\n${body}\n\`\`\``;
-		return charSplit(fence[2], (s) => fits(wrap(s))).map(wrap);
+		const wrap = (body: string) => `\`\`\`${fence.lang}\n${body}\n\`\`\``;
+		return charSplit(fence.body, (s) => fits(wrap(s))).map(wrap);
 	}
 	return charSplit(unit, fits);
 }
