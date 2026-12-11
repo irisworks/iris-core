@@ -4,6 +4,14 @@
 
 ### Added
 
+- `@iris-core/runtime` can be published to npm (`publishConfig`: public, with
+  provenance) by a new "Publish @iris-core/runtime to npm" workflow. It only
+  runs when an `npm-vX.Y.Z` tag is pushed or when started by hand (a manual run
+  defaults to a dry run), never automatically. It checks the tag, the version,
+  that the commit is on `main`, the tests, and that the exposed subpaths load
+  and run in workerd, which CI now also runs. `git describe --tags --match 'v*'`
+  in the `upgrade-iris` skill keeps it from reporting an `npm-` tag. See
+  `docs/RELEASING.md`.
 - `set-secret request` walks an intake chain: a Slack "Enter secret" button
   that opens a private modal (needs Slack Interactivity enabled), then the web
   drop link — public via `IRIS_BASE_DOMAIN`, or through a temporary

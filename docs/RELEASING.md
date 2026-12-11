@@ -76,6 +76,36 @@ update.
    gh release create vX.Y.Z --title vX.Y.Z --notes-file <(awk '/^## \[X.Y.Z\]/{f=1;next}/^## \[/{f=0}/^---$/{f=0}f' iris-runtime/CHANGELOG.md)
    ```
 
+## Publishing to npm
+
+`@iris-core/runtime` is also published to npm so other runtimes (for example a
+Cloudflare Worker) can import its [helper subpaths](runtime-subpaths.md). This is
+separate from a core release: installs keep using the signed `vX.Y.Z` tags and
+never read the npm tag. Publishing is never automatic. Only a pushed
+`npm-vX.Y.Z` tag, or running the workflow by hand, starts it.
+
+One-time setup (maintainers): the `@iris-core` org on npmjs.com with two owners,
+and an npm automation token stored as the `NPM_TOKEN` Actions secret. Check the
+token with `npm whoami`; `npm publish --dry-run` does not check it.
+
+To publish a version:
+
+1. Set `version` in `iris-runtime/package.json` to `X.Y.Z` and merge it to `main`.
+   Normally this is the version of the core release being cut.
+2. Rehearse: Actions, **Publish @iris-core/runtime to npm**, Run workflow, tag
+   `npm-vX.Y.Z` (it does not need to exist yet), leave **dry run** ticked. It runs
+   every check and the tests and prints the package, but publishes nothing.
+3. Publish: `git tag npm-vX.Y.Z <commit on main> && git push origin npm-vX.Y.Z`.
+   The tag need not be GPG-signed. Pushing it publishes for real.
+4. Check: `npm view @iris-core/runtime version`, then install it in a clean
+   project and import a subpath such as `@iris-core/runtime/redact`.
+
+The workflow refuses to publish unless the tag is `npm-vX.Y.Z`, `X.Y.Z` equals
+the `package.json` version, the tag's commit is on `main`, the build and tests
+pass, the exposed subpaths load and run in workerd, and that version is not
+already on npm. If a publish fails part way, fix the cause and run the workflow
+by hand with the same tag and **dry run** unticked (the tag must already exist).
+
 ## Upgrading an install
 
 ```bash
