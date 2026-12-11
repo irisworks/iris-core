@@ -8,8 +8,8 @@
   provenance) by a new "Publish @iris-core/runtime to npm" workflow. It only
   runs when an `npm-vX.Y.Z` tag is pushed or when started by hand (a manual run
   defaults to a dry run), never automatically. It checks the tag, the version,
-  that the commit is on `main`, the tests, and that the exposed subpaths load
-  and run in workerd, which CI now also runs. `git describe --tags --match 'v*'`
+  that the commit is on `main`, and the tests. CI now also loads and runs every
+  exposed subpath in workerd. `git describe --tags --match 'v*'`
   in the `upgrade-iris` skill keeps it from reporting an `npm-` tag. See
   `docs/RELEASING.md`.
 - `set-secret request` walks an intake chain: a Slack "Enter secret" button

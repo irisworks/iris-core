@@ -32,6 +32,10 @@ jobs:
   publish:
     if: github.repository == 'irisworks/iris-core'
     runs-on: ubuntu-latest
+    # NPM_TOKEN lives in this environment, which is limited to main and npm-v* tags
+    # and needs a reviewer's approval (docs/RELEASING.md). Without that gate, anyone who
+    # can push a tag could publish from a branch whose copy of this file skips the guards.
+    environment: npm-publish
     permissions:
       contents: read
       id-token: write # npm provenance
@@ -75,11 +79,6 @@ jobs:
         run: |
           npm ci
           npm run build
-          npm test
-      - name: Workerd import test
-        working-directory: iris-runtime/test/workerd
-        run: |
-          npm install --no-package-lock --no-audit --no-fund
           npm test
       - name: Publish
         working-directory: iris-runtime

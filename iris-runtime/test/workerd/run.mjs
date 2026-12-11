@@ -16,7 +16,10 @@ const runtime = fileURLToPath(new URL("../../", import.meta.url));
 const dist = join(runtime, "dist");
 const pkg = JSON.parse(readFileSync(join(runtime, "package.json"), "utf-8"));
 const subpaths = Object.entries(pkg.exports).filter(([k]) => k !== "." && k !== "./package.json");
-const specifier = (target) => "./" + relative(dist, join(runtime, target.default));
+const specifier = (target) => {
+	assert.equal(typeof target?.default, "string", "every subpath in `exports` must be { types, default }");
+	return "./" + relative(dist, join(runtime, target.default));
+};
 
 const imports = subpaths.map(([k, t], i) => `import * as m${i} from "${specifier(t)}"; // ${k}`).join("\n");
 const loaded = subpaths.map(([k], i) => `\t"${k}": Object.keys(m${i}).length,`).join("\n");
