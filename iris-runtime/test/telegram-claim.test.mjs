@@ -3,7 +3,7 @@
 // file-backed TelegramClaimManager must keep core's behaviour and file location.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -79,4 +79,11 @@ test("TelegramClaimManager still persists to meta/telegram-owner.json", () => {
 	assert.equal(saved.claimed, true);
 	assert.equal(saved.chatId, 11);
 	assert.equal(new TelegramClaimManager(dir).isOwner(11), true);
+});
+
+test("TelegramClaimManager: an unreadable claim file starts unclaimed instead of throwing", () => {
+	const dir = mkdtempSync(join(tmpdir(), "iris-claim-test-"));
+	mkdirSync(join(dir, "meta", "telegram-owner.json"), { recursive: true }); // reading it fails with EISDIR
+	const claim = new TelegramClaimManager(dir);
+	assert.equal(claim.isClaimed(), false);
 });

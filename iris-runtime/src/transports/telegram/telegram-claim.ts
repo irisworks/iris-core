@@ -12,7 +12,14 @@ export class TelegramClaimManager extends TelegramClaimCore {
 		const filePath = join(metaDir, "telegram-owner.json");
 		super(
 			{
-				read: () => (existsSync(filePath) ? readFileSync(filePath, "utf-8") : null),
+				read: () => {
+					try {
+						return readFileSync(filePath, "utf-8");
+					} catch (err) {
+						if ((err as NodeJS.ErrnoException).code === "ENOENT") return null; // not claimed yet
+						throw err; // other read errors are reported by the claim core as a warning
+					}
+				},
 				write: (json) => writeFileSync(filePath, json),
 			},
 			(message, detail) => log.logWarning(message, `${filePath}: ${detail}`),

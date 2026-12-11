@@ -32,6 +32,17 @@ The package is not on public npm yet. Until it is, depend on a local checkout.
 | `context-helpers` | Strips stale `<dynamic_context>` blocks and normalises foreign tool-call ids. |
 | `session-model` | The `Session` record and how a patch merges into it. |
 
+Two caveats:
+
+- **`nodejs_compat`.** Only `api-helpers` imports Node built-ins (`node:crypto`
+  and `node:buffer`), so it needs the `nodejs_compat` flag in a Worker. The other
+  subpaths have no imports beyond each other. `telegram-claim-core` uses the
+  global `crypto`, which every Worker has.
+- **Pi types in `transport-types`.** Its type declarations mention `ChannelState`,
+  which comes from the engine and refers to Pi types. At run time the file imports
+  nothing from Pi. A project that type-checks against it needs `skipLibCheck`, or
+  should leave `ChannelTransport.createContext` alone.
+
 The package root (`@iris-core/runtime`) is unchanged. It is the library entry
 for hosts that embed the whole engine on Node, and it is **not** safe to import
 from a Worker.
