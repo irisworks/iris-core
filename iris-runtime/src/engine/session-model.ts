@@ -1,7 +1,7 @@
 /**
  * The `Session` record and the patch-merge rule, with no I/O: no `fs`,
  * `crypto` import or logger. Iris Lite uses them through
- * `@iris-core/runtime/session-model` so its registry rows keep core's
+ * `@irisworks/iris-runtime/session-model` so its registry rows keep core's
  * shape. sessions.ts stores them in meta/sessions.json and re-exports these.
  */
 

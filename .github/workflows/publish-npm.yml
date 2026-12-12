@@ -1,4 +1,4 @@
-name: Publish @iris-core/runtime to npm
+name: Publish @irisworks/iris-runtime to npm
 
 # Publishing is always a deliberate act. The only triggers are:
 #   - pushing a tag named npm-vX.Y.Z, or
@@ -80,8 +80,8 @@ jobs:
       - name: Refuse to publish a version that is already on npm
         run: |
           VERSION="${TAG#npm-v}"
-          if out="$(npm view "@iris-core/runtime@$VERSION" version 2>&1)"; then
-            echo "::error::@iris-core/runtime@$VERSION is already on npm"; exit 1
+          if out="$(npm view "@irisworks/iris-runtime@$VERSION" version 2>&1)"; then
+            echo "::error::@irisworks/iris-runtime@$VERSION is already on npm"; exit 1
           fi
           # Only "not found" is fine; any other failure (network, auth) stops here.
           echo "$out" | grep -q E404 || { echo "::error::npm view failed: $out"; exit 1; }

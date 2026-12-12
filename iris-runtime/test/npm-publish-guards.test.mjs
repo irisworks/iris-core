@@ -24,7 +24,7 @@ function makeRepo() {
 	git(dir, "config", "tag.gpgsign", "false");
 	git(dir, "config", "commit.gpgsign", "false");
 	mkdirSync(join(dir, "iris-runtime"));
-	writeFileSync(join(dir, "iris-runtime", "package.json"), JSON.stringify({ name: "@iris-core/runtime", version: "1.2.3" }));
+	writeFileSync(join(dir, "iris-runtime", "package.json"), JSON.stringify({ name: "@irisworks/iris-runtime", version: "1.2.3" }));
 	git(dir, "add", ".");
 	git(dir, "commit", "-q", "-m", "init");
 	return dir;
@@ -67,7 +67,7 @@ test("a tag that does not exist is refused", () => {
 test("a tag on a commit that is not on main is refused", () => {
 	const dir = makeRepo();
 	git(dir, "checkout", "-q", "-b", "side");
-	writeFileSync(join(dir, "iris-runtime", "package.json"), JSON.stringify({ name: "@iris-core/runtime", version: "9.9.9" }));
+	writeFileSync(join(dir, "iris-runtime", "package.json"), JSON.stringify({ name: "@irisworks/iris-runtime", version: "9.9.9" }));
 	git(dir, "commit", "-q", "-am", "unreviewed bump");
 	git(dir, "tag", "npm-v9.9.9");
 	const r = run(dir, "npm-v9.9.9");

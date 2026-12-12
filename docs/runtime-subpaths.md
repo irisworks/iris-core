@@ -1,18 +1,18 @@
 ---
 title: Runtime helper subpaths
-description: Small pure helpers from @iris-core/runtime that load without Node-only dependencies, so other runtimes (for example a Cloudflare Worker) can reuse them.
+description: Small pure helpers from @irisworks/iris-runtime that load without Node-only dependencies, so other runtimes (for example a Cloudflare Worker) can reuse them.
 ---
 
 # Runtime helper subpaths
 
-`@iris-core/runtime` is a whole runtime: it needs Node, the file system and the
+`@irisworks/iris-runtime` is a whole runtime: it needs Node, the file system and the
 Pi agent packages. Some of its code is plain logic that does not need any of
 that. Those pieces are exposed as **subpaths**, so a project on another runtime,
 such as a Cloudflare Worker, can import just them:
 
 ```ts
-import { redactKnownSecrets } from "@iris-core/runtime/redact";
-import { toTelegramHtml } from "@iris-core/runtime/telegram-format";
+import { redactKnownSecrets } from "@irisworks/iris-runtime/redact";
+import { toTelegramHtml } from "@irisworks/iris-runtime/telegram-format";
 ```
 
 The package is not on public npm yet. Until it is, depend on a local checkout.
@@ -43,7 +43,7 @@ Two caveats:
   nothing from Pi. A project that type-checks against it needs `skipLibCheck`, or
   should leave `ChannelTransport.createContext` alone.
 
-The package root (`@iris-core/runtime`) is unchanged. It is the library entry
+The package root (`@irisworks/iris-runtime`) is unchanged. It is the library entry
 for hosts that embed the whole engine on Node, and it is **not** safe to import
 from a Worker.
 

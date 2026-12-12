@@ -78,7 +78,7 @@ update.
 
 ## Publishing to npm
 
-`@iris-core/runtime` is also published to npm so other runtimes (for example a
+`@irisworks/iris-runtime` is also published to npm so other runtimes (for example a
 Cloudflare Worker) can import its [helper subpaths](runtime-subpaths.md). This is
 separate from a core release: installs keep using the signed `vX.Y.Z` tags and
 never read the npm tag. Publishing is never automatic. Only a pushed
@@ -97,7 +97,7 @@ To publish a version:
 
 1. Set `version` in `iris-runtime/package.json` to `X.Y.Z` and merge it to `main`.
    Normally this is the version of the core release being cut.
-2. Rehearse: Actions, **Publish @iris-core/runtime to npm**, Run workflow on
+2. Rehearse: Actions, **Publish @irisworks/iris-runtime to npm**, Run workflow on
    `main`, tag `npm-vX.Y.Z` (it does not need to exist yet), leave **dry run**
    ticked. It runs the checks and the tests and prints the package, but publishes
    nothing. A rehearsal runs on the current `main`, not on the commit you will tag.
@@ -107,8 +107,8 @@ To publish a version:
    publishing (for example the tag is on the wrong commit), nothing was published:
    delete the tag with `git push origin :refs/tags/npm-vX.Y.Z` and `git tag -d
    npm-vX.Y.Z`, then tag the right commit.
-4. Check: `npm view @iris-core/runtime version`, then install it in a clean
-   project and import a subpath such as `@iris-core/runtime/redact`.
+4. Check: `npm view @irisworks/iris-runtime version`, then install it in a clean
+   project and import a subpath such as `@irisworks/iris-runtime/redact`.
 
 The workflow refuses to publish unless the tag is `npm-vX.Y.Z`, `X.Y.Z` equals
 the `package.json` version, the tag's commit is on `main`, the build and tests

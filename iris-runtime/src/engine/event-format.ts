@@ -1,7 +1,7 @@
 /**
  * Event types, parsing and the `[EVENT:...]` message format, with no I/O: no
  * `fs`, `croner` or logger. Iris Lite uses it through
- * `@iris-core/runtime/event-format`. The file watcher and timers stay in
+ * `@irisworks/iris-runtime/event-format`. The file watcher and timers stay in
  * events.ts, which re-exports these.
  */
 

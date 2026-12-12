@@ -2,7 +2,7 @@
  * Telegram helpers with no I/O: the Bot API message types, the prompt profile,
  * Markdown to Telegram HTML conversion, chunking and reply context. No `fs`,
  * `chalk` or Pi imports, so Iris Lite can use it through
- * `@iris-core/runtime/telegram-format`. telegram.ts imports from here.
+ * `@irisworks/iris-runtime/telegram-format`. telegram.ts imports from here.
  */
 
 import { byId, registerPromptProfile, type ChannelInfo, type TransportPromptProfile, type UserInfo } from "../../transport/types.js";

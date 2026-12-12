@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-# check-npm-publish.sh — offline guards before publishing @iris-core/runtime.
+# check-npm-publish.sh — offline guards before publishing @irisworks/iris-runtime.
 #
 #   bash scripts/check-npm-publish.sh npm-vX.Y.Z
 #

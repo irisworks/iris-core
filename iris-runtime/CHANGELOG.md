@@ -6,14 +6,14 @@
 
 ### Added
 
-- `@iris-core/runtime` can be published to npm (`publishConfig`: public, with
-  provenance) by a new "Publish @iris-core/runtime to npm" workflow. It only runs
+- `@irisworks/iris-runtime` can be published to npm (`publishConfig`: public, with
+  provenance) by a new "Publish @irisworks/iris-runtime to npm" workflow. It only runs
   when an `npm-vX.Y.Z` tag is pushed or when started by hand (a manual run
   defaults to a dry run), never automatically. It checks the tag, that the
   version matches `package.json`, that the commit is on `main`, that CI's build is
   green on it, that the version is not already on npm, and the tests. See
   `docs/RELEASING.md`.
-- CI loads every exposed `@iris-core/runtime` subpath in workerd and calls a
+- CI loads every exposed `@irisworks/iris-runtime` subpath in workerd and calls a
   function from each (`iris-runtime/test/workerd`, with its own lockfile).
 - `upgrade-iris` and the `bootstrap.sh` hint look only at `v*` tags, so the new
   `npm-` tags are never reported as the installed version.
