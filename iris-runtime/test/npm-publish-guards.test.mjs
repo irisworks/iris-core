@@ -9,6 +9,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
+// PROPOSED is set by the publish workflow during a rehearsal and would leak into these runs.
+const { PROPOSED: _proposed, ...env } = process.env;
+
 const script = fileURLToPath(new URL("../../scripts/check-npm-publish.sh", import.meta.url));
 
 function git(cwd, ...args) {
@@ -31,7 +34,7 @@ function makeRepo() {
 }
 
 function run(dir, tag, extraEnv = {}) {
-	const r = spawnSync("bash", [script, tag], { cwd: dir, encoding: "utf-8", env: { ...process.env, MAIN_REF: "main", ...extraEnv } });
+	const r = spawnSync("bash", [script, tag], { cwd: dir, encoding: "utf-8", env: { ...env, MAIN_REF: "main", ...extraEnv } });
 	return { ok: r.status === 0, out: `${r.stdout}${r.stderr}` };
 }
 
