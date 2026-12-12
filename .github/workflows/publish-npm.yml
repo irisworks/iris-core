@@ -1,0 +1,105 @@
+name: Publish @iris-core/runtime to npm
+
+# Publishing is always a deliberate act. The only triggers are:
+#   - pushing a tag named npm-vX.Y.Z, or
+#   - running this workflow by hand (Actions tab), which defaults to a dry run.
+# Nothing publishes on a push to main, a merge, or a schedule.
+# Not a core release: core release tags are vX.Y.Z and are separate.
+# How to use it: docs/RELEASING.md ("Publishing to npm").
+on:
+  push:
+    tags: ["npm-v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "npm-vX.Y.Z. Must already exist, except for a dry run (then it rehearses on main)"
+        required: true
+        type: string
+      dry_run:
+        description: "Dry run: do every check and show the package, but do not publish"
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'irisworks/iris-core'
+    runs-on: ubuntu-latest
+    # NPM_TOKEN lives in this environment, which is limited to main and npm-v* tags
+    # and needs a reviewer's approval (docs/RELEASING.md). Without that gate, anyone who
+    # can push a tag could publish from a branch whose copy of this file skips the guards.
+    environment: npm-publish
+    permissions:
+      contents: read
+      checks: read # to see CI's result on the tagged commit
+      id-token: write # npm provenance
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.ref || 'main' }}
+          fetch-depth: 0 # full history and tags: the guards need origin/main and the tag
+      - name: Select the tag to publish
+        run: |
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            git checkout -q "refs/tags/$TAG"
+          elif [ "$DRY_RUN" = "true" ]; then
+            # A rehearsal may use a tag name that is not pushed yet (pushing it publishes).
+            echo "PROPOSED=1" >> "$GITHUB_ENV"
+            echo "Tag $TAG does not exist yet: rehearsing on main at $(git rev-parse --short HEAD)"
+          else
+            echo "::error::tag $TAG does not exist; a real publish needs the tag"; exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: iris-runtime/package-lock.json
+      - name: Guards (tag format, version match, commit is on main)
+        run: bash scripts/check-npm-publish.sh "$TAG"
+      - name: Require a green CI build on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # CI (ci.yml) runs the full tests and the workerd import test; this job runs
+          # the tests but not workerd, so insist CI has finished and passed on the commit.
+          SHA="$(git rev-parse HEAD)"
+          result="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?per_page=100" \
+            --jq '[.check_runs[] | select(.name == "build")] | sort_by(.started_at) | last | .conclusion')"
+          [ "$result" = "success" ] || { echo "::error::CI 'build' is '${result:-missing}' on $SHA; wait for it to pass"; exit 1; }
+      - name: Refuse to publish a version that is already on npm
+        run: |
+          VERSION="${TAG#npm-v}"
+          if out="$(npm view "@iris-core/runtime@$VERSION" version 2>&1)"; then
+            echo "::error::@iris-core/runtime@$VERSION is already on npm"; exit 1
+          fi
+          # Only "not found" is fine; any other failure (network, auth) stops here.
+          echo "$out" | grep -q E404 || { echo "::error::npm view failed: $out"; exit 1; }
+      - name: Install, build, test
+        working-directory: iris-runtime
+        run: |
+          npm ci
+          npm run build
+          npm test
+      - name: Publish
+        working-directory: iris-runtime
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: nothing is published."
+            npm publish --dry-run
+          else
+            [ -z "${PROPOSED:-}" ] || { echo "::error::a proposed tag can only be dry-run"; exit 1; }
+            npm publish
+          fi

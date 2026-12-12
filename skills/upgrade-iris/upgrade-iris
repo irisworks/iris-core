@@ -214,7 +214,7 @@ cat <<EOF
 
       tail -40 $LOGFILE
       systemctl is-active iris
-      git -C ${GUARD_REPOS[0]} describe --tags
+      git -C ${GUARD_REPOS[0]} describe --tags --match 'v*'
 EOF
 if [[ "$MIGRATE_SECRETS" == true ]]; then
   echo "      iris-secret list   # migrated credentials are in the store"

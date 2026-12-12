@@ -67,7 +67,7 @@ survives the restart. Once back up, confirm with:
 ```bash
 tail -40 /iris/upgrade.log
 systemctl is-active iris
-git -C /iris/repo describe --tags
+git -C /iris/repo describe --tags --match 'v*'
 ```
 
 ## Notes

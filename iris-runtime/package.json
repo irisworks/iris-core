@@ -59,6 +59,10 @@
 		"dist",
 		"CHANGELOG.md"
 	],
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	},
 	"scripts": {
 		"clean": "rm -rf dist",
 		"build": "tsc -p tsconfig.build.json && chmod +x dist/main.js",

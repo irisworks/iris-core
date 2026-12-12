@@ -38,6 +38,11 @@ jobs:
       - run: npm run build
       - name: Dispatch regression suite
         run: npm test
+      - name: Workerd import test (exposed subpaths load and run in workerd)
+        working-directory: iris-runtime/test/workerd
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
       - name: Bootstrap environment-input regression suite
         working-directory: .
         run: bash scripts/test-bootstrap-env.sh

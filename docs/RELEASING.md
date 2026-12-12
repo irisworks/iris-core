@@ -76,6 +76,50 @@ update.
    gh release create vX.Y.Z --title vX.Y.Z --notes-file <(awk '/^## \[X.Y.Z\]/{f=1;next}/^## \[/{f=0}/^---$/{f=0}f' iris-runtime/CHANGELOG.md)
    ```
 
+## Publishing to npm
+
+`@iris-core/runtime` is also published to npm so other runtimes (for example a
+Cloudflare Worker) can import its [helper subpaths](runtime-subpaths.md). This is
+separate from a core release: installs keep using the signed `vX.Y.Z` tags and
+never read the npm tag. Publishing is never automatic. Only a pushed
+`npm-vX.Y.Z` tag, or running the workflow by hand, starts it.
+
+One-time setup (maintainers): the `@iris-core` org on npmjs.com with two owners,
+and an npm automation token. Store the token as the `NPM_TOKEN` secret of a GitHub
+Environment named `npm-publish` (not as a repo secret), and set that environment
+to deploy only from `main` and `npm-v*` tags, with a required reviewer. Also
+protect `npm-v*` tags with a tag ruleset. The workflow file comes from the
+commit that was tagged or the branch that was run, so without these two settings
+anyone who can push could publish from a branch whose copy skips the checks.
+Check the token with `npm whoami`; `npm publish --dry-run` does not check it.
+
+To publish a version:
+
+1. Set `version` in `iris-runtime/package.json` to `X.Y.Z` and merge it to `main`.
+   Normally this is the version of the core release being cut.
+2. Rehearse: Actions, **Publish @iris-core/runtime to npm**, Run workflow on
+   `main`, tag `npm-vX.Y.Z` (it does not need to exist yet), leave **dry run**
+   ticked. It runs the checks and the tests and prints the package, but publishes
+   nothing. A rehearsal runs on the current `main`, not on the commit you will tag.
+3. Publish: tag the exact commit that contains the version bump,
+   `git tag npm-vX.Y.Z <that commit> && git push origin npm-vX.Y.Z`. The tag need
+   not be GPG-signed. Pushing it publishes for real. If the run fails before
+   publishing (for example the tag is on the wrong commit), nothing was published:
+   delete the tag with `git push origin :refs/tags/npm-vX.Y.Z` and `git tag -d
+   npm-vX.Y.Z`, then tag the right commit.
+4. Check: `npm view @iris-core/runtime version`, then install it in a clean
+   project and import a subpath such as `@iris-core/runtime/redact`.
+
+The workflow refuses to publish unless the tag is `npm-vX.Y.Z`, `X.Y.Z` equals
+the `package.json` version, the tag's commit is on `main`, the build and tests
+pass, CI's `build` check is green on that commit, and that version is not already
+on npm. That CI check includes loading and running every exposed subpath in workerd,
+which CI does on every pull request and every change to `main`. Wait for CI to finish
+before you tag. The reviewer on the
+`npm-publish` environment approves rehearsals as well as real publishes. If a
+publish fails part way, fix the cause and run the workflow by hand with the same
+tag and **dry run** unticked (the tag must already exist).
+
 ## Upgrading an install
 
 ```bash
