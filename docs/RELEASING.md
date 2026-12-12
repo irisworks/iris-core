@@ -84,9 +84,9 @@ separate from a core release: installs keep using the signed `vX.Y.Z` tags and
 never read the npm tag. Publishing is never automatic. Only a pushed
 `npm-vX.Y.Z` tag, or running the workflow by hand, starts it.
 
-One-time setup (maintainers): the `@iris-core` org on npmjs.com with two owners,
-and an npm automation token. Store the token as the `NPM_TOKEN` secret of a GitHub
-Environment named `npm-publish` (not as a repo secret), and set that environment
+One-time setup (maintainers): the `@irisworks` scope on npmjs.com with two
+owners and 2FA, and an npm automation token. Store the token as the
+`NPM_TOKEN` secret of a GitHub Environment named `npm-publish` (not as a repo secret), and set that environment
 to deploy only from `main` and `npm-v*` tags, with a required reviewer. Also
 protect `npm-v*` tags with a tag ruleset. The workflow file comes from the
 commit that was tagged or the branch that was run, so without these two settings

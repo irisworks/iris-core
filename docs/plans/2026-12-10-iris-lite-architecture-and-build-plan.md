@@ -585,13 +585,11 @@ are) and says in its first reply that it is the limited option.
 
 ### Packages (Locked)
 
-- **`@irisworks/iris-runtime`** is published to public npm, with subpath exports (for
-  example `@irisworks/iris-runtime/redact`). It is publish-ready today (`main`,
-  `types`, `files`, `prepublishOnly`) and has been on public npm since 12 Dec
-  (1.14.0). It must be public because the Deploy button builds
-  without any private registry token.
-- **`@irisworks/iris-lite`** is Lite's own public package: the Worker and the two
-  object classes.
+- **`@irisworks/iris-runtime`** is published on public npm, with subpath
+  exports (for example `@irisworks/iris-runtime/redact`). It must be public
+  because the Deploy button builds without any private registry token.
+- **`@irisworks/iris-lite`** is Lite's own public package: the Worker and the
+  two object classes.
 - **A thin template** is what a user's repo contains: `wrangler.jsonc`,
   `package.json`, and a `src/index.ts` that re-exports the Worker and the object
   classes from `@irisworks/iris-lite`.
@@ -716,8 +714,8 @@ Done when each spike has a written answer.
 
 ### Phase 1: skeleton and shared package
 
-- Create `iris-lite/` and the package setup: `@irisworks/iris-lite`, the thin template,
-  and its CI job (install, type-check, tests). Add `iris-lite/` to
+- Create `iris-lite/` and the package setup: `@irisworks/iris-lite`, the thin
+  template, and its CI job (install, type-check, tests). Add `iris-lite/` to
   `docs-guard.yml`.
 - In core: extract pure functions into import-clean files, add the `exports` map,
   the workerd import test, and the publish workflow. Publish
