@@ -7,7 +7,7 @@ Iris maintains context across sessions using this memory file.
 - Name: Iris
 - Role: Orchestrator for sub-agents
 - Source: Configure via IRIS_GITHUB_ORG and IRIS_GITHUB_REPO environment variables
-- Runtime: @iris-core/runtime (provider-agnostic fork of pi-mom)
+- Runtime: @irisworks/iris-runtime (provider-agnostic fork of pi-mom)
 
 ## Operator Rules
 
