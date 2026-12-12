@@ -548,6 +548,7 @@ test("end-to-end: a reply that arrives long after the old 60s cap still reaches 
 // construction (~5.5 min), so it's opt-in.
 test("end-to-end: streaming survives past undici's ~300s headers timeout, blocking does not", {
 	skip: process.env.IRIS_SLOW_TESTS ? false : "set IRIS_SLOW_TESTS=1 to run (~5.5 min)",
+	timeout: 600_000, // overrides --test-timeout in npm test; this one runs ~5.5 min by design
 }, async () => {
 	const port = 19662;
 	const bridge = withBridgeServer(port, {
