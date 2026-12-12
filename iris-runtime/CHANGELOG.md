@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-11
+
 ### Added
 
 - `@iris-core/runtime` can be published to npm (`publishConfig`: public, with
@@ -61,15 +63,6 @@
   no request route works or the user says chat is their only option. It stores
   the value from stdin, warns once, and never echoes it.
 
-### Fixed
-
-- Langfuse v4 (events-only mode): session, user, environment, release, trace
-  name and tags are now stamped on every observation, not only the root span,
-  so session cost/token totals and Session ID filters include the generations
-  and tool calls. The turn's message and reply are also sent as the root
-  observation's `input`/`output`, which v4 displays (#312).
-- A sub-agent's terminal `error` on the bridge stream now surfaces immediately instead of first polling the job log for up to 60s.
-
 ### Security
 
 - Web UI `/upload` is streamed to disk and capped by `IRIS_WEBUI_MAX_UPLOAD_MB`
@@ -83,15 +76,27 @@
 
 ### Fixed
 
+- Langfuse v4 (events-only mode): session, user, environment, release, trace
+  name and tags are now stamped on every observation, not only the root span,
+  so session cost/token totals and Session ID filters include the generations
+  and tool calls. The turn's message and reply are also sent as the root
+  observation's `input`/`output`, which v4 displays (#312).
+- A sub-agent's terminal `error` on the bridge stream now surfaces immediately instead of first polling the job log for up to 60s.
 - In legacy env mode, `set-secret` and the secrets API now say the install is
   in env mode and how to migrate, instead of a generic failure.
 - Store mode: LLM provider keys now resolve from the store by the `models.json`
   `apiKey` name (e.g. `AZURE_FOUNDRY_KEY`), so providers whose id differs from
   their env var keep working after `iris-secret import-env` (#287).
 
-### Changed
+### UPGRADING
 
-- `set-secret` skill: Iris accepts a secret pasted into chat when the drop link is unavailable or chat is the user's only route. She still offers a drop link first and never asks for a paste; a pasted value is stored from stdin, never echoed, with a one-time warning that it is in the conversation history.
+- `@iris-core/runtime` now has an `exports` map. Deep imports such as
+  `@iris-core/runtime/dist/...` no longer resolve; use the root, the listed
+  subpaths, or `/package.json` (see `docs/runtime-subpaths.md`). Installs that
+  only run the `iris` service are unaffected; this matters to hosts that import
+  the package as a library.
+- Legacy env-mode installs: run `upgrade-iris` to list the secrets that would
+  move to the encrypted store, then `upgrade-iris --migrate-secrets` to move them.
 
 ## [1.13.1] - 2026-12-02
 
