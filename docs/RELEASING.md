@@ -86,8 +86,8 @@ never read the npm tag. Publishing is never automatic. Only a pushed
 
 One-time setup (maintainers): the `@irisworks` scope on npmjs.com with two
 owners and 2FA, and an npm automation token. Store the token as the
-`NPM_TOKEN` secret of a GitHub Environment named `npm-publish` (not as a repo secret), and set that environment
-to deploy only from `main` and `npm-v*` tags, with a required reviewer. Also
+`NPM_TOKEN` secret of a GitHub Environment named `npm-publish` (not as a repo
+secret), and set that environment to deploy only from `main` and `npm-v*` tags, with a required reviewer. Also
 protect `npm-v*` tags with a tag ruleset. The workflow file comes from the
 commit that was tagged or the branch that was run, so without these two settings
 anyone who can push could publish from a branch whose copy skips the checks.
