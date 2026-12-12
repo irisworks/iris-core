@@ -13,7 +13,7 @@ const subpaths = Object.keys(pkg.exports).filter((k) => k !== "." && k !== "./pa
 test("exports map: every subpath loads through the package name", async () => {
 	assert.ok(subpaths.length >= 10, "expected the Lite subpaths to be listed");
 	for (const sub of subpaths) {
-		const mod = await import(`@iris-core/runtime/${sub.slice(2)}`);
+		const mod = await import(`@irisworks/iris-runtime/${sub.slice(2)}`);
 		assert.ok(Object.keys(mod).length > 0, `${sub} exports something`);
 	}
 });
@@ -28,7 +28,7 @@ test("exports map: the root entry for library hosts is kept", () => {
 
 // ── event-format ────────────────────────────────────────────────────────────
 
-const { parseEvent, formatEventMessage } = await import("@iris-core/runtime/event-format");
+const { parseEvent, formatEventMessage } = await import("@irisworks/iris-runtime/event-format");
 
 test("parseEvent: the three event types round-trip into the [EVENT:…] message", () => {
 	const immediate = parseEvent(JSON.stringify({ type: "immediate", channelId: "C1", text: "hi" }), "a.json");
@@ -57,7 +57,7 @@ test("parseEvent: bad input throws a message naming the file", () => {
 
 // ── session-model ───────────────────────────────────────────────────────────
 
-const { mergeSessionPatch } = await import("@iris-core/runtime/session-model");
+const { mergeSessionPatch } = await import("@irisworks/iris-runtime/session-model");
 
 test("mergeSessionPatch: merges metadata and integrations, never changes id or createdAt", () => {
 	const existing = {
@@ -82,7 +82,7 @@ test("mergeSessionPatch: merges metadata and integrations, never changes id or c
 
 // ── api-helpers ─────────────────────────────────────────────────────────────
 
-const { resolveCaller, secretMatches, validateSessionAttachmentsWith } = await import("@iris-core/runtime/api-helpers");
+const { resolveCaller, secretMatches, validateSessionAttachmentsWith } = await import("@irisworks/iris-runtime/api-helpers");
 
 test("resolveCaller: token decides the caller, open when no token is configured", () => {
 	const registry = { scout: { token: "scout-token" }, none: {} };
@@ -122,7 +122,7 @@ test("validateSessionAttachmentsWith: only existing files inside the session dir
 // ── bash-classify (re-exported by bash-policy, so core behaviour is unchanged) ──
 
 test("bash-classify: same decisions through the new subpath and the old file", async () => {
-	const fresh = await import("@iris-core/runtime/bash-classify");
+	const fresh = await import("@irisworks/iris-runtime/bash-classify");
 	const old = await import("../dist/engine/tools/bash-policy.js");
 	for (const cmd of ["cat .env", "rm -rf /", "git push --force origin main", "ls -la"]) {
 		assert.deepEqual(fresh.classifyCommand(cmd), old.classifyCommand(cmd), cmd);

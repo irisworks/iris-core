@@ -2,7 +2,7 @@
  * Pure helpers from the HTTP API: caller resolution, constant-time secret
  * comparison, session identity and attachment validation. No `fs`, `http`,
  * logger or Pi imports, so Iris Lite can use them through
- * `@iris-core/runtime/api-helpers`. api.ts re-exports them.
+ * `@irisworks/iris-runtime/api-helpers`. api.ts re-exports them.
  * `node:crypto` and `node:buffer` need the `nodejs_compat` flag in workerd.
  */
 

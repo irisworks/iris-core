@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { classifyCommand } from "@iris-core/runtime/bash-classify";
+import { classifyCommand } from "@irisworks/iris-runtime/bash-classify";
 import { toTelegramHtmlChunks } from "../dist/transports/telegram/telegram.js";
 
 const confirms = (cmd) => classifyCommand(cmd).action === "confirm";

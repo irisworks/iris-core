@@ -1,6 +1,6 @@
 /**
  * Pure command classifier for the bash tool policy (issue #131). No imports, so
- * Iris Lite can use it through `@iris-core/runtime/bash-classify`.
+ * Iris Lite can use it through `@irisworks/iris-runtime/bash-classify`.
  * The confirmation state and audit log stay in bash-policy.ts (they use fs).
  *
  * Scope note: shell pattern-matching is NOT a security boundary. See

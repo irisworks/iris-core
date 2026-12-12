@@ -2,7 +2,7 @@
  * Pure message helpers: strip stale `<dynamic_context>` blocks, normalise
  * foreign tool-call ids, detect blank assistant turns. No imports at all (no
  * `fs`, Pi or logger), so Iris Lite can use them through
- * `@iris-core/runtime/context-helpers`. context.ts re-exports them.
+ * `@irisworks/iris-runtime/context-helpers`. context.ts re-exports them.
  */
 
 // Per-turn user messages are prefixed with a `<dynamic_context>` block (live memory

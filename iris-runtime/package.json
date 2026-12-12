@@ -1,5 +1,5 @@
 {
-	"name": "@iris-core/runtime",
+	"name": "@irisworks/iris-runtime",
 	"version": "1.14.0",
 	"description": "Iris runtime — always-on AI orchestrator that manages sub-agent fleets over Slack and Telegram",
 	"type": "module",

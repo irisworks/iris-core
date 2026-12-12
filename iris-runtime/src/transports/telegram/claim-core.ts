@@ -2,7 +2,7 @@
  * Telegram owner-claim state machine with no I/O: the caller supplies a tiny
  * storage (read/write one JSON string). It has no imports at all (it uses the
  * global `crypto`, present in Node 22 and in workerd), no logger and no `fs`, so
- * Iris Lite can use it through `@iris-core/runtime/telegram-claim-core`
+ * Iris Lite can use it through `@irisworks/iris-runtime/telegram-claim-core`
  * with a Durable Object SQLite row as the storage. telegram-claim.ts wraps it
  * with the file storage core uses.
  */
