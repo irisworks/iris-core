@@ -74,7 +74,7 @@ Out for now:
 | 17 | Telegram claim and setup | Claim API behind `IRIS_API_TOKEN`; setup status endpoint; bot silent until claimed. | Locked |
 | 18 | Model fields | `IRIS_MODEL_PROVIDER`, `IRIS_MODEL_API_KEY`, `IRIS_MODEL`; explicit, no silent fallback. Gateway forwarding of a Worker-supplied key is unverified (Phase 0 spike 2); the fallback is a key stored in the gateway. | Locked |
 | 19 | Install routes | Both a script and a Deploy button. Script first in build order. | Locked |
-| 20 | Packaging | Lite is published as its own public package, `@iris-core/lite`; users get a thin template. | Locked |
+| 20 | Packaging | Lite is published as its own public package, `@irisworks/iris-lite`; users get a thin template. | Locked |
 | 21 | Skills strategy | TypeScript tools first; `run_code` optional; sandbox last. | Proposed |
 | 22 | Pi version at the start of the build | The latest `agents` release on the day phase 1 starts, pinned exactly. | Proposed |
 
@@ -590,11 +590,11 @@ are) and says in its first reply that it is the limited option.
   `types`, `files`, `prepublishOnly`) and has been on public npm since 12 Dec
   (1.14.0). It must be public because the Deploy button builds
   without any private registry token.
-- **`@iris-core/lite`** is Lite's own public package: the Worker and the two
+- **`@irisworks/iris-lite`** is Lite's own public package: the Worker and the two
   object classes.
 - **A thin template** is what a user's repo contains: `wrangler.jsonc`,
   `package.json`, and a `src/index.ts` that re-exports the Worker and the object
-  classes from `@iris-core/lite`.
+  classes from `@irisworks/iris-lite`.
 - Exact pins for `agents` and the Pi packages, shipped together.
 
 Subpath exports only, with these rules:
@@ -642,7 +642,7 @@ Subpath exports only, with these rules:
 
 ### Upgrades and versioning
 
-- An upgrade is bumping `@iris-core/lite` in the template. With the button, the
+- An upgrade is bumping `@irisworks/iris-lite` in the template. With the button, the
   repo redeploys on push.
 - The template is a copy with no link back, so everything else lives in the
   package, and settings live in the Durable Objects and secrets, not in code.
@@ -716,7 +716,7 @@ Done when each spike has a written answer.
 
 ### Phase 1: skeleton and shared package
 
-- Create `iris-lite/` and the package setup: `@iris-core/lite`, the thin template,
+- Create `iris-lite/` and the package setup: `@irisworks/iris-lite`, the thin template,
   and its CI job (install, type-check, tests). Add `iris-lite/` to
   `docs-guard.yml`.
 - In core: extract pure functions into import-clean files, add the `exports` map,
@@ -766,7 +766,7 @@ periodic event fires once per tick after a restart.
 ### Phase 5: install and release
 
 - The installer script, then the Deploy button.
-- Publish `@iris-core/lite` and the template; the upgrade note and migration
+- Publish `@irisworks/iris-lite` and the template; the upgrade note and migration
   guidance.
 
 Done when: a fresh Cloudflare account reaches a working, claimed bot with one
