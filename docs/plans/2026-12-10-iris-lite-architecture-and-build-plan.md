@@ -58,7 +58,7 @@ Out for now:
 | 1 | Default model | The user's own key via AI Gateway is the default. Workers AI is an option. Unified Billing is left out of the first version. | Locked |
 | 2 | Foundry and Bedrock | Stay in scope through a direct lane next to the gateway lane. The Bedrock spike is parked. When the direct lane lands is open. | Locked (timing open) |
 | 3 | Tool-round limit | None, the same as core. | Locked |
-| 4 | Shared code with core | Lite imports from a public `@iris-core/runtime` npm package, through subpath exports only. No separate shared package. This reverses "copy first". | Locked |
+| 4 | Shared code with core | Lite imports from a public `@irisworks/iris-runtime` npm package, through subpath exports only. No separate shared package. This reverses "copy first". | Locked |
 | 5 | Pi 1.4 bump for `iris-runtime` | Not now. | Locked |
 | 6 | Gateway routes core lacks | Not needed for self-serve. Built in a later phase, before iris-cloud. | Locked |
 | 7 | Storage layout | One `IrisChannel` Durable Object, with its own SQLite, per conversation, on Pi's root session. | Locked |
@@ -585,10 +585,10 @@ are) and says in its first reply that it is the limited option.
 
 ### Packages (Locked)
 
-- **`@iris-core/runtime`** is published to public npm, with subpath exports (for
-  example `@iris-core/runtime/redact`). It is publish-ready today (`main`,
-  `types`, `files`, `prepublishOnly`) but is not on public npm, and people clone
-  and build it themselves. It must be public because the Deploy button builds
+- **`@irisworks/iris-runtime`** is published to public npm, with subpath exports (for
+  example `@irisworks/iris-runtime/redact`). It is publish-ready today (`main`,
+  `types`, `files`, `prepublishOnly`) and has been on public npm since 12 Dec
+  (1.14.0). It must be public because the Deploy button builds
   without any private registry token.
 - **`@iris-core/lite`** is Lite's own public package: the Worker and the two
   object classes.
@@ -721,7 +721,7 @@ Done when each spike has a written answer.
   `docs-guard.yml`.
 - In core: extract pure functions into import-clean files, add the `exports` map,
   the workerd import test, and the publish workflow. Publish
-  `@iris-core/runtime` to public npm.
+  `@irisworks/iris-runtime` to public npm.
 - Worker with `IrisChannel` and `IrisWorkspace` and the `new_sqlite_classes`
   migrations.
 - Sessions API: create, list, get, patch, delete, message (sync and async), stream,
@@ -825,7 +825,7 @@ backup.
 | With no key, `env.AI.run` calls may charge Unified Billing silently | Phase 0 spike; the Worker errors instead of falling back |
 | Pre-reset entries visible to the model | Phase 0 spike |
 | Deploy button: migrations, bindings, post-deploy step | Phase 0 spike; the script is built first |
-| `@iris-core/runtime` modules not import-clean | Extraction work plus the workerd import CI test |
+| `@irisworks/iris-runtime` modules not import-clean | Extraction work plus the workerd import CI test |
 | 10 ms Free CPU limit | Phase 0 spike; Paid is the supported plan |
 | SQLite storage billing and Dynamic Workers beta terms | Check current pricing pages |
 | Workers for Platforms support for Durable Objects, Worker Loader and containers | Verify before the iris-cloud design |
@@ -842,8 +842,8 @@ backup.
    only?
 4. **Pi version at the start:** the current `agents` release on the day phase 1
    begins (Pi 1.8 today, Pi 1.9 imminent).
-5. **A Cloudflare test account** on Workers Paid, and an npm organisation and
-   owner for `@iris-core`.
+5. **A Cloudflare test account** on Workers Paid, and an owner and 2FA on the
+   `@irisworks` npm scope (the scope already exists).
 6. **Skills to rewrite first** and whether `azure` and `terraform` get API-based
    versions or wait for the sandbox.
 7. **Setup without a UI** for non-technical users beyond the button. A small setup
