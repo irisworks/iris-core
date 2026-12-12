@@ -32,7 +32,7 @@ const post = (port, password, headers = {}) =>
 
 test("upload: body over IRIS_WEBUI_MAX_UPLOAD_MB is rejected with 413 and leaves no file", async () => {
 	process.env.IRIS_WEBUI_MAX_UPLOAD_MB = "1";
-	const port = 19621;
+	const port = 19801;
 	const { workingDir } = start(port);
 	try {
 		const ok = await fetch(`http://127.0.0.1:${port}/upload?channel=WEBUI-big`, {
@@ -59,7 +59,7 @@ test("upload: body over IRIS_WEBUI_MAX_UPLOAD_MB is rejected with 413 and leaves
 
 test("login: repeated failures from one IP trigger 429 backoff; a different IP is unaffected", async () => {
 	process.env.IRIS_WEBUI_PASSWORD = "s3cret";
-	const port = 19622;
+	const port = 19802;
 	start(port);
 	try {
 		for (let i = 0; i < 4; i++) assert.equal((await post(port, "bad")).status, 401);
@@ -76,7 +76,7 @@ test("login: repeated failures from one IP trigger 429 backoff; a different IP i
 
 test("session cookie: Secure only over TLS; changing the password revokes sessions", async () => {
 	process.env.IRIS_WEBUI_PASSWORD = "first";
-	const port = 19623;
+	const port = 19803;
 	start(port);
 	try {
 		const plain = await post(port, "first");
@@ -124,7 +124,7 @@ function chunkedUpload(port, filename, totalBytes) {
 
 test("upload: chunked body over the cap hits the streaming counter, 413 and no leftover file", async () => {
 	process.env.IRIS_WEBUI_MAX_UPLOAD_MB = "1";
-	const port = 19624;
+	const port = 19804;
 	const { workingDir } = start(port);
 	try {
 		assert.equal(await chunkedUpload(port, "chunky.bin", 3 * 1024 * 1024), 413);
@@ -137,7 +137,7 @@ test("upload: chunked body over the cap hits the streaming counter, 413 and no l
 });
 
 test("upload: aborted mid-body leaves no partial file", async () => {
-	const port = 19625;
+	const port = 19805;
 	const { workingDir } = start(port);
 	await new Promise((resolve) => {
 		const req = http.request({ host: "127.0.0.1", port, method: "POST", path: "/upload?channel=WEBUI-abort", headers: { "X-Filename": "half.bin", "Content-Length": String(1024 * 1024) } });
@@ -156,7 +156,7 @@ test("upload: aborted mid-body leaves no partial file", async () => {
 
 test("login: lockout expires and a correct password then succeeds and resets the counter", async () => {
 	process.env.IRIS_WEBUI_PASSWORD = "s3cret";
-	const port = 19626;
+	const port = 19806;
 	start(port);
 	try {
 		for (let i = 0; i < 4; i++) await post(port, "bad");
@@ -174,7 +174,7 @@ test("login: lockout expires and a correct password then succeeds and resets the
 
 test("login: falls back to the last X-Forwarded-For hop; oversized body is rejected", async () => {
 	process.env.IRIS_WEBUI_PASSWORD = "s3cret";
-	const port = 19627;
+	const port = 19807;
 	start(port);
 	try {
 		for (let i = 0; i < 4; i++) await post(port, "bad", { "X-Forwarded-For": "198.51.100.1, 203.0.113.50" });
@@ -195,7 +195,7 @@ test("login: falls back to the last X-Forwarded-For hop; oversized body is rejec
 
 test("session: token expires after the TTL", async () => {
 	process.env.IRIS_WEBUI_PASSWORD = "s3cret";
-	const port = 19628;
+	const port = 19808;
 	start(port);
 	const realNow = Date.now;
 	try {
@@ -215,7 +215,7 @@ test("session: Secure is not set from X-Forwarded-Proto on a non-loopback peer",
 	// Loopback peer in tests, so just assert the header is honoured there (covered above)
 	// and that a plain request stays non-Secure.
 	process.env.IRIS_WEBUI_PASSWORD = "s3cret";
-	const port = 19629;
+	const port = 19809;
 	start(port);
 	try {
 		const res = await post(port, "s3cret", { "X-Forwarded-Proto": "http" });

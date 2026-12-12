@@ -45,7 +45,7 @@ function collectFrames(ws) {
 }
 
 test("web transport: ?thread=SESSION-<id> subscribes to the API-driven session channel", async () => {
-	const port = 19412;
+	const port = 19433;
 	const workingDir = makeWorkingDir();
 	const transport = new WebTransport({ port, workingDir, dispatch: () => {}, commands: makeCommands() });
 	transport.start();
@@ -86,7 +86,7 @@ test("web transport: a bare thread id still gets the WEBUI- prefix", async () =>
 });
 
 test("web transport: /upload and /files round-trip a SESSION- channel", async () => {
-	const port = 19413;
+	const port = 19434;
 	const workingDir = makeWorkingDir();
 	const transport = new WebTransport({ port, workingDir, dispatch: () => {}, commands: makeCommands() });
 	transport.start();
@@ -191,7 +191,7 @@ test("web transport: WEBUI- turns stay unlogged", async () => {
 // browser-sent turn could hand the API client text it never asked for, and
 // `reset` would wipe an API session's context mid-flight.
 test("web transport: a SESSION- socket is read-only — no dispatch, no commands", async () => {
-	const port = 19414;
+	const port = 19435;
 	const workingDir = makeWorkingDir();
 	const commands = makeCommands();
 	let dispatched = 0;
@@ -244,7 +244,7 @@ test("web transport: a WEBUI- socket still dispatches and runs commands", async 
 // existing channel dir (context.jsonl and all) shifts underneath it on upgrade
 // and it collides with the plain thread of the same name.
 test("web transport: a WEBUI--prefixed thread id is still double-prefixed", async () => {
-	const port = 19420;
+	const port = 19436;
 	const workingDir = makeWorkingDir();
 	const transport = new WebTransport({ port, workingDir, dispatch: () => {}, commands: makeCommands() });
 	transport.start();
