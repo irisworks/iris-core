@@ -2,13 +2,40 @@ import { DurableObject } from "cloudflare:workers";
 import { SESSION_USER_ID_RE } from "@irisworks/iris-runtime/transport-types";
 import type { Env } from "./env";
 import { applyWrite, GLOBAL_MEMORY_SEED, type MemoryWriteMode } from "./memory";
+import { SessionRegistry, type SessionRow, type SessionStatus, type SessionTransport } from "./session-registry";
+
+/**
+ * A session row, for the RPC boundary: metadata/integrations as JSON text,
+ * not parsed objects. An RPC stub's return type collapses to `never` if it
+ * isn't provably structured-cloneable, and `Record<string, unknown>` (which
+ * `SessionRow` uses internally, to hold arbitrary caller-supplied metadata)
+ * fails that check. The caller parses the text back into an object itself.
+ */
+export interface SessionWire {
+	id: string;
+	transport: SessionTransport;
+	externalKey: string | null;
+	title: string | null;
+	userId: string | null;
+	createdAt: number;
+	lastActiveAt: number;
+	status: SessionStatus;
+	integrations: string;
+	metadata: string;
+}
+
+function toWire(row: SessionRow): SessionWire {
+	return { ...row, integrations: JSON.stringify(row.integrations), metadata: JSON.stringify(row.metadata) };
+}
 
 /**
  * Exactly one per app, addressed as `env.IRIS_WORKSPACE.getByName("workspace")`.
- * RPC surface so far: settings and the global and user memory layers. The
- * session registry (M1.7), secrets (M1.6) and schedules fill in the rest.
+ * RPC surface so far: settings, the global and user memory layers, and the
+ * session registry. Secrets (M1.6) and schedules fill in the rest.
  */
 export class IrisWorkspace extends DurableObject<Env> {
+	readonly #sessions: SessionRegistry;
+
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
@@ -17,6 +44,30 @@ export class IrisWorkspace extends DurableObject<Env> {
 		);
 		// Seeds once: after this the row exists, even if the agent later empties it.
 		ctx.storage.sql.exec("INSERT OR IGNORE INTO memory VALUES ('global', '', ?, ?)", GLOBAL_MEMORY_SEED, Date.now());
+		this.#sessions = new SessionRegistry(ctx.storage.sql);
+	}
+
+	createSession(input: { id: string; transport: SessionTransport; externalKey?: string; userId?: string; title?: string; metadata?: string }): SessionWire {
+		return toWire(this.#sessions.upsert({ ...input, metadata: input.metadata !== undefined ? JSON.parse(input.metadata) : undefined }));
+	}
+
+	touchSession(id: string): void {
+		this.#sessions.touch(id);
+	}
+
+	listSessions(options: { limit?: number; cursor?: string }): { sessions: SessionWire[]; nextCursor?: string } {
+		const page = this.#sessions.list(options);
+		return { sessions: page.sessions.map(toWire), nextCursor: page.nextCursor };
+	}
+
+	getSession(id: string): SessionWire | undefined {
+		const row = this.#sessions.get(id);
+		return row && toWire(row);
+	}
+
+	patchSession(id: string, patch: { title?: string; metadata?: string }): SessionWire | undefined {
+		const row = this.#sessions.patch(id, { title: patch.title, metadata: patch.metadata !== undefined ? JSON.parse(patch.metadata) : undefined });
+		return row && toWire(row);
 	}
 
 	getSetting(key: string): unknown {

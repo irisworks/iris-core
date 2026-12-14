@@ -43,6 +43,13 @@
   ends and sent right after the answer is delivered (the next message waits for it at most
   2 seconds); a Langfuse outage never changes a reply. `LANGFUSE_CAPTURE_IO=false` leaves out every prompt, reply and tool payload. A turn
   that ends in a model error is not traced yet.
+- Sessions (M1.7): a `sessions` table in `IrisWorkspace`, a derived index of the
+  conversation objects - `POST /sessions` (optional `userId`, `title`, `metadata`;
+  returns `{ id }`), `GET /sessions` (paged by activity, newest first), `GET
+  /sessions/:id` and `PATCH /sessions/:id` (title and/or metadata; an omitted field
+  is left untouched, metadata merges onto the existing value). `DELETE
+  /sessions/:id` and the crash-safe delete state machine land with M1.7's next
+  phase.
 
 ### Changed
 

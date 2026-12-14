@@ -2,6 +2,7 @@ import { DEFAULT_MAX_UPLOAD_BYTES } from "@irisworks/iris-runtime/api-helpers";
 import { authorize } from "./auth";
 import type { Env } from "./env";
 import { errorResponse, requestId, withRequestId } from "./errors";
+import { sessionItem, SESSION_ID_PATH, sessionsCollection, SESSIONS_PATH } from "./sessions-routes";
 
 // Kept separate from index.ts so it can be tested in plain Node/vitest,
 // without pulling in the Durable Object classes (and "cloudflare:workers",
@@ -27,6 +28,9 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	const { pathname } = new URL(request.url);
 	const attachments = ATTACHMENTS_PATH.exec(pathname);
 	if (attachments) return uploadAttachment(request, env, id, attachments[1]);
+	if (pathname === SESSIONS_PATH) return sessionsCollection(request, env, id);
+	const sessionId = SESSION_ID_PATH.exec(pathname);
+	if (sessionId) return sessionItem(request, env, id, sessionId[1]);
 	switch (pathname) {
 		case "/health":
 			return Response.json({ ok: true, configured: Boolean(env.IRIS_API_TOKEN) });
