@@ -43,6 +43,9 @@ function fakeWorkspace() {
 			rows.set(id, updated);
 			return updated;
 		},
+		deleteSession(id: string) {
+			return rows.delete(id);
+		},
 	};
 	return { stub, rows };
 }
@@ -131,6 +134,23 @@ describe("PATCH /sessions/:id", () => {
 
 	it("answers 404 for a session that does not exist", async () => {
 		const response = await worker.fetch(req("/sessions/nope", { method: "PATCH", body: "{}" }), env);
+		expect(response.status).toBe(404);
+	});
+});
+
+describe("DELETE /sessions/:id", () => {
+	it("deletes the session", async () => {
+		const created = await worker.fetch(req("/sessions", { method: "POST" }), env);
+		const { id } = (await created.json()) as { id: string };
+
+		const response = await worker.fetch(req(`/sessions/${id}`, { method: "DELETE" }), env);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ ok: true });
+		expect(workspace.rows.has(id)).toBe(false);
+	});
+
+	it("answers 404 for a session that does not exist", async () => {
+		const response = await worker.fetch(req("/sessions/nope", { method: "DELETE" }), env);
 		expect(response.status).toBe(404);
 	});
 });

@@ -68,8 +68,11 @@ look up and update them without reading each conversation's own object.
   /sessions/:id` changes `title` and/or `metadata` - a field left out of the
   request body is left untouched, and `metadata` merges onto the existing
   value rather than replacing it.
-- Deleting a conversation (`DELETE /sessions/:id`) is a later part of this
-  same milestone.
+- `DELETE /sessions/:id` wipes the conversation's whole object - its
+  transcript, chat memory and files all go with it - then removes the
+  registry row. A delete that is interrupted partway (a crash, a redeploy)
+  leaves the row marked `deleting`; the next time anyone lists sessions, it
+  is finished automatically before the page is returned.
 
 ## Tracing (Langfuse)
 

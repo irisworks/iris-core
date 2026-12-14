@@ -14,7 +14,8 @@ export async function sessionsCollection(request: Request, env: Env, id: string)
 export async function sessionItem(request: Request, env: Env, id: string, sessionId: string): Promise<Response> {
 	if (request.method === "GET") return getSession(env, id, sessionId);
 	if (request.method === "PATCH") return patchSession(request, env, id, sessionId);
-	return errorResponse(405, "method_not_allowed", "use GET or PATCH", id);
+	if (request.method === "DELETE") return deleteSession(env, id, sessionId);
+	return errorResponse(405, "method_not_allowed", "use GET, PATCH or DELETE", id);
 }
 
 async function createSession(request: Request, env: Env, id: string): Promise<Response> {
@@ -74,6 +75,15 @@ async function patchSession(request: Request, env: Env, id: string, sessionId: s
 	});
 	if (!row) return errorResponse(404, "not_found", "session not found", id);
 	return Response.json(toSessionJson(row));
+}
+
+// Wipes the conversation's whole object (transcript, chat memory, files), cancels its schedules
+// (a no-op until M2.10) and removes the registry row. Retrying on an already-deleting row (a crash
+// left it mid-way) repeats the same sequence - safe, since wiping an empty object is a no-op.
+async function deleteSession(env: Env, id: string, sessionId: string): Promise<Response> {
+	const existed = await env.IRIS_WORKSPACE.getByName("workspace").deleteSession(sessionId);
+	if (!existed) return errorResponse(404, "not_found", "session not found", id);
+	return Response.json({ ok: true });
 }
 
 async function readJsonBody(request: Request): Promise<unknown> {
