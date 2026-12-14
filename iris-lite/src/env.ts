@@ -1,8 +1,10 @@
+import type { IrisWorkspace } from "./iris-workspace";
+
 // Every binding and variable the Worker will ever need. Later tickets read
 // from this one interface instead of declaring their own.
 export interface Env {
 	IRIS_CHANNEL: DurableObjectNamespace;
-	IRIS_WORKSPACE: DurableObjectNamespace;
+	IRIS_WORKSPACE: DurableObjectNamespace<IrisWorkspace>;
 	AI: Ai;
 	IRIS_API_TOKEN: string;
 	TELEGRAM_BOT_TOKEN?: string; // blank until Telegram is set up

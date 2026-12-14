@@ -12,6 +12,11 @@
   every route but `/health` answers 503 instead of running open. One shared
   JSON error shape, `{ error: { code, message }, requestId }`, with
   `X-Iris-Request-Id` echoed back on every response (M1.5).
+- The `iris` extension (M2.1): the system prompt as three sections, `constitution`
+  (Lite's own text, replaceable by the workspace's `constitution_override` setting),
+  `channel` (the transport's prompt profile; Telegram's, or a short default for the
+  API) and `skills` (left out until skills exist). `IrisWorkspace` gets a `settings`
+  table with `getSetting` / `setSetting`.
 
 ### Changed
 
