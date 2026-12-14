@@ -290,6 +290,10 @@ export class LangfuseClient {
 		private readonly fetchImpl?: typeof fetch,
 	) {}
 
+	startTrace(start: TraceStart): LangfuseTrace {
+		return new LangfuseTrace(this, start);
+	}
+
 	/** Ships spans, split across as many requests as the size cap needs. */
 	async send(spans: OtelSpan[]): Promise<void> {
 		for (const chunk of chunkSpans(spans)) await this.#post(chunk);
@@ -321,5 +325,212 @@ export class LangfuseClient {
 	#noteFailure(reason: string): void {
 		this.#failureStreak++;
 		if (this.#failureStreak === 1) console.warn(`Langfuse ingestion failed (tracing only, turn unaffected): ${reason}`);
+	}
+}
+
+// -- One trace per turn -------------------------------------------------------------------------
+
+export interface TraceStart {
+	/** The id Pupil correlates on: the conversation's name. */
+	sessionId: string;
+	channelId: string;
+	name?: string;
+	userId?: string;
+	/** The user's message that started the turn. */
+	input?: unknown;
+	model?: string;
+	provider?: string;
+	transportId?: string;
+	tags?: string[];
+	metadata?: Record<string, unknown>;
+}
+
+/** One model call. Times are milliseconds since the epoch. */
+export interface GenerationRecord {
+	name?: string;
+	model?: string;
+	startTime: number;
+	endTime: number;
+	/** The turn's messages before this call, in chat format; sent as the generation's input. */
+	messages?: ChatMessage[];
+	output?: unknown;
+	usage?: RunUsage;
+	errorMessage?: string;
+}
+
+export interface ToolRecord {
+	name: string;
+	startTime: number;
+	endTime: number;
+	input?: unknown;
+	output?: unknown;
+	isError?: boolean;
+}
+
+export interface TraceEnd {
+	output?: unknown;
+	stopReason?: string;
+	errorMessage?: string;
+	usage?: RunUsage;
+	metadata?: Record<string, unknown>;
+}
+
+/**
+ * One turn's trace. Observations are buffered as OTLP child spans and shipped by `flush()`. The root
+ * span, which stands for the trace, is rebuilt on each flush so the final output and totals land
+ * (Langfuse upserts by trace id).
+ */
+export class LangfuseTrace {
+	readonly traceId = crypto.randomUUID();
+	readonly sessionId: string;
+	readonly #traceIdHex = traceIdHex(this.traceId);
+	readonly #rootSpanId = spanIdHex(crypto.randomUUID());
+	readonly #startedAt = Date.now();
+	readonly #children: OtelSpan[] = [];
+	/**
+	 * Session, user, environment, release, name and tags, stamped on EVERY span: Langfuse v4 reads them
+	 * per observation, so a child without them is missing from session totals and filters.
+	 */
+	readonly #shared: OtelAttr[];
+	#ended?: TraceEnd;
+
+	constructor(
+		private readonly client: LangfuseClient,
+		private readonly start: TraceStart,
+	) {
+		this.sessionId = start.sessionId;
+		const shared = [strAttr("langfuse.session.id", start.sessionId), strAttr("langfuse.trace.name", start.name ?? "iris-turn")];
+		if (start.userId) shared.push(strAttr("langfuse.user.id", start.userId));
+		if (client.config.environment) shared.push(strAttr("langfuse.environment", client.config.environment));
+		if (client.config.release) shared.push(strAttr("langfuse.release", client.config.release));
+		const tags = ["iris", ...(start.transportId ? [`transport:${start.transportId}`] : []), ...(start.tags ?? [])];
+		this.#shared = [...shared, arrAttr("langfuse.trace.tags", tags)];
+	}
+
+	recordGeneration(record: GenerationRecord): void {
+		try {
+			const attrs = [
+				strAttr("langfuse.observation.type", "generation"),
+				strAttr("langfuse.observation.level", record.errorMessage ? "ERROR" : "DEFAULT"),
+			];
+			const model = record.model ?? this.start.model;
+			if (model) attrs.push(strAttr("langfuse.observation.model.name", model));
+			// Messages are capped one by one (not as one blob) so the list stays renderable; same capture switch as every payload.
+			const input = record.messages && this.client.config.captureIo ? strAttr("langfuse.observation.input", clipString(JSON.stringify(chatWindow(record.messages)))) : undefined;
+			for (const attr of [input, jsonStrAttr("langfuse.observation.output", this.#io(record.output))]) if (attr) attrs.push(attr);
+			if (record.usage) {
+				const { usage } = record;
+				const total = usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
+				attrs.push(
+					strAttr(
+						"langfuse.observation.usage_details",
+						JSON.stringify({ input: usage.input, output: usage.output, cache_read_input_tokens: usage.cacheRead, cache_creation_input_tokens: usage.cacheWrite, total }),
+					),
+					strAttr(
+						"langfuse.observation.cost_details",
+						JSON.stringify({ input: usage.cost.input + usage.cost.cacheRead + usage.cost.cacheWrite, output: usage.cost.output, total: usage.cost.total }),
+					),
+				);
+			}
+			if (record.errorMessage) attrs.push(strAttr("langfuse.observation.status_message", record.errorMessage));
+			this.#push(record.name ?? "llm-call", record.startTime, record.endTime, attrs);
+		} catch {
+			// Tracing must never break a turn.
+		}
+	}
+
+	recordTool(record: ToolRecord): void {
+		try {
+			const attrs = [strAttr("langfuse.observation.type", "tool"), strAttr("langfuse.observation.level", record.isError ? "ERROR" : "DEFAULT")];
+			for (const attr of [jsonStrAttr("langfuse.observation.input", this.#io(record.input)), jsonStrAttr("langfuse.observation.output", this.#io(record.output))]) {
+				if (attr) attrs.push(attr);
+			}
+			this.#push(record.name, record.startTime, record.endTime, attrs);
+		} catch {
+			// Tracing must never break a turn.
+		}
+	}
+
+	end(end: TraceEnd = {}): void {
+		this.#ended = end;
+	}
+
+	/** Ships everything buffered so far. Resolves even when Langfuse is down. */
+	async flush(): Promise<void> {
+		try {
+			const spans = [this.#rootSpan(), ...this.#children];
+			this.#children.length = 0;
+			await this.client.send(spans);
+		} catch {
+			// send() already logs; nothing here may throw.
+		}
+	}
+
+	#rootSpan(): OtelSpan {
+		const { start } = this;
+		const ended = this.#ended;
+		const meta = (key: string, value: unknown) => (value === undefined || value === null ? [] : [strAttr(`langfuse.trace.metadata.${key}`, String(value))]);
+		const attrs: OtelAttr[] = [
+			...this.#shared,
+			strAttr("langfuse.trace.metadata.source", "iris-runtime"),
+			...meta("channelId", start.channelId),
+			...meta("sessionId", this.sessionId),
+			...meta("provider", start.provider),
+			...meta("model", start.model),
+			...meta("transportId", start.transportId),
+			...meta("stopReason", ended?.stopReason),
+			...meta("errorMessage", ended?.errorMessage),
+			...(ended?.usage
+				? [
+						...meta("totalCostUsd", ended.usage.cost.total),
+						...meta("inputTokens", ended.usage.input),
+						...meta("outputTokens", ended.usage.output),
+						...meta("cacheReadTokens", ended.usage.cacheRead),
+						...meta("cacheWriteTokens", ended.usage.cacheWrite),
+					]
+				: []),
+			...Object.entries(start.metadata ?? {}).flatMap(([key, value]) => meta(key, value)),
+			...Object.entries(ended?.metadata ?? {}).flatMap(([key, value]) => meta(key, value)),
+		];
+		// The turn's message and reply, as trace-level fields (older servers) and observation-level ones (v4 reads those only).
+		const input = this.#io(start.input);
+		const output = this.#io(ended?.output);
+		for (const attr of [
+			jsonStrAttr("langfuse.trace.input", input),
+			jsonStrAttr("langfuse.trace.output", output),
+			jsonStrAttr("langfuse.observation.input", input),
+			jsonStrAttr("langfuse.observation.output", output),
+		]) {
+			if (attr) attrs.push(attr);
+		}
+		return {
+			traceId: this.#traceIdHex,
+			spanId: this.#rootSpanId,
+			name: start.name ?? "iris-turn",
+			kind: 1,
+			startTimeUnixNano: toNano(this.#startedAt),
+			endTimeUnixNano: toNano(Date.now()),
+			attributes: attrs,
+			status: {},
+		};
+	}
+
+	/** Every payload field goes through here, so `LANGFUSE_CAPTURE_IO=false` drops them all in one place. */
+	#io(value: unknown): unknown {
+		return this.client.config.captureIo ? clip(value) : undefined;
+	}
+
+	#push(name: string, startTime: number, endTime: number, attributes: OtelAttr[]): void {
+		this.#children.push({
+			traceId: this.#traceIdHex,
+			spanId: spanIdHex(crypto.randomUUID()),
+			parentSpanId: this.#rootSpanId,
+			name,
+			kind: 1,
+			startTimeUnixNano: toNano(startTime),
+			endTimeUnixNano: toNano(endTime),
+			attributes: [...attributes, ...this.#shared],
+			status: {},
+		});
 	}
 }
