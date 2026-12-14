@@ -3,9 +3,11 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "
 import { Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
 import { irisRegistry } from "../src/iris-registry";
+import { fileTools } from "../src/files";
 import { MEMORY_CAP_BYTES } from "../src/memory";
 import { stubModels } from "../src/stub-model";
 import { fakeMemory, fakeWorkspace } from "./fake-memory";
+import { nodeWorkspace } from "./node-workspace";
 
 // A model that plays these replies in order: tool calls first, then the final answer.
 function scripted(replies: ReturnType<typeof fauxAssistantMessage>[]) {
@@ -17,6 +19,8 @@ function scripted(replies: ReturnType<typeof fauxAssistantMessage>[]) {
 	return { models, model: { provider: model.provider, id: model.id } };
 }
 
+const call = (name: string, args: object) => fauxAssistantMessage(fauxToolCall(name, args as never), { stopReason: "toolUse" });
+
 const remember = (scope: string, action: string, content?: string) =>
 	fauxAssistantMessage(fauxToolCall("memory", { scope, action, ...(content === undefined ? {} : { content }) }), {
 		stopReason: "toolUse",
@@ -25,13 +29,14 @@ const remember = (scope: string, action: string, content?: string) =>
 // Opens a real Harness (in-memory storage) on the stub model, like IrisChannel does.
 async function open(
 	state: { transport: string; override?: string },
-	{ memory = fakeMemory(), script }: { memory?: ReturnType<typeof fakeMemory>; script?: ReturnType<typeof fauxAssistantMessage>[] } = {},
+	{ memory = fakeMemory(), script, workspace }: { memory?: ReturnType<typeof fakeMemory>; script?: ReturnType<typeof fauxAssistantMessage>[]; workspace?: ReturnType<typeof nodeWorkspace> } = {},
 ) {
 	const stub = script ? scripted(script) : stubModels();
 	const registry = irisRegistry({
 		transportId: () => state.transport,
 		constitutionOverride: async () => state.override,
 		memory,
+		fileTools: workspace && fileTools(workspace),
 	});
 	const harness = await Harness.open(new MemoryStorage(), { models: stub.models, registry }, ctx);
 	const root = await harness.root(ctx, { agent: { model: { provider: stub.model.provider, modelId: stub.model.id } } });
@@ -164,6 +169,26 @@ describe("iris extension", () => {
 			const t = await open({ transport: "api" }, { script: [remember("user", "append", "x"), done] });
 			await t.turn("remember");
 			expect((await t.toolResults())[0]).toContain("no user memory");
+			await t.close();
+		});
+	});
+
+	describe("files", () => {
+		it("lets the agent write and then edit a file in the workspace", async () => {
+			const workspace = nodeWorkspace();
+			const t = await open(
+				{ transport: "api" },
+				{
+					workspace,
+					script: [
+						call("write", { path: "/workspace/todo.md", content: "- buy tea" }),
+						call("edit", { path: "/workspace/todo.md", edits: [{ oldText: "tea", newText: "coffee" }] }),
+						fauxAssistantMessage("done"),
+					],
+				},
+			);
+			await t.turn("make a todo file");
+			expect(await workspace.fs.readFile("/workspace/todo.md", "utf8")).toBe("- buy coffee");
 			await t.close();
 		});
 	});

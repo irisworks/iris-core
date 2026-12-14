@@ -1,3 +1,4 @@
+import { DEFAULT_MAX_UPLOAD_BYTES } from "@irisworks/iris-runtime/api-helpers";
 import { authorize } from "./auth";
 import type { Env } from "./env";
 import { errorResponse, requestId, withRequestId } from "./errors";
@@ -24,6 +25,8 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	if (unauthorized) return unauthorized;
 
 	const { pathname } = new URL(request.url);
+	const attachments = ATTACHMENTS_PATH.exec(pathname);
+	if (attachments) return uploadAttachment(request, env, id, attachments[1]);
 	switch (pathname) {
 		case "/health":
 			return Response.json({ ok: true, configured: Boolean(env.IRIS_API_TOKEN) });
@@ -31,4 +34,50 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 		default:
 			return errorResponse(404, "not_found", "not found", id);
 	}
+}
+
+const ATTACHMENTS_PATH = /^\/sessions\/([\w-]{1,64})\/attachments$/;
+
+// Raw body plus an X-Filename header. The registry touch is added with the sessions routes (M1.8).
+async function uploadAttachment(request: Request, env: Env, id: string, sessionId: string): Promise<Response> {
+	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST", id);
+	const sent = request.headers.get("X-Filename");
+	if (!sent) return errorResponse(400, "bad_request", "X-Filename header is required", id);
+	const bytes = await readCapped(request, DEFAULT_MAX_UPLOAD_BYTES);
+	if (!bytes) return errorResponse(413, "too_large", "file is over the upload limit", id);
+	const name = decodeName(sent);
+	const result = await env.IRIS_CHANNEL.getByName(sessionId).saveAttachment(name, bytes);
+	if ("error" in result) return errorResponse(413, "too_large", result.error, id);
+	return Response.json({ path: result.path }, { status: 201 });
+}
+
+// Header values are plain ASCII, so a client percent-encodes the name (`r%C3%A9sum%C3%A9.pdf`); a name that is not valid encoding is used as sent.
+function decodeName(sent: string): string {
+	try {
+		return decodeURIComponent(sent);
+	} catch {
+		return sent;
+	}
+}
+
+/** The body, or `null` once it passes `cap` bytes. Counts as it reads, so a chunked body with no Content-Length is stopped early too. */
+async function readCapped(request: Request, cap: number): Promise<Uint8Array | null> {
+	if (!request.body) return new Uint8Array();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	const reader = request.body.getReader();
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.length;
+		if (size > cap) {
+			await reader.cancel();
+			return null;
+		}
+		chunks.push(value);
+	}
+	const bytes = new Uint8Array(size);
+	let offset = 0;
+	for (const chunk of chunks) (bytes.set(chunk, offset), (offset += chunk.length));
+	return bytes;
 }
