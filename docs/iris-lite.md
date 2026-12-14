@@ -20,9 +20,10 @@ on GitHub.
 ## Status
 
 Skeleton stage: the package, its empty Worker, and the template end users
-will deploy from all exist, with CI running against them. No real
-conversation, storage, or model logic yet — that starts with the Worker and
-Durable Object work that follows.
+will deploy from all exist, with CI running against them. The Worker now
+requires a bearer token (`Authorization: Bearer <IRIS_API_TOKEN>`) on every
+route except `GET /health`. No real conversation, storage, or model logic
+yet — that starts with the Durable Object work that follows.
 
 The template is not deployable yet: it depends on `@irisworks/iris-lite`,
 which is not published to npm, and the package itself is marked private
