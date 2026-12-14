@@ -84,3 +84,8 @@ jobs:
         run: npx wrangler deploy --dry-run
         env:
           WRANGLER_SEND_METRICS: "false"
+      - name: Workerd test (real SQLite-backed Durable Objects, real cross-object RPC)
+        working-directory: iris-lite/test/workerd
+        run: |
+          npm ci --no-audit --no-fund
+          npm test

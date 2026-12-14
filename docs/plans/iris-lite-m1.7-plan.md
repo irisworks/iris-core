@@ -144,17 +144,43 @@ instead, alongside the delete state machine itself.
 
 ## Phase 5: the real workerd test
 
-The genuinely hard-to-fake part: does `ctx.storage.deleteAll()` really wipe
-a real Durable Object's storage, and does the crash-recovery path really
-work when the object has actually restarted? A `node:sqlite` fake cannot
-prove this - it needs a real Durable Object.
+The genuinely hard-to-fake part: does a real cross-object RPC call
+(`IrisWorkspace` calling `IrisChannel.deleteConversation()` over a real
+Durable Object binding, not a JS fake) actually complete, calling the real
+`ctx.storage.deleteAll()`, without error? A `node:sqlite` fake cannot prove
+this - it needs a real Durable Object.
 
 `iris-lite/test/workerd/`: a separate directory with its own `package.json`
-(so Miniflare stays out of the main package's dependencies and lockfile,
-same reasoning as `iris-runtime/test/workerd/`), running real `IrisChannel`/
-`IrisWorkspace` bindings in Miniflare. Proves: a session created through
-`POST /sessions`, deleted through `DELETE /sessions/:id`, leaves the
-registry row gone and the conversation object's own storage genuinely
-empty; and a row left `deleting` by a simulated crash (set directly, without
-finishing the wipe) is cleaned up by the next `listSessions()` call. Wired
-into the `iris-lite` CI job.
+(so esbuild and Miniflare stay out of the main package's dependencies and
+lockfile, same reasoning as `iris-runtime/test/workerd/`), bundling
+`src/index.ts` with esbuild and running the real `IrisChannel`/
+`IrisWorkspace` classes in Miniflare, SQLite enabled. Proves: `POST
+/sessions` and `POST /sessions/:id/attachments` genuinely write to a real
+Durable Object's SQLite, `DELETE /sessions/:id` succeeds (not 500) -
+meaning the real RPC call and the real `deleteAll()` both completed - and
+the registry row is genuinely gone afterward (`GET /sessions/:id` -> 404).
+
+**Scope note, found while building this, not pursued further:** the
+original idea was to also prove the conversation's storage is empty by
+re-uploading the same filename to the same (now-deleted) channel id and
+checking it lands without a collision suffix. That surfaced a real quirk in
+`@cloudflare/computer`'s `Workspace`: it initializes its own schema once,
+eagerly, in its constructor (`initializeSchema()`), which only runs again if
+the whole object is actually evicted and reconstructed - not just because
+`ctx.storage.deleteAll()` ran while the object stayed warm in memory. Not a
+real bug for M1.7's own behavior: ids are never reused by the app (a new
+session always gets a fresh random uuid), so nothing ever calls
+`env.IRIS_CHANNEL.getByName()` with a deleted id again in practice. Worth
+knowing if that assumption ever changes.
+
+Versions: tried pinning the exact `miniflare` version this `wrangler` pin
+(`^4.173.1`, already in `iris-lite/package.json`) uses internally
+(`5.20261208.1` - and `npm audit` is clean at that pin). Its config API has
+moved to a Vite-style `workers: [{ config: {...} }]` shape, a bigger rework
+than this phase's scope - reverted to `4.20260730.0`, the exact version
+`iris-runtime/test/workerd/` already uses, same simple flat API. That
+version carries 4 known-high transitive advisories (`sharp`, `undici`) in
+Miniflare's own dependencies - already true of `iris-runtime`'s existing,
+merged workerd test, not a new regression. This is an isolated
+devDependency, its own lockfile, never shipped or bundled into the deployed
+Worker. Wired into the `iris-lite` CI job.
