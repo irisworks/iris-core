@@ -57,14 +57,26 @@ export class Schedules {
 		sql.exec("CREATE INDEX IF NOT EXISTS schedules_channel ON schedules (channel_id)");
 	}
 
-	/** Adds an event, or says what is wrong with it. */
-	create(event: IrisEvent, now = Date.now()): { id: string } | { error: string } {
+	/**
+	 * Adds an event, or says what is wrong with it. `minIntervalMs` refuses a repeating event that fires more
+	 * often than that (the agent's tool sets it, so a confused agent cannot message itself every minute).
+	 */
+	create(event: IrisEvent, now = Date.now(), minIntervalMs = 0): { id: string } | { error: string } {
+		// The fields come from JSON a caller sent, so check their types before using them.
+		for (const key of ["channelId", "text", "at", "schedule", "timezone"] as const) {
+			const value = (event as unknown as Record<string, unknown>)[key];
+			if (value !== undefined && typeof value !== "string") return { error: `${key} must be a string` };
+		}
 		if (!event.channelId?.trim()) return { error: "channelId is required" };
 		if (!event.text?.trim()) return { error: "text is required" };
 		if (event.text.length > MAX_TEXT_CHARS) return { error: `text is over ${MAX_TEXT_CHARS} characters` };
 		if (this.list(event.channelId).length >= MAX_PER_CHANNEL) return { error: `a conversation can hold at most ${MAX_PER_CHANNEL} scheduled events` };
 		const next = this.#firstRun(event, now);
 		if (typeof next === "object") return next;
+		if (event.type === "periodic" && minIntervalMs > 0) {
+			const second = nextTick(event.schedule, event.timezone, next);
+			if (second !== undefined && second - next < minIntervalMs) return { error: `a repeating event can fire at most once every ${minIntervalMs / 60_000} minutes` };
+		}
 		const id = `schedule-${now}-${crypto.randomUUID().slice(0, 4)}`;
 		const at = event.type === "one-shot" ? event.at : null;
 		const [schedule, timezone] = event.type === "periodic" ? [event.schedule, event.timezone] : [null, null];

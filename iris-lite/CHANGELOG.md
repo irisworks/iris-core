@@ -43,7 +43,7 @@
   ends and sent right after the answer is delivered (the next message waits for it at most
   2 seconds); a Langfuse outage never changes a reply. `LANGFUSE_CAPTURE_IO=false` leaves out every prompt, reply and tool payload. A turn
   that ends in a model error is not traced yet.
-- Schedules, part 1 of 2 (M2.10): a `schedules` table in the workspace object and its one
+- Schedules (M2.10): a `schedules` table in the workspace object and its one
   alarm. Events are core's three types: `immediate`, `one-shot` (an ISO 8601 time with an
   offset) and `periodic` (a cron and an IANA timezone, with `croner`, which follows clock
   changes). A fired event reaches its conversation as `[EVENT:<id>:<type>:<info>] <text>`,
@@ -53,7 +53,10 @@
   to an hour) and given up on after 8 tries. A conversation holds at most 100 events, and
   an event's text is at most 4000 characters. `cancelChannelSchedules` removes a conversation's
   events, for the delete flow (M1.7) to call; nothing calls it yet. Core's `runAsTask` flag is
-  ignored. The agent's `schedule` tool and `POST /event` follow.
+  ignored. The agent gets a `schedule` tool (create with `at` for once or `cron` for repeating,
+  list, cancel), limited to its own conversation and to events that repeat at most every 5 minutes; because the prompt has no clock, `list` and
+  `create` report the current time. `POST /event` (bearer token) adds an event written like
+  core's event files, `immediate` included.
 ### Changed
 
 - Every response now carries `X-Iris-Request-Id` (the caller's if it is up to 64

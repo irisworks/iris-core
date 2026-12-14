@@ -59,8 +59,8 @@ export class IrisWorkspace extends DurableObject<Env> {
 	}
 
 	/** Adds an event (see `Schedules.create`) and points the alarm at the earliest one. */
-	async createSchedule(event: IrisEvent): Promise<{ id: string } | { error: string }> {
-		const result = this.#schedules.create(event);
+	async createSchedule(event: IrisEvent, options: { minIntervalMs?: number } = {}): Promise<{ id: string } | { error: string }> {
+		const result = this.#schedules.create(event, Date.now(), options.minIntervalMs);
 		await this.#arm();
 		return result;
 	}

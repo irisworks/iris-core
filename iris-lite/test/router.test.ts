@@ -132,4 +132,61 @@ describe("iris-lite router", () => {
 			expect(saved).toMatchObject([{ file: "résumé.pdf" }, { file: "100%.txt" }]);
 		});
 	});
+
+	describe("POST /event", () => {
+		const created: unknown[] = [];
+		const eventEnv = {
+			IRIS_API_TOKEN: "s3cret",
+			IRIS_WORKSPACE: {
+				getByName: () => ({
+					createSchedule: async (event: { text: string }) => (event.text === "refused" ? { error: "invalid cron" } : (created.push(event), { id: "schedule-1" })),
+				}),
+			},
+		} as unknown as Env;
+		const post = (body: string, headers: Record<string, string> = { Authorization: "Bearer s3cret" }, method = "POST") =>
+			worker.fetch(new Request("https://example.com/event", { method, body: method === "POST" ? body : undefined, headers }), eventEnv);
+
+		it("adds an event written like core's event files, immediate included", async () => {
+			created.length = 0;
+			const response = await post(JSON.stringify({ type: "periodic", channelId: "chat-1", text: "standup", schedule: "0 9 * * 1-5", timezone: "Asia/Kolkata" }));
+			expect(response.status).toBe(201);
+			expect(await response.json()).toEqual({ id: "schedule-1" });
+			expect((await post(JSON.stringify({ type: "immediate", channelId: "chat-1", text: "now" }))).status).toBe(201);
+			expect(created).toEqual([
+				{ type: "periodic", channelId: "chat-1", text: "standup", schedule: "0 9 * * 1-5", timezone: "Asia/Kolkata", runAsTask: false },
+				{ type: "immediate", channelId: "chat-1", text: "now" },
+			]);
+		});
+
+		it("needs the bearer token and POST", async () => {
+			expect((await post("{}", {})).status).toBe(401);
+			expect((await post("", { Authorization: "Bearer s3cret" }, "GET")).status).toBe(405);
+		});
+
+		it("answers 400 with the reason for a malformed or incomplete event, or one the workspace refuses", async () => {
+			const bad = async (body: string) => {
+				const response = await post(body);
+				expect(response.status).toBe(400);
+				return ((await response.json()) as { error: { message: string } }).error.message;
+			};
+			expect(await bad("not json")).toBeTruthy();
+			expect(await bad("null")).toBeTruthy();
+			expect(await bad(JSON.stringify({ type: "immediate", text: "no channel" }))).toContain("Missing required fields");
+			expect(await bad(JSON.stringify({ type: "one-shot", channelId: "c", text: "x" }))).toContain("'at'");
+			expect(await bad(JSON.stringify({ type: "weekly", channelId: "c", text: "x" }))).toContain("Unknown event type");
+			expect(await bad(JSON.stringify({ type: "immediate", channelId: "c", text: "refused" }))).toBe("invalid cron");
+		});
+
+		it("answers 413 for a huge body, also when it is streamed with no Content-Length", async () => {
+			expect((await post(JSON.stringify({ type: "immediate", channelId: "c", text: "x".repeat(20_000) }))).status).toBe(413);
+			const streamed = new ReadableStream({
+				start(controller) {
+					controller.enqueue(new Uint8Array(20_000));
+					controller.close();
+				},
+			});
+			const response = await worker.fetch(new Request("https://example.com/event", { method: "POST", body: streamed, duplex: "half", headers: { Authorization: "Bearer s3cret" } } as RequestInit), eventEnv);
+			expect(response.status).toBe(413);
+		});
+	});
 });
