@@ -3,6 +3,12 @@ import { SESSION_USER_ID_RE } from "@irisworks/iris-runtime/transport-types";
 export type SessionTransport = "telegram" | "api";
 export type SessionStatus = "active" | "deleting";
 
+// This type stays inside IrisWorkspace - never crosses the RPC boundary
+// directly. IrisWorkspace's own public methods convert to/from a JSON-text
+// wire shape instead (see toWire() there): an RPC stub's return type
+// collapses to `never` if it isn't provably structured-cloneable, and
+// `Record<string, unknown>` (needed here for arbitrary caller-supplied
+// metadata) fails that check.
 export interface SessionRow {
 	id: string;
 	transport: SessionTransport;
@@ -37,11 +43,13 @@ const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;
 
 /** What SessionRegistry needs from storage - matches both the real Durable Object's `ctx.storage.sql` and a node:sqlite-backed fake. */
+type SqlValue = string | number | null | ArrayBuffer;
+
 interface SqlSource {
-	exec<T>(query: string, ...bindings: unknown[]): { toArray(): T[] };
+	exec<T extends Record<string, SqlValue>>(query: string, ...bindings: unknown[]): { toArray(): T[] };
 }
 
-interface RawRow {
+interface RawRow extends Record<string, SqlValue> {
 	id: string;
 	transport: string;
 	external_key: string | null;

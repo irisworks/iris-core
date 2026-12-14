@@ -97,10 +97,29 @@ designing this. Three things here are new, not ported:
 - Unwired - nothing calls it from a route yet. `docs-not-needed` /
   `changelog-not-needed` on this phase's PR.
 
-## Phase 3: the five routes
+## Phase 3: four of the five routes
+
+Create, list, get, patch - not delete. `DELETE /sessions/:id` only makes
+sense once the orchestration it needs exists, so it lands with phase 4
+instead, alongside the delete state machine itself.
 
 - `IrisWorkspace` composes `SessionRegistry` and adds `createSession`,
-  `listSessions`, `getSession`, `patchSession` (thin pass-throughs).
+  `listSessions`, `getSession`, `patchSession`.
+- **A real RPC-boundary finding, not anticipated when this phase was
+  planned**: `SessionRow`'s `metadata`/`integrations` are `Record<string,
+  unknown>` internally (any JSON value a caller supplies), but
+  `Record<string, unknown>` crossing a Durable Object RPC boundary silently
+  collapses that method's whole return type to `never` - Cloudflare's own
+  `Serializable<T>` check (in `@cloudflare/workers-types`) fails on
+  `unknown`, and `never` happens to satisfy any other type silently, so
+  three of the four methods compiled fine despite being wrong; only
+  `listSessions` surfaced a hard error, because its caller destructures
+  `.sessions`/`.nextCursor` directly instead of just passing the value
+  through. Fixed by introducing a `SessionWire` type at the RPC boundary -
+  `metadata`/`integrations` as JSON text, not parsed objects - with
+  `IrisWorkspace` converting to/from it; `SessionRegistry` itself keeps
+  working with real objects internally, since it is a plain class, never
+  itself RPC-wrapped.
 - `router.ts`: `/sessions` and `/sessions/:id` (a regex, alongside the
   existing `/sessions/:id/attachments` one), through the bearer-auth gate,
   answering with the shared error shape. `POST /sessions` returns `{ id }`;
@@ -111,12 +130,13 @@ designing this. Three things here are new, not ported:
   phase's tests check explicitly, not just "merge what's provided."
 - Docs and CHANGELOG land here - this is where the behavior goes live.
 
-## Phase 4: the delete state machine
+## Phase 4: `DELETE /sessions/:id` and the delete state machine
 
 - `IrisChannel.deleteConversation()`: `ctx.storage.deleteAll()`.
 - `IrisWorkspace.deleteSession(id)`: the orchestration described above -
   `markDeleting`, call the channel, the schedules no-op hook, `remove`.
 - `listSessions()` updated to finish any stale `deleting` row first.
+- `router.ts`: `DELETE /sessions/:id`, the fifth and last route.
 - Tested with fakes for both pieces (a fake registry over `node:sqlite`, a
   fake channel stub that just records whether `deleteConversation()` was
   called) - proves the orchestration's sequence and idempotency without
