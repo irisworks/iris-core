@@ -31,6 +31,14 @@ export class IrisChannel extends DurableObject<Env> {
 	// The conversation's files, in this object's own SQLite, so deleting the object deletes them.
 	readonly #workspace = new Workspace({ storage: this.ctx.storage });
 
+	/**
+	 * A scheduled event arrives as a message. `operationId` is the same on a retried alarm, so Pi stores it once;
+	 * "keep" lets a user's stop leave the event queued instead of dropping it (nothing can send it again).
+	 */
+	async deliverEvent(text: string, operationId: string): Promise<void> {
+		await this.harness.submit(text, { operationId, onAbort: "keep" });
+	}
+
 	/** Stores an uploaded file in the workspace (same caps as the file tools); used by the attachments route (and Telegram attachments, M2.8). */
 	saveAttachment(name: string, bytes: Uint8Array) {
 		return storeAttachment(this.#workspace, name, bytes);

@@ -57,6 +57,31 @@ The agent works on it with `read`, `write`, `edit`, `ls`, `grep` and `delete`.
 - Files stay in SQLite for now. Cloudflare's R2 mount is read-only, so files
   larger than the caps are not supported yet.
 
+## Schedules
+
+Reminders and recurring events live in the workspace object, fired by one alarm that
+is always set to the earliest due event. They have core's three types:
+
+- `immediate`: delivered as soon as it is added.
+- `one-shot`: delivered at an ISO 8601 time with an offset, such as
+  `2026-07-20T17:00:00+05:30`.
+- `periodic`: a standard 5-field cron and an IANA timezone (for example
+  `0 9 * * 1-5` in `Asia/Kolkata`). Clock changes are followed, so 09:00 stays 09:00.
+
+A fired event arrives in its conversation as a message, `[EVENT:<id>:<type>:<info>] <text>`,
+as it does in the self-hosted runtime. The same event is never delivered twice, even if the
+alarm is retried. If the Worker was down when an event was due, a one-shot fires late and a
+periodic event fires once, then waits for its next future tick.
+
+- A delivery that fails is tried again after 30 seconds, then 1 minute, 2 minutes and so on
+  (at most an hour apart), and is given up on after 8 tries. A periodic event then moves
+  on to its next tick.
+- A conversation holds at most 100 events, and an event's text is at most 4000 characters.
+- Core's `runAsTask` flag is not supported and is ignored.
+- Removing a conversation's events when it is deleted is available to the delete flow but is
+  not wired yet, so for now a deleted conversation's events keep firing. Adding events (the
+  agent's `schedule` tool and `POST /event`) is the next change.
+
 ## Tracing (Langfuse)
 
 Lite can send one Langfuse trace per turn, in the same shape as the self-hosted
