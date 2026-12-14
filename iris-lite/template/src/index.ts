@@ -1,1 +1,1 @@
-export { default, IrisChannel, IrisWorkspace } from "@iris-core/lite";
+export { default, IrisChannel, IrisWorkspace } from "@irisworks/iris-lite";

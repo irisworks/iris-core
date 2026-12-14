@@ -1,11 +1,10 @@
 # Iris Lite: migration brief (plain-English overview)
 
-This is a short, plain-English companion to the full architecture doc in
-PR #329 (`docs/plans/2026-12-10-iris-lite-architecture-and-build-plan.md`,
-not yet merged). That doc has the real detail and is the source of truth
-when the two disagree. This one exists so anyone new to the project, or
-new to Cloudflare, can see the shape of the migration without reading all
-977 lines.
+This is a short, plain-English companion to the full architecture doc,
+`docs/plans/2026-12-10-iris-lite-architecture-and-build-plan.md`. That doc
+has the real detail and is the source of truth when the two disagree. This
+one exists so anyone new to the project, or new to Cloudflare, can see the
+shape of the migration without reading all of it.
 
 ## 1. What we are trying to do
 
@@ -108,7 +107,7 @@ User on Telegram/API
 
 ## 4. Where this fits in the repo
 
-- `iris-lite/` — the new package (`@iris-core/lite`): the Worker, the Durable
+- `iris-lite/` — the new package (`@irisworks/iris-lite`): the Worker, the Durable
   Object classes, the sessions API, the agent logic. This is what gets
   published and versioned.
 - `iris-lite/template/` — a thin, self-contained starter folder with no
@@ -126,5 +125,6 @@ part that must exist before Iris Lite can hold a conversation at all.
 Later milestones (M2+) add things like Telegram, skills, and
 install/packaging polish.
 
-See the full architecture doc (PR #329) for the complete decisions log,
-all phases, and every open question.
+See the full architecture doc
+(`docs/plans/2026-12-10-iris-lite-architecture-and-build-plan.md`) for the
+complete decisions log, all phases, and every open question.

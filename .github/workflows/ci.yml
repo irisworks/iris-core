@@ -49,8 +49,23 @@ jobs:
       - name: Smoke test (bridge-only boot)
         run: bash scripts/smoke.sh
 
-  iris-lite:
+  iris-lite-changes:
     if: github.repository == 'irisworks/iris-core'
+    runs-on: ubuntu-latest
+    outputs:
+      iris-lite: ${{ steps.filter.outputs.iris-lite }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            iris-lite:
+              - 'iris-lite/**'
+
+  iris-lite:
+    needs: iris-lite-changes
+    if: github.repository == 'irisworks/iris-core' && needs.iris-lite-changes.outputs.iris-lite == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:

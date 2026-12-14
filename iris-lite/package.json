@@ -1,5 +1,5 @@
 {
-	"name": "@iris-core/lite",
+	"name": "@irisworks/iris-lite",
 	"version": "0.1.0",
 	"private": true,
 	"description": "Iris Lite — Iris running as a serverless Cloudflare Worker, no server to manage",

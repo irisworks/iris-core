@@ -7,7 +7,7 @@
 		"deploy": "wrangler deploy"
 	},
 	"dependencies": {
-		"@iris-core/lite": "0.1.0"
+		"@irisworks/iris-lite": "0.1.0"
 	},
 	"devDependencies": {
 		"wrangler": "^4.173.1"
