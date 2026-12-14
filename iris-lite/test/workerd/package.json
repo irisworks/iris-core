@@ -1,0 +1,13 @@
+{
+	"name": "iris-lite-workerd-test",
+	"private": true,
+	"type": "module",
+	"description": "Proves SecretStore round-trips through a real IrisWorkspace Durable Object in actual workerd (via Miniflare), not just the node:sqlite simulation. Separate from the main package so esbuild/miniflare stay out of iris-lite's own dependencies and lockfile; it has its own lockfile (install with npm ci).",
+	"scripts": {
+		"test": "node run.mjs"
+	},
+	"devDependencies": {
+		"esbuild": "0.28.2",
+		"miniflare": "4.20260730.0"
+	}
+}
