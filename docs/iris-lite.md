@@ -70,6 +70,8 @@ being added in steps; this page describes the configuration it reads.
   `LANGFUSE_TIMEOUT_MS` (5000 by default) bounds each request.
 - `LANGFUSE_CAPTURE_IO=false` keeps names, timings, tokens and cost but sends no
   prompt, reply or tool payload.
+- Each trace is named `iris-turn`, with the conversation as the Langfuse session, one
+  observation per model call (tokens and cost) and one per tool call.
 - A Langfuse outage never changes a reply.
 
 ## Status
