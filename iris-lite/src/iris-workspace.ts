@@ -2,13 +2,16 @@ import { DurableObject } from "cloudflare:workers";
 import { SESSION_USER_ID_RE } from "@irisworks/iris-runtime/transport-types";
 import type { Env } from "./env";
 import { applyWrite, GLOBAL_MEMORY_SEED, type MemoryWriteMode } from "./memory";
+import { SecretStore, type SetSecretOptions } from "./secret-store";
 
 /**
  * Exactly one per app, addressed as `env.IRIS_WORKSPACE.getByName("workspace")`.
- * RPC surface so far: settings and the global and user memory layers. The
- * session registry (M1.7), secrets (M1.6) and schedules fill in the rest.
+ * RPC surface so far: settings, the global and user memory layers, and
+ * secrets. The session registry (M1.7) and schedules fill in the rest.
  */
 export class IrisWorkspace extends DurableObject<Env> {
+	readonly #secrets: SecretStore;
+
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
@@ -17,6 +20,27 @@ export class IrisWorkspace extends DurableObject<Env> {
 		);
 		// Seeds once: after this the row exists, even if the agent later empties it.
 		ctx.storage.sql.exec("INSERT OR IGNORE INTO memory VALUES ('global', '', ?, ?)", GLOBAL_MEMORY_SEED, Date.now());
+		this.#secrets = new SecretStore(ctx.storage.sql, env.IRIS_ENCRYPTION_KEY);
+	}
+
+	hasSecret(name: string): boolean {
+		return this.#secrets.has(name);
+	}
+
+	getSecret(name: string): Promise<string | undefined> {
+		return this.#secrets.get(name);
+	}
+
+	setSecret(name: string, value: string, options?: SetSecretOptions): Promise<void> {
+		return this.#secrets.set(name, value, options);
+	}
+
+	deleteSecret(name: string): boolean {
+		return this.#secrets.delete(name);
+	}
+
+	listSecrets() {
+		return this.#secrets.list();
 	}
 
 	getSetting(key: string): unknown {
