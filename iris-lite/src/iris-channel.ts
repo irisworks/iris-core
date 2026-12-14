@@ -4,6 +4,7 @@ import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import type { Env } from "./env";
 import type { IrisExtensionOptions } from "./iris-extension";
+import { applyWrite, memoryUserId, type MemoryScope } from "./memory";
 import { irisRegistry } from "./iris-registry";
 import { stubModels } from "./stub-model";
 
@@ -15,9 +16,45 @@ import { stubModels } from "./stub-model";
  * key. M1.9 swaps this for the real gateway/Workers AI wiring.
  */
 export class IrisChannel extends DurableObject<Env> {
+	constructor(ctx: DurableObjectState, env: Env) {
+		super(ctx, env);
+		// The chat memory layer. Lives in this object, so deleting the conversation deletes it.
+		ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS iris_memory (content TEXT NOT NULL, updated_at INTEGER NOT NULL)");
+	}
+
 	readonly #stub = stubModels();
 
+	// shortcut: nothing writes "userId" yet (the sessions API, M1.8, will); Telegram's owner is fixed.
+	#userId(): string | undefined {
+		return memoryUserId(this.ctx.storage.kv.get<string>("transport"), this.ctx.storage.kv.get<string>("userId"));
+	}
+
 	readonly #iris: IrisExtensionOptions = {
+		memory: {
+			read: async (scope: MemoryScope) => {
+				if (scope === "chat") {
+					return this.ctx.storage.sql.exec<{ content: string }>("SELECT content FROM iris_memory").toArray()[0]?.content ?? "";
+				}
+				const workspace = this.env.IRIS_WORKSPACE.getByName("workspace");
+				if (scope === "global") return workspace.readMemory("global", "");
+				const userId = this.#userId();
+				return userId === undefined ? undefined : workspace.readMemory("user", userId);
+			},
+			write: async (scope: MemoryScope, mode, content) => {
+				if (scope === "chat") {
+					const current = this.ctx.storage.sql.exec<{ content: string }>("SELECT content FROM iris_memory").toArray()[0]?.content ?? "";
+					const result = applyWrite(current, mode, content);
+					if ("error" in result) return result.error;
+					this.ctx.storage.sql.exec("DELETE FROM iris_memory");
+					this.ctx.storage.sql.exec("INSERT INTO iris_memory VALUES (?, ?)", result.content, Date.now());
+					return undefined;
+				}
+				const workspace = this.env.IRIS_WORKSPACE.getByName("workspace");
+				if (scope === "global") return workspace.writeMemory("global", "", mode, content);
+				const userId = this.#userId();
+				return userId === undefined ? "This conversation has no user memory." : workspace.writeMemory("user", userId, mode, content);
+			},
+		},
 		// shortcut: nothing writes "transport" yet, so every conversation is "api"; Telegram (M2.5) sets it.
 		transportId: () => this.ctx.storage.kv.get<string>("transport") ?? "api",
 		constitutionOverride: async () => {

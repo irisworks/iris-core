@@ -1,15 +1,37 @@
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
 import { irisRegistry } from "../src/iris-registry";
+import { MEMORY_CAP_BYTES } from "../src/memory";
 import { stubModels } from "../src/stub-model";
+import { fakeMemory, fakeWorkspace } from "./fake-memory";
+
+// A model that plays these replies in order: tool calls first, then the final answer.
+function scripted(replies: ReturnType<typeof fauxAssistantMessage>[]) {
+	const faux = fauxProvider();
+	faux.setResponses(replies);
+	const models = createModels();
+	models.setProvider(faux.provider);
+	const model = faux.getModel();
+	return { models, model: { provider: model.provider, id: model.id } };
+}
+
+const remember = (scope: string, action: string, content?: string) =>
+	fauxAssistantMessage(fauxToolCall("memory", { scope, action, ...(content === undefined ? {} : { content }) }), {
+		stopReason: "toolUse",
+	});
 
 // Opens a real Harness (in-memory storage) on the stub model, like IrisChannel does.
-async function open(state: { transport: string; override?: string }) {
-	const stub = stubModels();
+async function open(
+	state: { transport: string; override?: string },
+	{ memory = fakeMemory(), script }: { memory?: ReturnType<typeof fakeMemory>; script?: ReturnType<typeof fauxAssistantMessage>[] } = {},
+) {
+	const stub = script ? scripted(script) : stubModels();
 	const registry = irisRegistry({
 		transportId: () => state.transport,
 		constitutionOverride: async () => state.override,
+		memory,
 	});
 	const harness = await Harness.open(new MemoryStorage(), { models: stub.models, registry }, ctx);
 	const root = await harness.root(ctx, { agent: { model: { provider: stub.model.provider, modelId: stub.model.id } } });
@@ -25,6 +47,12 @@ async function open(state: { transport: string; override?: string }) {
 				.reverse()
 				.filter((entry) => entry.kind === "pi.system")
 				.map((entry) => JSON.stringify(entry.model));
+		},
+		reset: () => root.reset(undefined, ctx),
+		// The text of every tool result, oldest first.
+		async toolResults() {
+			const page = await root.entries({}, 100, undefined, ctx);
+			return [...page.items].reverse().filter((e) => e.kind === "pi.tool-result").map((e) => JSON.stringify(e.model));
 		},
 		close: () => harness.close(ctx),
 	};
@@ -65,5 +93,78 @@ describe("iris extension", () => {
 		expect(texts).toHaveLength(2);
 		expect(texts[1]).toContain("You are **Iris**");
 		await t.close();
+	});
+
+	describe("memory", () => {
+		const done = fauxAssistantMessage("ok");
+
+		it("shows the three layers in the prompt, and no user layer without a user", async () => {
+			const t = await open({ transport: "api" }, { memory: fakeMemory(fakeWorkspace(), "u1") });
+			await t.turn("hi");
+			const [system] = await t.systemTexts();
+			expect(system).toContain("Global (all conversations)");
+			expect(system).toContain("Chat (this conversation)");
+			expect(system).toContain("User (this user)");
+			await t.close();
+
+			const noUser = await open({ transport: "api" });
+			await noUser.turn("hi");
+			expect((await noUser.systemTexts())[0]).not.toContain("User (this user)");
+			await noUser.close();
+		});
+
+		it("remembers a global fact in another conversation", async () => {
+			const shared = fakeWorkspace();
+			const a = await open({ transport: "api" }, { memory: fakeMemory(shared), script: [remember("global", "append", "The office is in Pune."), done] });
+			await a.turn("remember where the office is");
+			await a.close();
+
+			const b = await open({ transport: "api" }, { memory: fakeMemory(shared) });
+			await b.turn("hi");
+			expect((await b.systemTexts())[0]).toContain("The office is in Pune.");
+			await b.close();
+		});
+
+		it("keeps chat memory across a reset", async () => {
+			const t = await open({ transport: "api" }, { script: [remember("chat", "append", "Call me Sam."), done, done] });
+			await t.turn("remember my name");
+			await t.reset();
+			await t.turn("who am I?");
+			expect((await t.systemTexts()).at(-1)).toContain("Call me Sam.");
+			await t.close();
+		});
+
+		it("keeps user memory apart per user id", async () => {
+			const shared = fakeWorkspace();
+			const u1 = await open({ transport: "api" }, { memory: fakeMemory(shared, "u1"), script: [remember("user", "append", "Likes tea."), done] });
+			await u1.turn("remember I like tea");
+			await u1.close();
+
+			const u2 = await open({ transport: "api" }, { memory: fakeMemory(shared, "u2") });
+			await u2.turn("hi");
+			expect((await u2.systemTexts())[0]).not.toContain("Likes tea.");
+			await u2.close();
+
+			const again = await open({ transport: "api" }, { memory: fakeMemory(shared, "u1") });
+			await again.turn("hi");
+			expect((await again.systemTexts())[0]).toContain("Likes tea.");
+			await again.close();
+		});
+
+		it("refuses a write over the cap and keeps what was there", async () => {
+			const memory = fakeMemory();
+			const t = await open({ transport: "api" }, { memory, script: [remember("chat", "replace", "x".repeat(MEMORY_CAP_BYTES + 1)), done] });
+			await t.turn("remember a lot");
+			expect(memory.chat).toBe("");
+			expect((await t.toolResults())[0]).toContain("at most");
+			await t.close();
+		});
+
+		it("tells the agent when a layer does not exist", async () => {
+			const t = await open({ transport: "api" }, { script: [remember("user", "append", "x"), done] });
+			await t.turn("remember");
+			expect((await t.toolResults())[0]).toContain("no user memory");
+			await t.close();
+		});
 	});
 });
