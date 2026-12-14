@@ -1,0 +1,13 @@
+{
+	"name": "iris-lite-workerd-test",
+	"private": true,
+	"type": "module",
+	"description": "Runs the real Worker (IrisChannel/IrisWorkspace, SQLite-backed Durable Objects) in Miniflare, for the one thing a plain-Node fake can't prove: that ctx.storage.deleteAll() genuinely wipes an object's storage, and that the real cross-object RPC call works. Separate from the main package so esbuild and Miniflare stay out of its dependencies and lockfile; it has its own lockfile (install with npm ci).",
+	"scripts": {
+		"test": "node run.mjs"
+	},
+	"devDependencies": {
+		"esbuild": "0.28.2",
+		"miniflare": "4.20260730.0"
+	}
+}
