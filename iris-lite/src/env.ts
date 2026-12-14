@@ -1,9 +1,10 @@
 import type { IrisChannel } from "./iris-channel";
+import type { LangfuseEnv } from "./langfuse";
 import type { IrisWorkspace } from "./iris-workspace";
 
 // Every binding and variable the Worker will ever need. Later tickets read
 // from this one interface instead of declaring their own.
-export interface Env {
+export interface Env extends LangfuseEnv {
 	IRIS_CHANNEL: DurableObjectNamespace<IrisChannel>;
 	IRIS_WORKSPACE: DurableObjectNamespace<IrisWorkspace>;
 	AI: Ai;

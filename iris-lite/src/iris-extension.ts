@@ -1,4 +1,4 @@
-import { defineExtension, defineTool, section, type ToolRegistration } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, GenerationTask, hook, section, type ToolRegistration } from "@earendil-works/pi-durable";
 import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import "@irisworks/iris-runtime/telegram-format"; // registers the telegram prompt profile
 import { getPromptProfile } from "@irisworks/iris-runtime/transport-types";
@@ -13,6 +13,8 @@ export interface IrisExtensionOptions {
 	memory: MemoryBackend;
 	/** The workspace file tools, when the conversation has a workspace. */
 	fileTools?: readonly ToolRegistration[];
+	/** Called with a finished turn's messages, oldest first (for tracing). Absent when nothing wants them. */
+	onTurn?: (messages: readonly unknown[]) => void | Promise<void>;
 }
 
 const API_CHANNEL = "You are talking through the Iris Lite API. Reply in plain Markdown.";
@@ -51,6 +53,7 @@ export function irisExtension(options: IrisExtensionOptions) {
 	return defineExtension({
 		name: "iris",
 		tools: [memoryTool, ...(options.fileTools ?? [])],
+		hooks: options.onTurn ? [turnHook(options.onTurn)] : [],
 		sections: [
 			section("constitution", async () => (await options.constitutionOverride())?.trim() || CONSTITUTION),
 			section("channel", () => getPromptProfile(options.transportId())?.formattingSection ?? API_CHANNEL),
@@ -65,5 +68,25 @@ export function irisExtension(options: IrisExtensionOptions) {
 			// The skills ticket fills this in; undefined leaves the section out until then.
 			section("skills", () => undefined),
 		],
+	});
+}
+
+const MAX_EXPORT_WAIT_MS = 2000;
+
+// Reads the turn that just ended from the transcript and hands its messages on. It must never fail the turn.
+function turnHook(onTurn: NonNullable<IrisExtensionOptions["onTurn"]>) {
+	return hook(GenerationTask, {
+		afterRun: async (run, api, context) => {
+			try {
+				const page = await api.entries({ minEntryId: run.first, maxEntryId: run.last, order: "ascending" }, 500, undefined, context);
+				// The answer is already delivered when this runs. Wait for the export so a Durable Object is not
+				// evicted mid-send, but only briefly: the next message waits for this hook to finish.
+				const sent = onTurn(page.items.flatMap((entry) => entry.model ?? []));
+				await Promise.race([sent, new Promise((resolve) => setTimeout(resolve, MAX_EXPORT_WAIT_MS))]);
+			} catch (error) {
+				console.warn("could not read the turn for tracing", error);
+			}
+			return undefined;
+		},
 	});
 }
