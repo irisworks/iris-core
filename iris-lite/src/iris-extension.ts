@@ -1,4 +1,4 @@
-import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, section, type ToolRegistration } from "@earendil-works/pi-durable";
 import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import "@irisworks/iris-runtime/telegram-format"; // registers the telegram prompt profile
 import { getPromptProfile } from "@irisworks/iris-runtime/transport-types";
@@ -11,6 +11,8 @@ export interface IrisExtensionOptions {
 	/** The workspace's `constitution_override` setting, when set. */
 	constitutionOverride(): Promise<string | undefined>;
 	memory: MemoryBackend;
+	/** The workspace file tools, when the conversation has a workspace. */
+	fileTools?: readonly ToolRegistration[];
 }
 
 const API_CHANNEL = "You are talking through the Iris Lite API. Reply in plain Markdown.";
@@ -48,7 +50,7 @@ export function irisExtension(options: IrisExtensionOptions) {
 
 	return defineExtension({
 		name: "iris",
-		tools: [memoryTool],
+		tools: [memoryTool, ...(options.fileTools ?? [])],
 		sections: [
 			section("constitution", async () => (await options.constitutionOverride())?.trim() || CONSTITUTION),
 			section("channel", () => getPromptProfile(options.transportId())?.formattingSection ?? API_CHANNEL),

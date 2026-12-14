@@ -25,6 +25,16 @@
   telling the agent to rewrite it shorter. Global memory is seeded once. Telegram
   conversations use the user layer `owner`; a conversation with no user has no user
   layer.
+- Files (M2.3): each conversation has a workspace at `/workspace` in its own object's
+  SQLite, and the agent gets `read`, `write`, `edit`, `ls`, `grep` and `delete` tools.
+  One file can be at most 25 MB and all files in a conversation at most 100 MB; a
+  write over a cap is refused and changes nothing, and a write that takes the
+  workspace past 80% says so in the tool result. `POST /sessions/:id/attachments`
+  (raw body plus `X-Filename`, percent-encoded if it has non-ASCII characters) stores an
+  upload under `/workspace/attachments`; the name is cut to its base name and never
+  overwrites an earlier upload. Deleting a
+  conversation's object deletes its files. No R2 spill yet: the package's R2 mount is
+  read-only.
 
 ### Changed
 

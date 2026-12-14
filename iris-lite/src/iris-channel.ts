@@ -1,8 +1,10 @@
+import { Workspace } from "@cloudflare/computer";
 import { DurableObject } from "cloudflare:workers";
 import { Harness } from "@earendil-works/pi-durable";
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import type { Env } from "./env";
+import { fileTools, storeAttachment } from "./files";
 import type { IrisExtensionOptions } from "./iris-extension";
 import { applyWrite, memoryUserId, type MemoryScope } from "./memory";
 import { irisRegistry } from "./iris-registry";
@@ -24,12 +26,21 @@ export class IrisChannel extends DurableObject<Env> {
 
 	readonly #stub = stubModels();
 
+	// The conversation's files, in this object's own SQLite, so deleting the object deletes them.
+	readonly #workspace = new Workspace({ storage: this.ctx.storage });
+
+	/** Stores an uploaded file in the workspace (same caps as the file tools); used by the attachments route (and Telegram attachments, M2.8). */
+	saveAttachment(name: string, bytes: Uint8Array) {
+		return storeAttachment(this.#workspace, name, bytes);
+	}
+
 	// shortcut: nothing writes "userId" yet (the sessions API, M1.8, will); Telegram's owner is fixed.
 	#userId(): string | undefined {
 		return memoryUserId(this.ctx.storage.kv.get<string>("transport"), this.ctx.storage.kv.get<string>("userId"));
 	}
 
 	readonly #iris: IrisExtensionOptions = {
+		fileTools: fileTools(this.#workspace),
 		memory: {
 			read: async (scope: MemoryScope) => {
 				if (scope === "chat") {

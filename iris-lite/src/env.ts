@@ -1,9 +1,10 @@
+import type { IrisChannel } from "./iris-channel";
 import type { IrisWorkspace } from "./iris-workspace";
 
 // Every binding and variable the Worker will ever need. Later tickets read
 // from this one interface instead of declaring their own.
 export interface Env {
-	IRIS_CHANNEL: DurableObjectNamespace;
+	IRIS_CHANNEL: DurableObjectNamespace<IrisChannel>;
 	IRIS_WORKSPACE: DurableObjectNamespace<IrisWorkspace>;
 	AI: Ai;
 	IRIS_API_TOKEN: string;

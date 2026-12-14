@@ -75,4 +75,61 @@ describe("iris-lite router", () => {
 		expect(String((log.mock.calls[0][1] as Error).message)).toContain("hunter2");
 		log.mockRestore();
 	});
+
+	describe("POST /sessions/:id/attachments", () => {
+		const saved: unknown[] = [];
+		const channelEnv = {
+			IRIS_API_TOKEN: "s3cret",
+			IRIS_CHANNEL: {
+				getByName: (name: string) => ({
+					saveAttachment: async (file: string, bytes: Uint8Array) =>
+						file === "big.bin" ? { error: "too big" } : (saved.push({ name, file, size: bytes.length }), { path: `/workspace/attachments/${file}` }),
+				}),
+			},
+		} as unknown as Env;
+		const upload = (body: BodyInit | null, headers: Record<string, string>, method = "POST") =>
+			worker.fetch(new Request("https://example.com/sessions/chat-1/attachments", { method, body, headers: { Authorization: "Bearer s3cret", ...headers } }), channelEnv);
+
+		it("stores the raw body under the given name in that conversation", async () => {
+			const response = await upload("hello", { "X-Filename": "notes.txt" });
+			expect(response.status).toBe(201);
+			expect(await response.json()).toEqual({ path: "/workspace/attachments/notes.txt" });
+			expect(saved).toEqual([{ name: "chat-1", file: "notes.txt", size: 5 }]);
+		});
+
+		it("needs the bearer token, the POST method and an X-Filename", async () => {
+			const noToken = await worker.fetch(new Request("https://example.com/sessions/chat-1/attachments", { method: "POST", body: "x", headers: { "X-Filename": "a" } }), channelEnv);
+			expect(noToken.status).toBe(401);
+			expect((await upload(null, { "X-Filename": "a" }, "GET")).status).toBe(405);
+			expect((await upload("x", {})).status).toBe(400);
+		});
+
+		it("answers 413 for a file over the upload limit, also when the body is streamed with no Content-Length", async () => {
+			const limit = 25 * 1024 * 1024;
+			expect((await upload(new Uint8Array(limit + 1), { "X-Filename": "a" })).status).toBe(413);
+			const streamed = new ReadableStream({
+				start(controller) {
+					controller.enqueue(new Uint8Array(limit));
+					controller.enqueue(new Uint8Array(1));
+					controller.close();
+				},
+			});
+			const response = await worker.fetch(
+				new Request("https://example.com/sessions/chat-1/attachments", { method: "POST", body: streamed, duplex: "half", headers: { Authorization: "Bearer s3cret", "X-Filename": "a" } } as RequestInit),
+				channelEnv,
+			);
+			expect(response.status).toBe(413);
+		});
+
+		it("answers 413 when the workspace refuses the file", async () => {
+			expect((await upload("x", { "X-Filename": "big.bin" })).status).toBe(413);
+		});
+
+		it("reads X-Filename as percent-encoded UTF-8, and uses a malformed one as sent", async () => {
+			saved.length = 0;
+			await upload("x", { "X-Filename": "r%C3%A9sum%C3%A9.pdf" });
+			await upload("x", { "X-Filename": "100%.txt" });
+			expect(saved).toMatchObject([{ file: "résumé.pdf" }, { file: "100%.txt" }]);
+		});
+	});
 });
