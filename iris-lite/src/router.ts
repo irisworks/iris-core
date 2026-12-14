@@ -1,33 +1,34 @@
 import { authorize } from "./auth";
 import type { Env } from "./env";
-import { errorResponse, requestId } from "./errors";
+import { errorResponse, requestId, withRequestId } from "./errors";
 
 // Kept separate from index.ts so it can be tested in plain Node/vitest,
 // without pulling in the Durable Object classes (and "cloudflare:workers",
 // which only exists in the real Workers runtime).
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
-		let id = crypto.randomUUID();
+		// One id per request, made here and echoed on every response, success or error.
+		const id = requestId(request);
 		try {
-			id = requestId(request);
-			const unauthorized = authorize(request, env);
-			if (unauthorized) return unauthorized;
-
-			const { pathname } = new URL(request.url);
-			switch (pathname) {
-				case "/health":
-					return Response.json({ ok: true, configured: Boolean(env.IRIS_API_TOKEN) });
-				// Routes get added by later tickets (M1.8 sessions, M2.5 Telegram, ...).
-				default:
-					return errorResponse(404, "not_found", "not found", id);
-			}
+			return withRequestId(await route(request, env, id), id);
 		} catch (error) {
-			return errorResponse(
-				500,
-				"internal_error",
-				error instanceof Error ? error.message : String(error),
-				id,
-			);
+			// The caller gets a generic message and the id; the detail goes to the Worker's logs.
+			console.error(`[${id}] unhandled error`, error);
+			return errorResponse(500, "internal_error", "internal error", id);
 		}
 	},
 };
+
+async function route(request: Request, env: Env, id: string): Promise<Response> {
+	const unauthorized = authorize(request, env, id);
+	if (unauthorized) return unauthorized;
+
+	const { pathname } = new URL(request.url);
+	switch (pathname) {
+		case "/health":
+			return Response.json({ ok: true, configured: Boolean(env.IRIS_API_TOKEN) });
+		// Routes get added by later tickets (M1.8 sessions, M2.5 Telegram, ...).
+		default:
+			return errorResponse(404, "not_found", "not found", id);
+	}
+}

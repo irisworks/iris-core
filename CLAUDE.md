@@ -20,7 +20,7 @@
 - README must include: purpose, dependencies, environment setup, deployment steps, and any non-obvious configuration.
 
 ## Docs With Code
-- Every behavior-changing PR updates `iris-runtime/CHANGELOG.md` (under `[Unreleased]`) and the relevant `docs/` page in the same PR. The docs-guard CI workflow fails PRs that don't; `changelog-not-needed` / `docs-not-needed` labels are the maintainer escape hatches.
+- Every behavior-changing PR updates `iris-runtime/CHANGELOG.md` (`iris-lite/CHANGELOG.md` for Iris Lite changes) (under `[Unreleased]`) and the relevant `docs/` page in the same PR. The docs-guard CI workflow fails PRs that don't; `changelog-not-needed` / `docs-not-needed` labels are the maintainer escape hatches.
 - `docs/` is the documentation source of truth — it is rendered on the public website, so pages must stand alone (frontmatter title/description, no repo-internal jargon).
 
 ## Dependencies

@@ -9,4 +9,16 @@ describe("stubModels", () => {
 		});
 		expect(reply.content).toEqual([{ type: "text", text: "Hello from the Iris Lite stub model." }]);
 	});
+
+	it("answers every turn, not only the first", async () => {
+		const { models, model } = stubModels();
+		const target = models.getModel(model.provider, model.id)!;
+		for (let turn = 0; turn < 3; turn++) {
+			const reply = await models.completeSimple(target, {
+				messages: [{ role: "user", content: `turn ${turn}`, timestamp: Date.now() }],
+			});
+			expect(reply.stopReason).toBe("stop");
+			expect(reply.content).toEqual([{ type: "text", text: "Hello from the Iris Lite stub model." }]);
+		}
+	});
 });
