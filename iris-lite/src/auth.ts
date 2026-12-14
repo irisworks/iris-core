@@ -9,11 +9,10 @@ const OPEN_PATHS = new Set(["/health", "/telegram/webhook"]);
 const BEARER_RE = /^Bearer\s+(.+)$/i;
 
 /** The bearer-token gate, checked before any route handler. `null` means the request may proceed. */
-export function authorize(request: Request, env: Env): Response | null {
+export function authorize(request: Request, env: Env, id: string = requestId(request)): Response | null {
 	const { pathname } = new URL(request.url);
 	if (OPEN_PATHS.has(pathname)) return null;
 
-	const id = requestId(request);
 	if (!env.IRIS_API_TOKEN) {
 		return errorResponse(503, "not_configured", "IRIS_API_TOKEN is not set", id);
 	}

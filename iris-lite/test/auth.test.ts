@@ -45,4 +45,9 @@ describe("authorize", () => {
 	it("leaves /telegram/webhook open for M2.5's own secret-header check", () => {
 		expect(authorize(request("/telegram/webhook"), env)).toBeNull();
 	});
+
+	it("uses the request id it is given in the error it returns", () => {
+		const response = authorize(request("/sessions"), env, "given-id");
+		expect(response?.headers.get("X-Iris-Request-Id")).toBe("given-id");
+	});
 });

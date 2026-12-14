@@ -5,9 +5,9 @@ export interface Env {
 	IRIS_WORKSPACE: DurableObjectNamespace;
 	AI: Ai;
 	IRIS_API_TOKEN: string;
-	TELEGRAM_BOT_TOKEN: string;
+	TELEGRAM_BOT_TOKEN?: string; // blank until Telegram is set up
 	IRIS_ENCRYPTION_KEY: string;
-	IRIS_MODEL_PROVIDER: string;
-	IRIS_MODEL_API_KEY: string;
-	IRIS_MODEL: string;
+	IRIS_MODEL_PROVIDER?: string; // defaults to the bring-your-own-key provider
+	IRIS_MODEL_API_KEY?: string; // not needed for workers-ai
+	IRIS_MODEL?: string; // each provider has a default
 }

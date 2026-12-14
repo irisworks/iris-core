@@ -12,3 +12,13 @@
   every route but `/health` answers 503 instead of running open. One shared
   JSON error shape, `{ error: { code, message }, requestId }`, with
   `X-Iris-Request-Id` echoed back on every response (M1.5).
+
+### Changed
+
+- Every response now carries `X-Iris-Request-Id` (the caller's, or a fresh one),
+  not only errors, and a request makes one id instead of three. An unexpected
+  error answers `{ error: { code: "internal_error", message: "internal error" } }`
+  and logs the detail with the request id, instead of returning the raw error
+  text. The stub model answers every turn, not just the first. Optional
+  settings (`TELEGRAM_BOT_TOKEN`, `IRIS_MODEL_PROVIDER`, `IRIS_MODEL_API_KEY`,
+  `IRIS_MODEL`) are typed as optional. CI also checks that the Worker bundles.
