@@ -35,11 +35,14 @@
   overwrites an earlier upload. Deleting a
   conversation's object deletes its files. No R2 spill yet: the package's R2 mount is
   read-only.
-- Langfuse building blocks (M2.4, parts 1 and 2 of 3): a port of core's chat-message
-  mapping, payload clipping, OTLP/HTTP client (split into requests under the size cap,
-  never throws), the `LANGFUSE_*` configuration with core's names, and the trace itself:
-  an `iris-turn` root span with generation and tool observations in core's shape.
-  Nothing sends traces yet; the wiring follows.
+- Langfuse tracing (M2.4): when `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are set,
+  every answered turn sends one trace named `iris-turn` to Langfuse, in the same shape as
+  the self-hosted runtime's (the conversation as the session, one generation per model
+  call with tokens and cost, one tool observation per tool call), so existing dashboards
+  and Pupil keep working. It is built from the conversation's transcript when the turn
+  ends and sent right after the answer is delivered (the next message waits for it at most
+  2 seconds); a Langfuse outage never changes a reply. `LANGFUSE_CAPTURE_IO=false` leaves out every prompt, reply and tool payload. A turn
+  that ends in a model error is not traced yet.
 
 ### Changed
 

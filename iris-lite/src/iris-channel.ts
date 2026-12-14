@@ -5,8 +5,10 @@ import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import type { Env } from "./env";
 import { fileTools, storeAttachment } from "./files";
+import { LangfuseClient, langfuseConfig } from "./langfuse";
 import type { IrisExtensionOptions } from "./iris-extension";
 import { applyWrite, memoryUserId, type MemoryScope } from "./memory";
+import { traceTurn } from "./turn-trace";
 import { irisRegistry } from "./iris-registry";
 import { stubModels } from "./stub-model";
 
@@ -39,8 +41,25 @@ export class IrisChannel extends DurableObject<Env> {
 		return memoryUserId(this.ctx.storage.kv.get<string>("transport"), this.ctx.storage.kv.get<string>("userId"));
 	}
 
+	// Tracing is off unless the Langfuse keys are set.
+	readonly #langfuse = (() => {
+		const config = langfuseConfig(this.env);
+		return config && new LangfuseClient(config);
+	})();
+
 	readonly #iris: IrisExtensionOptions = {
 		fileTools: fileTools(this.#workspace),
+		onTurn: this.#langfuse && ((messages) => {
+			const trace = traceTurn(this.#langfuse!, messages, {
+				sessionId: this.ctx.id.name ?? this.ctx.id.toString(),
+				transportId: this.ctx.storage.kv.get<string>("transport") ?? "api",
+				userId: this.#userId(),
+			});
+			if (!trace) return;
+			const sent = trace.flush(); // never rejects
+			this.ctx.waitUntil(sent);
+			return sent;
+		}),
 		memory: {
 			read: async (scope: MemoryScope) => {
 				if (scope === "chat") {
