@@ -57,6 +57,21 @@ The agent works on it with `read`, `write`, `edit`, `ls`, `grep` and `delete`.
 - Files stay in SQLite for now. Cloudflare's R2 mount is read-only, so files
   larger than the caps are not supported yet.
 
+## Tracing (Langfuse)
+
+Lite will export one Langfuse trace per turn, in the same shape as the
+self-hosted runtime's, so existing dashboards keep working. The trace export is
+being added in steps; this page describes the configuration it reads.
+
+- It is off unless `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are set.
+  `LANGFUSE_ENABLED=false` switches it off even with keys.
+- `LANGFUSE_HOST` (or `LANGFUSE_BASE_URL`) is the server, `https://cloud.langfuse.com`
+  by default. `LANGFUSE_ENVIRONMENT` and `LANGFUSE_RELEASE` label the traces, and
+  `LANGFUSE_TIMEOUT_MS` (5000 by default) bounds each request.
+- `LANGFUSE_CAPTURE_IO=false` keeps names, timings, tokens and cost but sends no
+  prompt, reply or tool payload.
+- A Langfuse outage never changes a reply.
+
 ## Status
 
 Skeleton stage: the package, its empty Worker, and the template end users
