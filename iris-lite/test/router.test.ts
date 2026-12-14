@@ -1,16 +1,37 @@
 import { describe, expect, it } from "vitest";
+import type { Env } from "../src/env";
 import worker from "../src/router";
 
+const env = { IRIS_API_TOKEN: "s3cret" } as Env;
+
 describe("iris-lite router", () => {
-	it("answers an unknown path with a JSON 404 until real routes land", async () => {
-		const response = await worker.fetch(new Request("https://example.com/no-such-route"), {} as never);
-		expect(response.status).toBe(404);
-		expect(await response.json()).toEqual({ error: "not found" });
+	it("answers GET /health without a token, reporting whether one is configured", async () => {
+		const configured = await worker.fetch(new Request("https://example.com/health"), env);
+		expect(configured.status).toBe(200);
+		expect(await configured.json()).toEqual({ ok: true, configured: true });
+
+		const unconfigured = await worker.fetch(
+			new Request("https://example.com/health"),
+			{ IRIS_API_TOKEN: "" } as Env,
+		);
+		expect(unconfigured.status).toBe(200);
+		expect(await unconfigured.json()).toEqual({ ok: true, configured: false });
 	});
 
-	it("turns a thrown error into a JSON 500 instead of crashing", async () => {
-		const badRequest = { url: "not a url" } as Request;
-		const response = await worker.fetch(badRequest, {} as never);
+	it("answers an unknown path with the shared JSON 404 once authorized", async () => {
+		const request = new Request("https://example.com/no-such-route", {
+			headers: { Authorization: "Bearer s3cret" },
+		});
+		const response = await worker.fetch(request, env);
+		expect(response.status).toBe(404);
+		expect((await response.json()) as { error: { code: string } }).toMatchObject({
+			error: { code: "not_found" },
+		});
+	});
+
+	it("turns a thrown error into the shared JSON 500 instead of crashing", async () => {
+		const badRequest = { headers: new Headers(), url: "not a url" } as Request;
+		const response = await worker.fetch(badRequest, env);
 		expect(response.status).toBe(500);
 	});
 });

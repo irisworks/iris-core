@@ -27,7 +27,7 @@ Done when: missing token, wrong token, right token, no token configured, and
 `/health` staying open are all covered by tests, and none of it uses a
 length-leaking compare.
 
-## Reusing core's `secretMatches`, not reinventing it
+## Mirroring core's `secretMatches`, not depending on `iris-runtime`
 
 `iris-runtime/src/engine/api-helpers.ts` already has a workerd-safe,
 dependency-free constant-time comparator: pads both sides to a fixed buffer,
@@ -36,16 +36,26 @@ then `node:crypto`'s `timingSafeEqual`. Its own doc comment says it exists
 it's already an exported subpath, and `node:crypto`/`node:buffer` are
 confirmed workerd-safe under `nodejs_compat` (the architecture plan's
 appendix says so, and M1.3's own CI already runs a workerd-import test over
-this exact subpath). So: add `@irisworks/iris-runtime` as a real dependency
-of `iris-lite`, import `secretMatches`, done.
+this exact subpath).
+
+**Correction, found while actually building phase 3:** adding
+`@irisworks/iris-runtime` as a dependency was the original plan, but
+installing it pulls in the package's *full* dependency tree regardless of
+which subpath is imported - npm has no way to install only what one subpath
+needs. `iris-runtime` depends on `@earendil-works/pi-coding-agent`, which
+brought in four critically vulnerable, Node-only transitive packages
+(`cross-spawn`, `undici`, `ws` - 157 packages, none of them ever executed by
+the Worker, but still sitting in `node_modules` and flagged by `npm audit`).
+Not worth it for one ~15-line helper. `src/secret-matches.ts` mirrors core's
+function instead - same algorithm, same behavior, zero new dependencies.
 
 The ticket's own wording suggests hashing both values with SHA-256 before
 comparing. Core's actual `secretMatches` deliberately does *not* hash - its
 comment explains hashing trips password-strength scanners and buys nothing
 here, since the pad-to-fixed-size approach already gets `timingSafeEqual`
 equal-length inputs without ever persisting or indexing a digest. Following
-core's actual code, not the ticket's literal suggestion, since reusing core's
-helper verbatim is clearly the intended design.
+core's actual code, not the ticket's literal suggestion, since mirroring
+core's helper verbatim is clearly the intended design.
 
 `resolveCaller` (core's per-agent-token registry lookup) is not reused: Lite
 has exactly one shared token in v1, no per-user auth - that decision is
@@ -77,8 +87,8 @@ would be unused complexity.
   5. Match - fall through to the route switch.
 - `router.ts`: calls `authorize()` as the first thing `fetch()` does. Adds
   the first real route, `GET /health` - 200 always, `{ ok: true, configured }`.
-- `package.json`: adds `@irisworks/iris-runtime` as an exact-pinned
-  dependency.
+  Its own 404/500 fallbacks now use the shared error shape too, for
+  consistency across the whole API.
 - Tests cover every acceptance criterion: missing token, wrong token (both
   same-length and different-length, so there's no length-based
   short-circuit to find), right token, `IRIS_API_TOKEN` unset (503 on a
