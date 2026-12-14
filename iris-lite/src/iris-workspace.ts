@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { SESSION_USER_ID_RE } from "@irisworks/iris-runtime/transport-types";
 import type { Env } from "./env";
 import { applyWrite, GLOBAL_MEMORY_SEED, type MemoryWriteMode } from "./memory";
+import { deleteSession as runDeleteSession, finishStaleDeletes, type SessionDeleter } from "./session-delete";
 import { SessionRegistry, type SessionRow, type SessionStatus, type SessionTransport } from "./session-registry";
 
 /**
@@ -35,6 +36,10 @@ function toWire(row: SessionRow): SessionWire {
  */
 export class IrisWorkspace extends DurableObject<Env> {
 	readonly #sessions: SessionRegistry;
+	readonly #deleter: SessionDeleter = {
+		wipeConversation: (id) => this.env.IRIS_CHANNEL.getByName(id).deleteConversation(),
+		cancelSchedules: () => {}, // M2.10 fills this in.
+	};
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -55,7 +60,9 @@ export class IrisWorkspace extends DurableObject<Env> {
 		this.#sessions.touch(id);
 	}
 
-	listSessions(options: { limit?: number; cursor?: string }): { sessions: SessionWire[]; nextCursor?: string } {
+	/** Finishes any row a crash left `deleting` before paging - the "next wake" the delete state machine promises. */
+	async listSessions(options: { limit?: number; cursor?: string }): Promise<{ sessions: SessionWire[]; nextCursor?: string }> {
+		await finishStaleDeletes(this.#sessions, this.#deleter);
 		const page = this.#sessions.list(options);
 		return { sessions: page.sessions.map(toWire), nextCursor: page.nextCursor };
 	}
@@ -68,6 +75,15 @@ export class IrisWorkspace extends DurableObject<Env> {
 	patchSession(id: string, patch: { title?: string; metadata?: string }): SessionWire | undefined {
 		const row = this.#sessions.patch(id, { title: patch.title, metadata: patch.metadata !== undefined ? JSON.parse(patch.metadata) : undefined });
 		return row && toWire(row);
+	}
+
+	/**
+	 * `false` when there is no such row at all. Safe to call again on a row
+	 * already `deleting` - wiping an already-empty IrisChannel is a no-op, so
+	 * a crash between markDeleting and remove is harmless to retry.
+	 */
+	deleteSession(id: string): Promise<boolean> {
+		return runDeleteSession(this.#sessions, this.#deleter, id);
 	}
 
 	getSetting(key: string): unknown {

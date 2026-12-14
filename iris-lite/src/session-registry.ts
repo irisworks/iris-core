@@ -173,6 +173,11 @@ export class SessionRegistry {
 	remove(id: string): void {
 		this.storage.exec("DELETE FROM sessions WHERE id = ?", id);
 	}
+
+	/** Ids stuck mid-delete - a crash between markDeleting and remove leaves one of these behind. */
+	deletingIds(): string[] {
+		return this.storage.exec<{ id: string }>("SELECT id FROM sessions WHERE status = 'deleting'").toArray().map((row) => row.id);
+	}
 }
 
 function toSessionRow(row: RawRow): SessionRow {

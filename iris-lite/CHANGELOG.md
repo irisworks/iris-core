@@ -47,9 +47,11 @@
   conversation objects - `POST /sessions` (optional `userId`, `title`, `metadata`;
   returns `{ id }`), `GET /sessions` (paged by activity, newest first), `GET
   /sessions/:id` and `PATCH /sessions/:id` (title and/or metadata; an omitted field
-  is left untouched, metadata merges onto the existing value). `DELETE
-  /sessions/:id` and the crash-safe delete state machine land with M1.7's next
-  phase.
+  is left untouched, metadata merges onto the existing value), and `DELETE
+  /sessions/:id` (wipes the conversation's whole object - transcript, chat
+  memory, files - then removes the registry row; a crash mid-delete leaves
+  the row `deleting`, finished automatically the next time sessions are
+  listed).
 
 ### Changed
 
