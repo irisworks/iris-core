@@ -35,6 +35,10 @@
   overwrites an earlier upload. Deleting a
   conversation's object deletes its files. No R2 spill yet: the package's R2 mount is
   read-only.
+- Langfuse building blocks (M2.4, part 1 of 3): a port of core's chat-message mapping,
+  payload clipping, OTLP/HTTP client (split into requests under the size cap, never
+  throws) and the `LANGFUSE_*` configuration, with core's names. Nothing sends traces
+  yet; the trace itself and the wiring follow.
 
 ### Changed
 
