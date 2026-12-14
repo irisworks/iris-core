@@ -15,8 +15,9 @@
 
 ### Changed
 
-- Every response now carries `X-Iris-Request-Id` (the caller's, or a fresh one),
-  not only errors, and a request makes one id instead of three. An unexpected
+- Every response now carries `X-Iris-Request-Id` (the caller's if it is up to 64
+  letters, digits, `_` or `-`, otherwise a fresh one), not only errors, and a
+  request makes one id instead of three. An unexpected
   error answers `{ error: { code: "internal_error", message: "internal error" } }`
   and logs the detail with the request id, instead of returning the raw error
   text. The stub model answers every turn, not just the first. Optional

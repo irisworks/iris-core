@@ -23,7 +23,8 @@ Skeleton stage: the package, its empty Worker, and the template end users
 will deploy from all exist, with CI running against them. The Worker now
 requires a bearer token (`Authorization: Bearer <IRIS_API_TOKEN>`) on every
 route except `GET /health`. Every response carries an `X-Iris-Request-Id`
-header (the one you send, or a generated one); an unexpected error returns a
+header (the one you send, if it is up to 64 letters, digits, `_` or `-`, or a
+generated one); an unexpected error returns a
 generic message with that id and the detail goes to the Worker's logs. No real
 conversation, storage, or model logic yet — that starts with the Durable Object
 work that follows.

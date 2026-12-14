@@ -9,6 +9,15 @@ describe("requestId", () => {
 		expect(requestId(request)).toBe("abc-123");
 	});
 
+	it("ignores a caller id that is too long or has characters other than letters, digits, _ and -", () => {
+		for (const bad of ["x".repeat(65), '{"a":1}', "a b", "line\tbreak", "a/b"]) {
+			const request = new Request("https://example.com", { headers: { "X-Iris-Request-Id": bad } });
+			expect(requestId(request)).toMatch(/^[0-9a-f-]{36}$/);
+		}
+		const longest = new Request("https://example.com", { headers: { "X-Iris-Request-Id": "x".repeat(64) } });
+		expect(requestId(longest)).toBe("x".repeat(64));
+	});
+
 	it("generates a fresh id when the caller sent none", () => {
 		const request = new Request("https://example.com");
 		expect(requestId(request)).toMatch(/^[0-9a-f-]{36}$/);
@@ -41,5 +50,10 @@ describe("withRequestId", () => {
 		const response = withRequestId(immutable, "abc-123");
 		expect(response.status).toBe(302);
 		expect(response.headers.get("X-Iris-Request-Id")).toBe("abc-123");
+	});
+
+	it("returns a WebSocket upgrade (101) untouched, since it cannot be rebuilt", () => {
+		const upgrade = { status: 101, headers: new Headers(), body: null } as unknown as Response;
+		expect(withRequestId(upgrade, "abc-123")).toBe(upgrade);
 	});
 });
