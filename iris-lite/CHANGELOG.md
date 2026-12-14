@@ -17,6 +17,14 @@
   `channel` (the transport's prompt profile; Telegram's, or a short default for the
   API) and `skills` (left out until skills exist). `IrisWorkspace` gets a `settings`
   table with `getSetting` / `setSetting`.
+- Memory (M2.2): three layers the agent changes only through a `memory` tool
+  (`scope` global, chat or user; `action` read, append or replace). Global and user
+  memory live in `IrisWorkspace`, chat memory in the conversation's own object, so
+  deleting a chat deletes its chat memory. A `memory` prompt section shows all
+  three. Each layer holds at most 8 KB: a write over that is refused with a message
+  telling the agent to rewrite it shorter. Global memory is seeded once. Telegram
+  conversations use the user layer `owner`; a conversation with no user has no user
+  layer.
 
 ### Changed
 

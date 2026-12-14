@@ -29,6 +29,13 @@ the conversation.
   replaces it; a blank value means "not set".
 - `channel`: formatting rules for where the chat happens. Telegram conversations
   get Telegram's rules; others get a short API default.
+- `memory`: the agent's persistent notes, in three layers. Global memory is shared
+  by every conversation, chat memory belongs to one conversation, and user memory
+  belongs to one user (a Telegram conversation uses the owner's; a conversation
+  with no user has no user layer). The agent changes them only with the `memory`
+  tool. Each layer holds at most 8 KB, and a write over that is refused with a
+  message asking the agent to rewrite the layer shorter. Memory survives a reset
+  of the conversation; deleting the conversation deletes its chat memory.
 - `skills`: left out until skills exist.
 
 ## Status
