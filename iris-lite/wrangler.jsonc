@@ -1,0 +1,17 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "iris-lite-dev",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-11",
+	"compatibility_flags": ["nodejs_compat"],
+	"durable_objects": {
+		"bindings": [
+			{ "name": "IRIS_CHANNEL", "class_name": "IrisChannel" },
+			{ "name": "IRIS_WORKSPACE", "class_name": "IrisWorkspace" }
+		]
+	},
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["IrisChannel", "IrisWorkspace"] }
+	],
+	"ai": { "binding": "AI" }
+}

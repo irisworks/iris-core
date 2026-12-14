@@ -4,6 +4,11 @@ import { readFile } from "fs/promises";
 import { join } from "path";
 import * as log from "./log.js";
 import type { TransportEvent } from "../transport/types.js";
+import { formatEventMessage, parseEvent, type ImmediateEvent, type IrisEvent, type OneShotEvent, type PeriodicEvent } from "./event-format.js";
+
+// Re-exported so existing importers of events.ts keep working.
+export { formatEventMessage, parseEvent };
+export type { ImmediateEvent, IrisEvent, OneShotEvent, PeriodicEvent };
 
 /**
  * Sink the watcher enqueues synthetic events into. main.ts wires this to a
@@ -12,39 +17,6 @@ import type { TransportEvent } from "../transport/types.js";
 export interface EventSink {
 	enqueueEvent(event: TransportEvent & { type: "mention" }): boolean;
 }
-
-// ============================================================================
-// Event Types
-// ============================================================================
-
-export interface ImmediateEvent {
-	type: "immediate";
-	channelId: string;
-	text: string;
-}
-
-export interface OneShotEvent {
-	type: "one-shot";
-	channelId: string;
-	text: string;
-	at: string; // ISO 8601 with timezone offset
-	/** Fire through the `task` machinery instead of a full channel turn (issue
-	 * #253) — gated on IRIS_TASKS_ENABLED at fire time, see execute() below. */
-	runAsTask?: boolean;
-}
-
-export interface PeriodicEvent {
-	type: "periodic";
-	channelId: string;
-	text: string;
-	schedule: string; // cron syntax
-	timezone: string; // IANA timezone
-	/** Fire through the `task` machinery instead of a full channel turn (issue
-	 * #253) — gated on IRIS_TASKS_ENABLED at fire time, see execute() below. */
-	runAsTask?: boolean;
-}
-
-export type IrisEvent = ImmediateEvent | OneShotEvent | PeriodicEvent;
 
 // ============================================================================
 // EventsWatcher
@@ -200,7 +172,7 @@ export class EventsWatcher {
 		for (let i = 0; i < MAX_RETRIES; i++) {
 			try {
 				const content = await readFile(filePath, "utf-8");
-				event = this.parseEvent(content, filename);
+				event = parseEvent(content, filename);
 				break;
 			} catch (err) {
 				lastError = err instanceof Error ? err : new Error(String(err));
@@ -229,50 +201,6 @@ export class EventsWatcher {
 			case "periodic":
 				this.handlePeriodic(filename, event);
 				break;
-		}
-	}
-
-	private parseEvent(content: string, filename: string): IrisEvent | null {
-		const data = JSON.parse(content);
-
-		if (!data.type || !data.channelId || !data.text) {
-			throw new Error(`Missing required fields (type, channelId, text) in ${filename}`);
-		}
-
-		switch (data.type) {
-			case "immediate":
-				return { type: "immediate", channelId: data.channelId, text: data.text };
-
-			case "one-shot":
-				if (!data.at) {
-					throw new Error(`Missing 'at' field for one-shot event in ${filename}`);
-				}
-				return {
-					type: "one-shot",
-					channelId: data.channelId,
-					text: data.text,
-					at: data.at,
-					runAsTask: data.runAsTask === true,
-				};
-
-			case "periodic":
-				if (!data.schedule) {
-					throw new Error(`Missing 'schedule' field for periodic event in ${filename}`);
-				}
-				if (!data.timezone) {
-					throw new Error(`Missing 'timezone' field for periodic event in ${filename}`);
-				}
-				return {
-					type: "periodic",
-					channelId: data.channelId,
-					text: data.text,
-					schedule: data.schedule,
-					timezone: data.timezone,
-					runAsTask: data.runAsTask === true,
-				};
-
-			default:
-				throw new Error(`Unknown event type '${data.type}' in ${filename}`);
 		}
 	}
 
@@ -337,21 +265,7 @@ export class EventsWatcher {
 	}
 
 	private execute(filename: string, event: IrisEvent, deleteAfter: boolean = true): void {
-		// Format the message
-		let scheduleInfo: string;
-		switch (event.type) {
-			case "immediate":
-				scheduleInfo = "immediate";
-				break;
-			case "one-shot":
-				scheduleInfo = event.at;
-				break;
-			case "periodic":
-				scheduleInfo = event.schedule;
-				break;
-		}
-
-		const message = `[EVENT:${filename}:${event.type}:${scheduleInfo}] ${event.text}`;
+		const message = formatEventMessage(filename, event);
 
 		// Create synthetic event (mention-shaped, routed by channel id). ImmediateEvent
 		// has no runAsTask field; one-shot/periodic carry it through when set — the

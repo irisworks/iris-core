@@ -23,6 +23,10 @@
 - Every behavior-changing PR updates `iris-runtime/CHANGELOG.md` (under `[Unreleased]`) and the relevant `docs/` page in the same PR. The docs-guard CI workflow fails PRs that don't; `changelog-not-needed` / `docs-not-needed` labels are the maintainer escape hatches.
 - `docs/` is the documentation source of truth — it is rendered on the public website, so pages must stand alone (frontmatter title/description, no repo-internal jargon).
 
+## Dependencies
+- Every folder with its own `package.json` commits its `package-lock.json`, test harnesses included (for example `iris-runtime/test/workerd`). CI installs with `npm ci`, never `npm install --no-package-lock`, so a run only changes when someone changes the lock.
+- Pin the tool a test drives to an exact version in `package.json`. A new lockfile is a generated file: say so in the PR description instead of trying to split it.
+
 ## Repo Guidance
 - Implement new features and PR reviews in a **fresh git worktree** (`git worktree add ../<repo>-<branch> <branch>`), never directly in the live checkout — this VM's `/iris/repo` checkout is what `iris.service` runs from, and skills hot-reload from it, so uncommitted/intermediate edits there go live immediately.
 - Keep `CLAUDE.md` current as the latest repo-level guidance file. When workflows, conventions, or maintenance expectations change, update `CLAUDE.md` with them.

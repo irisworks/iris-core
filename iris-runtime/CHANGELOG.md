@@ -2,8 +2,21 @@
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-11
+
 ### Added
 
+- `@irisworks/iris-runtime` can be published to npm (`publishConfig`: public, with
+  provenance) by a new "Publish @irisworks/iris-runtime to npm" workflow. It only runs
+  when an `npm-vX.Y.Z` tag is pushed or when started by hand (a manual run
+  defaults to a dry run), never automatically. It checks the tag, that the
+  version matches `package.json`, that the commit is on `main`, that CI's build is
+  green on it, that the version is not already on npm, and the tests. See
+  `docs/RELEASING.md`.
+- CI loads every exposed `@irisworks/iris-runtime` subpath in workerd and calls a
+  function from each (`iris-runtime/test/workerd`, with its own lockfile).
+- `upgrade-iris` and the `bootstrap.sh` hint look only at `v*` tags, so the new
+  `npm-` tags are never reported as the installed version.
 - `set-secret request` walks an intake chain: a Slack "Enter secret" button
   that opens a private modal (needs Slack Interactivity enabled), then the web
   drop link — public via `IRIS_BASE_DOMAIN`, or through a temporary
@@ -30,18 +43,25 @@
 
 ### Changed
 
+- `@iris-core/runtime` now has an `exports` map: ten small pure helpers load
+  without Node-only dependencies (`/redact`, `/transport-types`,
+  `/channel-observers`, `/bash-classify`, `/telegram-format`,
+  `/telegram-claim-core`, `/event-format`, `/api-helpers`, `/context-helpers`,
+  `/session-model`) so another runtime, such as a Cloudflare Worker, can reuse
+  them. The package root is unchanged. To make that possible, the bash command
+  classifier, Telegram formatting and message types, the Telegram claim state
+  machine, event parsing and the `[EVENT:...]` message format, API caller and
+  identity helpers, `<dynamic_context>` stripping, and the session record and
+  merge moved into their own files. The old files re-export them, so existing
+  imports and behaviour are unchanged. Because `exports` closes the package to
+  unlisted paths, deep imports such as `@iris-core/runtime/dist/...` no longer
+  resolve; use the listed subpaths, the root, or `/package.json`. See
+  `docs/runtime-subpaths.md`. Three regexes CodeQL flagged as slow on long
+  input (the `rm -rf /` check and two code-fence patterns in Telegram
+  chunking) are now linear-time code with identical results.
 - The `set-secret` skill accepts a secret pasted in chat as a last resort, when
   no request route works or the user says chat is their only option. It stores
   the value from stdin, warns once, and never echoes it.
-
-### Fixed
-
-- Langfuse v4 (events-only mode): session, user, environment, release, trace
-  name and tags are now stamped on every observation, not only the root span,
-  so session cost/token totals and Session ID filters include the generations
-  and tool calls. The turn's message and reply are also sent as the root
-  observation's `input`/`output`, which v4 displays (#312).
-- A sub-agent's terminal `error` on the bridge stream now surfaces immediately instead of first polling the job log for up to 60s.
 
 ### Security
 
@@ -56,15 +76,27 @@
 
 ### Fixed
 
+- Langfuse v4 (events-only mode): session, user, environment, release, trace
+  name and tags are now stamped on every observation, not only the root span,
+  so session cost/token totals and Session ID filters include the generations
+  and tool calls. The turn's message and reply are also sent as the root
+  observation's `input`/`output`, which v4 displays (#312).
+- A sub-agent's terminal `error` on the bridge stream now surfaces immediately instead of first polling the job log for up to 60s.
 - In legacy env mode, `set-secret` and the secrets API now say the install is
   in env mode and how to migrate, instead of a generic failure.
 - Store mode: LLM provider keys now resolve from the store by the `models.json`
   `apiKey` name (e.g. `AZURE_FOUNDRY_KEY`), so providers whose id differs from
   their env var keep working after `iris-secret import-env` (#287).
 
-### Changed
+### UPGRADING
 
-- `set-secret` skill: Iris accepts a secret pasted into chat when the drop link is unavailable or chat is the user's only route. She still offers a drop link first and never asks for a paste; a pasted value is stored from stdin, never echoed, with a one-time warning that it is in the conversation history.
+- `@iris-core/runtime` now has an `exports` map. Deep imports such as
+  `@iris-core/runtime/dist/...` no longer resolve; use the root, the listed
+  subpaths, or `/package.json` (see `docs/runtime-subpaths.md`). Installs that
+  only run the `iris` service are unaffected; this matters to hosts that import
+  the package as a library.
+- Legacy env-mode installs: run `upgrade-iris` to list the secrets that would
+  move to the encrypted store, then `upgrade-iris --migrate-secrets` to move them.
 
 ## [1.13.1] - 2026-12-02
 

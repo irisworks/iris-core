@@ -30,9 +30,9 @@ jobs:
           echo "Changed files:"
           echo "$CHANGED"
 
-          code_changed=$(echo "$CHANGED" | grep -cE '^(iris-runtime/src/|skills/|scripts/|agents/|bootstrap\.sh|install\.sh)' || true)
+          code_changed=$(echo "$CHANGED" | grep -cE '^(iris-runtime/src/|iris-lite/(src|template)/|skills/|scripts/|agents/|bootstrap\.sh|install\.sh)' || true)
           docs_changed=$(echo "$CHANGED" | grep -cE '^(docs/|README\.md|CONSTITUTION\.md)' || true)
-          changelog_changed=$(echo "$CHANGED" | grep -cE '^iris-runtime/CHANGELOG\.md$' || true)
+          changelog_changed=$(echo "$CHANGED" | grep -cE '^(iris-runtime|iris-lite)/CHANGELOG\.md$' || true)
 
           if [ "$code_changed" -eq 0 ]; then
             echo "No behavior-relevant paths changed — guard passes."

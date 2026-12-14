@@ -1,5 +1,5 @@
 // ============================================================================
-// Package entry point — barrel for consumers importing @iris-core/runtime as
+// Package entry point — barrel for consumers importing @irisworks/iris-runtime as
 // a library (vs. running dist/main.js as the CLI). Exports the engine and the
 // transport type contracts a host would need to implement a new transport or
 // drive the engine directly.

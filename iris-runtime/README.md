@@ -1,4 +1,4 @@
-# @iris-core/runtime
+# @irisworks/iris-runtime
 
 The TypeScript engine behind [Iris](../README.md) — an always-on AI orchestrator
 that listens on Slack, Telegram, and a built-in web UI, executes tools (bash,

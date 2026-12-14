@@ -247,7 +247,7 @@ If `start` silently does nothing, rebuild first:
 iris-core/
 ├── install.sh            # curl-able one-command installer (clone + bootstrap)
 ├── bootstrap.sh          # interactive install / full rebuild
-├── iris-runtime/         # @iris-core/runtime — the TypeScript engine
+├── iris-runtime/         # @irisworks/iris-runtime — the TypeScript engine
 ├── skills/               # platform skills (hot-reloaded)
 ├── agents/               # sub-agent scaffolds
 ├── scripts/              # Firecracker VM lifecycle
