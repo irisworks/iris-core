@@ -15,6 +15,7 @@
 		"@earendil-works/pi-durable": "1.9.1",
 		"@earendil-works/pi-schema": "1.9.1",
 		"@earendil-works/pi-telemetry": "1.9.1",
+		"@irisworks/iris-runtime": "1.14.0",
 		"agents": "0.36.0"
 	},
 	"devDependencies": {
