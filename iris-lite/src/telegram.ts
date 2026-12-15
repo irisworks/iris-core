@@ -3,6 +3,7 @@ import { readCapped } from "./body";
 import type { Env } from "./env";
 import { errorResponse } from "./errors";
 import { secretMatches } from "./secret-matches";
+import { attachmentOf } from "./telegram-attachments";
 import { claimFromMessage, isClaimStart, TELEGRAM_OWNER_SETTING } from "./telegram-claim";
 
 export { TELEGRAM_OWNER_SETTING };
@@ -60,12 +61,19 @@ export async function telegramWebhook(request: Request, env: Env, id: string): P
 
 	const name = conversationName(message);
 	const text = (message.text ?? message.caption)?.trim();
-	// shortcut: a photo, voice note or file with no caption is ignored here; M2.8 stores attachments.
-	if (!name || !text || isClaimStart(text)) return ack();
+	const attachment = attachmentOf(message);
+	if (!name || isClaimStart(text) || (!text && !attachment)) return ack();
 
 	// Register the chat (a repeat call only freshens it), so it is listed and DELETE /sessions/:id can wipe it.
 	await workspace.createSession({ id: name, transport: "telegram", externalKey: `${message.chat.id}${message.message_thread_id === undefined ? "" : `:${message.message_thread_id}`}` });
 	// Pi stores the update once per `update_id`, so a Telegram retry is a no-op. A throw gives Telegram a 500, which retries.
+	// A file is downloaded by the conversation itself (M2.8), not here.
+	if (attachment) {
+		const input = { attachment, caption: text ?? "", replyTo: message.reply_to_message };
+		await env.IRIS_CHANNEL.getByName(name).receiveTelegramFile(input, String(update.update_id));
+		return ack();
+	}
+	if (!text) return ack();
 	await env.IRIS_CHANNEL.getByName(name).receiveTelegram(withReplyContext(text, message.reply_to_message), String(update.update_id));
 	return ack();
 }
