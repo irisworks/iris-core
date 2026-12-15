@@ -12,9 +12,10 @@ const SECRET = "test-webhook-header";
 const OWNER = { userId: 42, chatId: 42, username: "me" };
 
 /** A fake workspace and conversation objects, recording what the webhook hands over. */
-function setup(options: { owner?: unknown; secret?: string | undefined; failDelivery?: boolean } = {}) {
+function setup(options: { owner?: unknown; secret?: string | undefined; failDelivery?: boolean; approvalResponded?: boolean } = {}) {
 	const delivered: { name: string; text: string; operationId: string }[] = [];
 	const sessions: unknown[] = [];
+	const approvalResponses: { text: string; replyToMessageId?: number; operationId?: string }[] = [];
 	const owner = "owner" in options ? options.owner : OWNER;
 	const secret = "secret" in options ? options.secret : SECRET;
 	const env = {
@@ -28,6 +29,10 @@ function setup(options: { owner?: unknown; secret?: string | undefined; failDeli
 		},
 		IRIS_CHANNEL: {
 			getByName: (name: string) => ({
+				respondToApproval: async (text: string, replyToMessageId?: number, operationId?: string) => {
+					approvalResponses.push({ text, replyToMessageId, operationId });
+					return options.approvalResponded ?? false;
+				},
 				receiveTelegram: async (text: string, operationId: string) => {
 					if (options.failDelivery) throw new Error("object down");
 					delivered.push({ name, text, operationId });
@@ -37,7 +42,7 @@ function setup(options: { owner?: unknown; secret?: string | undefined; failDeli
 	} as unknown as Env;
 	const post = (update: unknown, headers: Record<string, string> = { "X-Telegram-Bot-Api-Secret-Token": SECRET }, body?: string) =>
 		worker.fetch(new Request("https://example.com/telegram/webhook", { method: "POST", body: body ?? JSON.stringify(update), headers }), env);
-	return { env, post, delivered, sessions };
+	return { env, post, delivered, sessions, approvalResponses };
 }
 
 const message = (extra: object = {}, chat: object = { id: 42, type: "private" }) => ({
@@ -112,6 +117,13 @@ describe("POST /telegram/webhook", () => {
 		await t.post({ ...message({ text: undefined, caption: "look at this", photo: [{ file_id: "f", width: 1, height: 1 }] }), update_id: 1002 });
 		expect(t.delivered[0].text).toBe('[Replying to @bot: "earlier"]\nhello');
 		expect(t.delivered[1].text).toBe("look at this");
+	});
+
+	it("routes an explicit approval response to the conversation instead of submitting it as a new prompt", async () => {
+		const t = setup({ approvalResponded: true });
+		expect((await t.post(message({ text: "yes", reply_to_message: { message_id: 8 } }))).status).toBe(200);
+		expect(t.approvalResponses).toEqual([{ text: "yes", replyToMessageId: 8, operationId: "1001" }]);
+		expect(t.delivered).toEqual([]);
 	});
 
 	it("acknowledges and ignores other update types and messages with nothing to say", async () => {

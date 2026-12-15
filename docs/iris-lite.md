@@ -142,6 +142,24 @@ claiming the bot and files come in later changes.
 - **For now** only the text (or a photo's caption) is used, and a reply to an earlier message
   carries that message along. Files and photos without a caption are ignored.
 
+## Command approvals
+
+When a bash tool is available, Iris Lite applies the shared command policy before it runs a
+command. Requests to read secret files or cloud metadata are denied. Destructive commands that
+match the confirmation rules pause until the owner responds in Telegram. The bot token must be
+configured so Iris can send the approval prompt. Prompts are sent only in the owner's private
+chat, not in groups:
+
+- Iris sends the full command and the reason to the conversation. Commands too long to display
+  are refused rather than shown incompletely.
+- Reply directly to the approval prompt with a standalone `yes` to approve or `no` to deny.
+  Other messages and unthreaded yes/no replies do not approve the command.
+- Only one command can wait for approval in a conversation. The request expires after 24 hours;
+  a timeout or denial leaves the command unexecuted.
+
+This pattern-based policy is an accidental-use guard, not a security boundary. Iris Lite does not
+currently provide a bash or sandbox tool, so this gate does not add shell access by itself.
+
 ## Tracing (Langfuse)
 
 Lite can send one Langfuse trace per turn, in the same shape as the self-hosted

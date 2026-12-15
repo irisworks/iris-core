@@ -82,6 +82,11 @@
   anyone but the owner, other update types and messages with no text or caption are ignored with a
   200, silently. The chat is registered as a session, so it is listed and can be deleted. Replies,
   claiming, and files and photos come in later changes.
+- Command approvals: the shared bash policy hard-denies secret-file and cloud-metadata requests
+  and parks confirmation-required commands for up to 24 hours. Telegram sends the owner the exact
+  command and reason in the owner's private chat; only a reply with standalone yes/approve or
+  no/deny releases it. One command can wait per conversation, and unsupported transports fail
+  closed. Iris Lite does not yet expose a bash or sandbox tool.
 
 ### Changed
 
