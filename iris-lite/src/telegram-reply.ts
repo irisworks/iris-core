@@ -39,6 +39,8 @@ export interface TelegramApiOptions {
 	token: string;
 	fetch?: typeof fetch;
 	sleep?: (ms: number) => Promise<void>;
+	/** Tries per call (default 5); 1 for a call not worth waiting for. */
+	attempts?: number;
 }
 
 /**
@@ -46,7 +48,7 @@ export interface TelegramApiOptions {
  * error is permanent. Never throws: a Telegram problem must not fail the agent run. Returns whether it was sent.
  */
 export async function callTelegram(options: TelegramApiOptions, method: string, body: Record<string, unknown>): Promise<boolean> {
-	const { token, fetch: doFetch = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = options;
+	const { token, fetch: doFetch = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), attempts = MAX_ATTEMPTS } = options;
 	for (let attempt = 1; ; attempt++) {
 		let wait = Math.min(BACKOFF_BASE_MS * 2 ** (attempt - 1), MAX_WAIT_MS);
 		let retryable = true;
@@ -59,18 +61,21 @@ export async function callTelegram(options: TelegramApiOptions, method: string, 
 			if (res.ok) return true;
 			const detail = await res.text().catch(() => "");
 			if (res.status === 429) {
-				const after = Number((JSON.parse(detail || "{}") as any)?.parameters?.retry_after);
-				if (Number.isFinite(after)) wait = Math.min(after * 1000, MAX_WAIT_MS);
+				let after: unknown;
+				try {
+					after = JSON.parse(detail)?.parameters?.retry_after;
+				} catch {} // not JSON (a proxy's error page): keep the backoff
+				if (typeof after === "number" && after > 0) wait = Math.min(after * 1000, MAX_WAIT_MS);
 			} else if (res.status < 500) {
 				retryable = false;
 			}
-			if (!retryable || attempt >= MAX_ATTEMPTS) {
+			if (!retryable || attempt >= attempts) {
 				// The URL holds the bot token: log the method, never the URL.
 				console.error(`telegram ${method} failed (${res.status}, try ${attempt})`, detail.slice(0, 300));
 				return false;
 			}
 		} catch (error) {
-			if (attempt >= MAX_ATTEMPTS) {
+			if (attempt >= attempts) {
 				console.error(`telegram ${method} failed after ${attempt} tries`, error instanceof Error ? error.message : error);
 				return false;
 			}
@@ -101,7 +106,7 @@ export class TelegramReplies {
 
 	/** Best effort: Telegram shows "typing…" for about 5 seconds. */
 	typing(): Promise<boolean> {
-		return callTelegram(this.api, "sendChatAction", { ...this.#to(), action: "typing" });
+		return callTelegram({ ...this.api, attempts: 1 }, "sendChatAction", { ...this.#to(), action: "typing" });
 	}
 
 	/** A short plain-text notice (command acknowledgements). */

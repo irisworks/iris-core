@@ -1,6 +1,7 @@
 import { Workspace } from "@cloudflare/computer";
 import { DurableObject } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { registerSecretValue } from "@irisworks/iris-runtime/redact";
 import { Harness, type ConversationView, type ConversationWatch } from "@earendil-works/pi-durable";
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
@@ -85,8 +86,8 @@ export class IrisChannel extends DurableObject<Env> {
 		// A command is answered here and never reaches the model. A retried update (same id) does not run it twice.
 		if (command) {
 			if (this.ctx.storage.kv.get<string>("tg_command") === operationId) return;
-			this.ctx.storage.kv.put("tg_command", operationId);
 			const session = this.harness.session();
+			const replies = this.#replies();
 			await runCommand(
 				command,
 				{
@@ -94,8 +95,9 @@ export class IrisChannel extends DurableObject<Env> {
 					stop: () => session.abort(),
 					compact: async () => (await this.harness.conversation("1")).compact(undefined, BACKGROUND_CONTEXT),
 				},
-				this.#replies()?.notice.bind(this.#replies()),
+				replies && ((text) => replies.notice(text)),
 			);
+			this.ctx.storage.kv.put("tg_command", operationId); // after it ran: a failed command is retried by Telegram
 			return;
 		}
 		// A message during a run joins it after the current tool round; otherwise it starts one.
@@ -107,6 +109,7 @@ export class IrisChannel extends DurableObject<Env> {
 		const target = chatTarget(this.ctx.id.name);
 		const token = this.env.TELEGRAM_BOT_TOKEN;
 		if (!target || !token || this.ctx.storage.kv.get<string>("transport") !== "telegram") return undefined;
+		registerSecretValue(token); // so a reply that echoes the token is masked
 		const kv = this.ctx.storage.kv;
 		return new TelegramReplies({ token }, target, { get: () => kv.get<number>("tg_delivered"), set: (id) => kv.put("tg_delivered", id) });
 	}

@@ -11,7 +11,7 @@
   gets nothing. `DELETE /telegram/claim` unclaims. `GET /setup/status` lists the version,
   model key, Telegram and secrets state.
 - Telegram replies (M2.7): the conversation sends its answer itself, as HTML in order-preserving chunks of
-  at most 4096 characters, with a typing indicator; known secrets are masked. Send errors 429/5xx retry with backoff.
+  at most 4096 characters, with a typing indicator; the bot token and secrets the agent used are masked. Send errors 429/5xx retry with backoff.
   Delivery is at-least-once (the last delivered answer is recorded). `/reset`, `/stop` and `/compact` are handled
   before the model, and a message during a run steers it.
 - `iris-lite/` skeleton: the `@irisworks/iris-lite` package, an empty Worker, the

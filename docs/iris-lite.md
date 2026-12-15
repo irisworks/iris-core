@@ -192,8 +192,8 @@ Files come in a later change.
   is stored once. If the conversation cannot be reached, the route answers 500 and Telegram
   sends the update again.
 - **Replies.** The answer is sent with the bot token (`TELEGRAM_BOT_TOKEN`) as formatted HTML, split into
-  several messages if it is long, in order. The chat shows "typing" while the agent works. Known
-  secrets are masked in every message sent. A send that fails with 429 or a server error is retried
+  several messages if it is long, in order. The chat shows "typing" while the agent works. The bot token and any secret
+  the agent has used are masked in every message sent. A send that fails with 429 or a server error is retried
   with a delay; any other error is logged and dropped. Delivery is at-least-once: after a crash an answer
   can arrive twice, but is not lost.
 - **Commands.** `/reset` starts a new conversation, `/stop` stops the running work and `/compact`

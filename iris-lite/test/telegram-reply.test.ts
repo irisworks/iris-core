@@ -82,6 +82,18 @@ describe("sending", () => {
 		expect(noSleep.mock.calls[0][0]).toBe(3000);
 	});
 
+	it("keeps the backoff when a 429 body is not JSON, and tries typing only once", async () => {
+		noSleep.mockClear();
+		const f = fakeFetch(new Response("<html>slow down</html>", { status: 429 }), json(200));
+		expect(await callTelegram(api(f), "sendMessage", {})).toBe(true);
+		expect(noSleep.mock.calls[0][0]).toBe(500);
+		const err = vi.spyOn(console, "error").mockImplementation(() => {});
+		const g = fakeFetch(json(500));
+		await new TelegramReplies(api(g), { chatId: 5 }, memoryStore()).typing();
+		expect(g.calls).toHaveLength(1);
+		err.mockRestore();
+	});
+
 	it("logs a permanent error and does not throw or retry", async () => {
 		const err = vi.spyOn(console, "error").mockImplementation(() => {});
 		const f = fakeFetch(json(400, { description: "chat not found" }));
@@ -183,10 +195,13 @@ describe("reply hook on a real Harness", () => {
 		await t.close();
 	});
 
-	it("starts a new context on reset", async () => {
-		const t = await open([fauxAssistantMessage("one")]);
+	it("starts a new context on reset, and answer ids keep growing so the delivery marker stays valid", async () => {
+		const t = await open([fauxAssistantMessage("one"), fauxAssistantMessage("two")]);
 		await (await t.root.submit({ type: "input", content: "hi" }, ctx)).wait(ctx);
 		await t.root.reset(undefined, ctx);
+		await (await t.root.submit({ type: "input", content: "again" }, ctx)).wait(ctx);
+		await vi.waitFor(() => expect(t.answers).toHaveLength(2));
+		expect(t.answers[1].id).toBeGreaterThan(t.answers[0].id);
 		await vi.waitFor(async () => expect((await t.root.entries({}, 100, undefined, ctx)).items.map((e) => e.kind)).toContain("pi.reset"));
 		await t.close();
 	});
