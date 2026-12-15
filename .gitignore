@@ -18,6 +18,9 @@ terraform.rc
 .env*
 secrets.json
 **/secrets/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
 
 # Local infra state (resource IDs, endpoints — not secrets but local only)
 .infra.local.json
