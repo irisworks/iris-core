@@ -166,7 +166,6 @@ Two ways to add an event:
 Telegram pushes each message to `POST /telegram/webhook`. Cloudflare starts the Worker for it,
 and an idle chat's conversation object sleeps until its next message, so the first message after
 a long quiet may take a moment longer. The conversation sends its own reply, so it still goes out after a restart.
-Files come in a later change.
 
 - **Only Telegram can post.** The route needs the `X-Telegram-Bot-Api-Secret-Token` header to match
   the webhook secret, stored as the encrypted secret `TELEGRAM-WEBHOOK-SECRET` (the setup call
@@ -256,18 +255,23 @@ A user secret (a GitHub token, an email key) is an encrypted row in
   masked (`[REDACTED-SECRET]`) before it enters the transcript. Redaction is best effort: a value
   the model transforms (base64, split across lines) is not caught, and a value shorter than 8
   characters is not tracked.
+- The conversation routes (`POST /message`, `GET /operations/:id`, `GET /history`, `GET /stream`) and
+  the Telegram reply mask the stored secret values too. The conversation reloads them from the
+  workspace each time it answers (the stream at most every 5 seconds), because the masking list is
+  empty again after the object wakes from hibernation. A secret split across two streamed
+  `thinking` frames is not caught.
 
 ## Status
 
-Skeleton stage: the package, its empty Worker, and the template end users
-will deploy from all exist, with CI running against them. The Worker now
-requires a bearer token (`Authorization: Bearer <IRIS_API_TOKEN>`) on every
-route except `GET /health`. Every response carries an `X-Iris-Request-Id`
-header (the one you send, if it is up to 64 letters, digits, `_` or `-`, or a
-generated one); an unexpected error returns a
-generic message with that id and the detail goes to the Worker's logs. No real
-conversation, storage, or model logic yet — that starts with the Durable Object
-work that follows.
+The Worker and its conversation and workspace objects work end to end: the sessions
+API, real models, encrypted secrets, memory and file tools, Langfuse tracing, a Telegram
+bot you can claim (with replies and files), secrets with `service_fetch`, and schedules. Every
+route except `GET /health` requires a bearer token (`Authorization: Bearer <IRIS_API_TOKEN>`),
+except the Telegram webhook, which checks its own secret header. Every response carries an
+`X-Iris-Request-Id` header (the one you send, if it is up to 64 letters, digits, `_` or `-`, or a
+generated one); an unexpected error returns a generic message with that id and the detail goes
+to the Worker's logs. Still to come: the install and release work, skills and MCP, and the
+control-plane routes.
 
 The template is not deployable yet: it depends on `@irisworks/iris-lite`,
 which is not published to npm, and the package itself is marked private
