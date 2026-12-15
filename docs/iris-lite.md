@@ -199,8 +199,12 @@ Files come in a later change.
 - **Commands.** `/reset` starts a new conversation, `/stop` stops the running work and `/compact`
   summarises the history. The model never sees them. A message sent while the agent is working joins
   that work after its current tool step.
-- **For now** only the text (or a photo's caption) is used, and a reply to an earlier message
-  carries that message along. Files and photos without a caption are ignored.
+- **Files.** A document, photo (the largest size), voice note, audio or video is downloaded by the
+  conversation itself and saved under `/workspace/attachments`, with the same names and size limits
+  as `POST /sessions/:id/attachments`. The agent gets a line with the file's name, type, size and
+  path, then the caption. Voice notes are saved as files. Telegram only lets bots download files up to
+  20 MB, so a larger file (or one over the workspace limits, or that fails to download) gets a short
+  reply in the chat and nothing is sent to the agent. This needs `TELEGRAM_BOT_TOKEN`.
 
 ## Tracing (Langfuse)
 

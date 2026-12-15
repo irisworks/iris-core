@@ -136,6 +136,11 @@
   `service_fetch` tool that calls a bundled service (`github`, `resend`, ...) with its stored
   credential injected, only at that service's own upstream. Injected values are registered with
   core's `redactKnownSecrets` and masked in every tool result as `[REDACTED-SECRET]`.
+- Telegram attachments (M2.8): a document, photo (largest size), voice note, audio or video from
+  the owner is downloaded by the conversation's own object (`getFile`, then the file URL) and stored
+  under `/workspace/attachments` with the same names and caps as uploads. The agent is told the
+  file's name, type, size and path, plus the caption. A file over Telegram's 20 MB bot limit, over
+  a workspace cap, or that fails to download gets a short reply in the chat instead.
 
 ### Changed
 
