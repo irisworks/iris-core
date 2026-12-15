@@ -51,8 +51,15 @@ export class IrisChannel extends DurableObject<Env> {
 
 	readonly #iris: IrisExtensionOptions = {
 		fileTools: fileTools(this.#workspace),
-		onTurn: this.#langfuse && ((messages) => {
-			const trace = traceTurn(this.#langfuse!, messages, {
+		// Always touches the registry so the session list stays fresh; also traces to Langfuse when configured.
+		// Fire-and-forget: a registry hiccup must not stop the turn from answering.
+		onTurn: (messages) => {
+			const touched = this.env.IRIS_WORKSPACE.getByName("workspace")
+				.touchSession(this.ctx.id.name ?? this.ctx.id.toString())
+				.catch((error) => console.error("touchSession failed", error));
+			this.ctx.waitUntil(touched);
+			if (!this.#langfuse) return;
+			const trace = traceTurn(this.#langfuse, messages, {
 				sessionId: this.ctx.id.name ?? this.ctx.id.toString(),
 				transportId: this.ctx.storage.kv.get<string>("transport") ?? "api",
 				userId: this.#userId(),
@@ -61,7 +68,7 @@ export class IrisChannel extends DurableObject<Env> {
 			const sent = trace.flush(); // never rejects
 			this.ctx.waitUntil(sent);
 			return sent;
-		}),
+		},
 		memory: {
 			read: async (scope: MemoryScope) => {
 				if (scope === "chat") {

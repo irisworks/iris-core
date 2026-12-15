@@ -73,6 +73,12 @@ look up and update them without reading each conversation's own object.
   registry row. A delete that is interrupted partway (a crash, a redeploy)
   leaves the row marked `deleting`; the next time anyone lists sessions, it
   is finished automatically before the page is returned.
+- `POST /sessions/:id/message` (`{ text }`) sends a message. `X-Iris-Request-Id`
+  is the idempotency key, so retrying the same request never runs the turn
+  twice. By default it waits for the answer and answers `504` if that takes
+  too long - the turn keeps running regardless, so a timed-out wait doesn't
+  mean a lost answer. Every answered turn updates the session's place in the
+  list, whether or not Langfuse tracing is on.
 
 ## Tracing (Langfuse)
 
