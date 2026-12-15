@@ -1,0 +1,127 @@
+import { createAI } from "agents/models/pi-ai";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import {
+	createModels,
+	createProvider,
+	fauxAssistantMessage,
+	fauxProvider,
+	type FauxResponseFactory,
+	type MutableModels,
+	type Model,
+	type Provider,
+} from "@earendil-works/pi-ai";
+import type { PiModel } from "agents/harness/pi";
+import type { Env } from "./env";
+import { stubModels } from "./stub-model";
+
+/** Which key source is answering a request - for M2.6's later `/setup/status`. */
+export type ModelSource = "env" | "api" | "missing";
+
+/** Settings/secret override from `PUT /config/model`, already read and decrypted. */
+export interface ModelOverride {
+	provider?: string;
+	model?: string;
+	apiKey?: string;
+}
+
+const DEFAULT_MODEL: Record<string, string> = {
+	anthropic: "claude-sonnet-5-5",
+	openai: "gpt-5",
+	"workers-ai": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+};
+
+/** A provider every request fails against, with a clear reason - never a throw at construction time. */
+function modelKeyMissing(label: string): { models: MutableModels; model: PiModel } {
+	const faux = fauxProvider();
+	const answer: FauxResponseFactory = () => {
+		faux.appendResponses([answer]);
+		return fauxAssistantMessage("", {
+			stopReason: "error",
+			errorMessage: `model_key_missing: set IRIS_MODEL_API_KEY, or PUT /config/model, for ${label}`,
+		});
+	};
+	faux.setResponses([answer]);
+	const models = createModels();
+	models.setProvider(faux.provider);
+	const m = faux.getModel();
+	return { models, model: { provider: m.provider, id: m.id } };
+}
+
+// No stored credential to resolve - the key is injected per-call as a header instead (see
+// gatewayProvider below), so this just reports "configured" without doing anything.
+const NO_OP_AUTH = {
+	apiKey: {
+		name: "Iris Lite (key injected per-call)",
+		resolve: async () => ({ auth: {} }),
+	},
+};
+
+/**
+ * Wraps a single catalog model so Models.getModel(id, provider) finds it, while every
+ * actual request goes through createAI's own stream/streamSimple - the gateway lane,
+ * with the caller's key attached as a request header (see docs/plans/iris-lite-m1.9-plan.md,
+ * "How BYOK actually gets sent" - this is the one documented mechanism for a raw key with
+ * no stored credential, and it is unverified against a live account).
+ */
+function gatewayProvider(id: string, model: Model<string>, ai: ReturnType<typeof createAI>, headers: Record<string, string>): Provider {
+	return createProvider({
+		id,
+		auth: NO_OP_AUTH,
+		models: [model],
+		api: {
+			stream: (m, context, options) => ai.stream(m, context, { ...options, headers: { ...headers, ...options?.headers } }),
+			streamSimple: (m, context, options) => ai.streamSimple(m, context, { ...options, headers: { ...headers, ...options?.headers } }),
+		},
+	});
+}
+
+function anthropicAuthHeaders(apiKey: string): Record<string, string> {
+	return { "x-api-key": apiKey, "anthropic-version": "2023-06-01" };
+}
+
+function openaiAuthHeaders(apiKey: string): Record<string, string> {
+	return { Authorization: `Bearer ${apiKey}` };
+}
+
+/**
+ * Resolves the model IrisChannel's harness uses. Three real providers
+ * (anthropic default, openai, workers-ai) plus an undocumented "stub" value
+ * that keeps the scripted model reachable for every existing test - see
+ * docs/plans/iris-lite-m1.9-plan.md, "The stub's escape hatch".
+ */
+export function liveModels(env: Env, override?: ModelOverride): { models: MutableModels; model: PiModel; source: ModelSource } {
+	const provider = override?.provider ?? env.IRIS_MODEL_PROVIDER ?? "anthropic";
+
+	if (provider === "stub") {
+		return { ...stubModels(), source: "missing" };
+	}
+
+	const modelId = override?.model ?? env.IRIS_MODEL ?? DEFAULT_MODEL[provider];
+
+	if (provider === "workers-ai") {
+		const ai = createAI({ binding: env.AI });
+		const cf = ai(modelId);
+		const models = createModels();
+		models.setProvider(ai.provider);
+		return { models, model: { provider: cf.provider, id: cf.id }, source: "env" };
+	}
+
+	if (provider !== "anthropic" && provider !== "openai") {
+		return { ...modelKeyMissing(`unknown provider "${provider}"`), source: "missing" };
+	}
+
+	const apiKey = override?.apiKey ?? env.IRIS_MODEL_API_KEY;
+	const source: ModelSource = override?.apiKey ? "api" : env.IRIS_MODEL_API_KEY ? "env" : "missing";
+	if (!apiKey) return { ...modelKeyMissing(provider), source: "missing" };
+
+	const catalog = provider === "anthropic" ? anthropicProvider() : openaiProvider();
+	const catalogModel = catalog.getModels().find((m) => m.id === modelId);
+	if (!catalogModel) return { ...modelKeyMissing(`unknown model "${modelId}" for ${provider}`), source: "missing" };
+
+	const ai = createAI({ binding: env.AI });
+	const headers = provider === "anthropic" ? anthropicAuthHeaders(apiKey) : openaiAuthHeaders(apiKey);
+	const models = createModels();
+	models.setProvider(gatewayProvider(provider, catalogModel, ai, headers));
+	return { models, model: { provider, id: catalogModel.id }, source };
+}

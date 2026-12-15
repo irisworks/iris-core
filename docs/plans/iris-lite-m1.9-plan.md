@@ -90,6 +90,22 @@ credential-store/login machinery (which Iris Lite has no use for - there is
 no interactive login, just an env var or an encrypted secret value already
 resolved to a plain string).
 
+This is more than a documentation-only claim: `test/live-models.test.ts`
+provides a fake `Ai` binding (`env.AI`) whose `fetch` method captures its
+arguments, and asserts the real outgoing request to Cloudflare's
+provider-native gateway path genuinely carries `x-api-key`/`anthropic-version`
+(Anthropic) or `Authorization: Bearer ...` (OpenAI) with the configured key -
+traced through `createAI`'s own compiled source
+(`gateway-providers-*.js`'s `native()` handler calls
+`binding.fetch(".../ai-gateway/gateways/{id}/{provider}/{endpoint}", { headers: { ...request.headers, ... } })`,
+confirming the per-call `headers` option really does reach that call). So the
+mechanism on Iris Lite's side is proven correct, not just typed-and-hoped.
+What remains genuinely unverified is only what happens on the *other* side of
+that `binding.fetch` call once AI Gateway receives it - whether it forwards
+those headers through to the real Anthropic/OpenAI endpoint as-is, or does
+something else with them (strips them, requires a pre-stored `byokAlias` key
+instead, etc.) - which needs a live gateway to observe.
+
 So: `anthropicProvider()`/`openaiProvider()` (from
 `@earendil-works/pi-ai/providers/anthropic` and `/providers/openai` - not
 re-exported from the package's top-level index, only as these subpaths) give
