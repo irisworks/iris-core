@@ -5,6 +5,8 @@ import { applyWrite, GLOBAL_MEMORY_SEED, type MemoryWriteMode } from "./memory";
 import { deleteSession as runDeleteSession, finishStaleDeletes, type SessionDeleter } from "./session-delete";
 import { SessionRegistry, type SessionRow, type SessionStatus, type SessionTransport } from "./session-registry";
 import { SecretStore, type SetSecretOptions } from "./secret-store";
+import { Schedules, type ScheduleRow } from "./schedules";
+import type { IrisEvent } from "@irisworks/iris-runtime/event-format";
 
 /**
  * A session row, for the RPC boundary: metadata/integrations as JSON text,
@@ -33,18 +35,26 @@ function toWire(row: SessionRow): SessionWire {
 /**
  * Exactly one per app, addressed as `env.IRIS_WORKSPACE.getByName("workspace")`.
  * RPC surface so far: settings, the global and user memory layers, the
- * session registry, and secrets. Schedules fill in the rest.
+ * session registry, secrets, and schedules (with the one alarm).
  */
 export class IrisWorkspace extends DurableObject<Env> {
 	readonly #sessions: SessionRegistry;
+	readonly #schedules: Schedules;
 	readonly #deleter: SessionDeleter = {
 		wipeConversation: (id) => this.env.IRIS_CHANNEL.getByName(id).deleteConversation(),
-		cancelSchedules: () => {}, // M2.10 fills this in.
+		// A deleted conversation's events must not revive it. The alarm may now be stale; it fires, finds nothing due and re-arms.
+		cancelSchedules: (id) => {
+			this.#schedules.cancelChannel(id);
+			void this.#arm();
+		},
 	};
 	readonly #secrets: SecretStore;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
+		this.#schedules = new Schedules(ctx.storage.sql);
+		// After a restart the alarm may be gone or stale (a failed delivery left an event due): set it again.
+		ctx.blockConcurrencyWhile(() => this.#arm());
 		ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
 		ctx.storage.sql.exec(
 			"CREATE TABLE IF NOT EXISTS memory (scope TEXT NOT NULL, owner TEXT NOT NULL, content TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (scope, owner))",
@@ -139,6 +149,44 @@ export class IrisWorkspace extends DurableObject<Env> {
 			result.content,
 			Date.now(),
 		);
+	}
+
+	/** Adds an event (see `Schedules.create`) and points the alarm at the earliest one. */
+	async createSchedule(event: IrisEvent, options: { minIntervalMs?: number } = {}): Promise<{ id: string } | { error: string }> {
+		const result = this.#schedules.create(event, Date.now(), options.minIntervalMs);
+		await this.#arm();
+		return result;
+	}
+
+	listSchedules(channelId?: string): ScheduleRow[] {
+		return this.#schedules.list(channelId);
+	}
+
+	async cancelSchedule(id: string, channelId?: string): Promise<boolean> {
+		const found = this.#schedules.cancel(id, channelId);
+		await this.#arm();
+		return found;
+	}
+
+	/** Called when a conversation is deleted, so its events cannot revive it. */
+	async cancelChannelSchedules(channelId: string): Promise<number> {
+		const count = this.#schedules.cancelChannel(channelId);
+		await this.#arm();
+		return count;
+	}
+
+	/** The one alarm: fires every due event, then points itself at the next (a failed one waits out its retry delay). */
+	async alarm(): Promise<void> {
+		await this.#schedules.fireDue(Date.now(), (channelId, text, operationId) =>
+			this.env.IRIS_CHANNEL.getByName(channelId).deliverEvent(text, operationId),
+		);
+		await this.#arm();
+	}
+
+	async #arm(): Promise<void> {
+		const next = this.#schedules.nextAlarm();
+		if (next === undefined) await this.ctx.storage.deleteAlarm();
+		else await this.ctx.storage.setAlarm(next);
 	}
 }
 

@@ -6,6 +6,9 @@ import { Lifecycle } from "agents/lifecycle";
 import type { Env } from "./env";
 import { fileTools, storeAttachment } from "./files";
 import { LangfuseClient, langfuseConfig } from "./langfuse";
+
+// The agent cannot schedule something that repeats more often than this; the API (POST /event) has no such limit.
+const MIN_AGENT_INTERVAL_MS = 5 * 60_000;
 import type { IrisExtensionOptions } from "./iris-extension";
 import { applyWrite, memoryUserId, type MemoryScope } from "./memory";
 import { traceTurn } from "./turn-trace";
@@ -33,6 +36,24 @@ export class IrisChannel extends DurableObject<Env> {
 	// The conversation's files, in this object's own SQLite, so deleting the object deletes them.
 	readonly #workspace = new Workspace({ storage: this.ctx.storage });
 
+	/**
+	 * A scheduled event arrives as a message. `operationId` is the same on a retried alarm, so Pi stores it once;
+	 * "keep" lets a user's stop leave the event queued instead of dropping it (nothing can send it again).
+	 */
+	async deliverEvent(text: string, operationId: string): Promise<void> {
+		await this.harness.submit(text, { operationId, onAbort: "keep" });
+	}
+
+	/**
+	 * A Telegram message from the claimed owner. `operationId` is Telegram's `update_id`: Pi stores an operation
+	 * once, so Telegram sending the same update again changes nothing. Marks the conversation as Telegram, which
+	 * picks its prompt profile and its user memory layer (the owner's).
+	 */
+	async receiveTelegram(text: string, operationId: string): Promise<void> {
+		this.ctx.storage.kv.put("transport", "telegram");
+		await this.harness.submit(text, { operationId });
+	}
+
 	/** Stores an uploaded file in the workspace (same caps as the file tools); used by the attachments route (and Telegram attachments, M2.8). */
 	saveAttachment(name: string, bytes: Uint8Array) {
 		return storeAttachment(this.#workspace, name, bytes);
@@ -43,6 +64,16 @@ export class IrisChannel extends DurableObject<Env> {
 		return memoryUserId(this.ctx.storage.kv.get<string>("transport"), this.ctx.storage.kv.get<string>("userId"));
 	}
 
+	// The schedule tool's view of the workspace object: this conversation's events only.
+	#schedulesFor(channelId: string): NonNullable<IrisExtensionOptions["schedules"]> {
+		const workspace = () => this.env.IRIS_WORKSPACE.getByName("workspace");
+		return {
+			create: (event) => workspace().createSchedule({ ...event, channelId }, { minIntervalMs: MIN_AGENT_INTERVAL_MS }),
+			list: () => workspace().listSchedules(channelId),
+			cancel: (id) => workspace().cancelSchedule(id, channelId),
+		};
+	}
+
 	// Tracing is off unless the Langfuse keys are set.
 	readonly #langfuse = (() => {
 		const config = langfuseConfig(this.env);
@@ -50,6 +81,7 @@ export class IrisChannel extends DurableObject<Env> {
 	})();
 
 	readonly #iris: IrisExtensionOptions = {
+		schedules: this.ctx.id.name ? this.#schedulesFor(this.ctx.id.name) : undefined,
 		fileTools: fileTools(this.#workspace),
 		// Always touches the registry so the session list stays fresh; also traces to Langfuse when configured.
 		// Fire-and-forget: a registry hiccup must not stop the turn from answering.
