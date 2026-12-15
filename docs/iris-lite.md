@@ -119,6 +119,29 @@ Two ways to add an event:
   no minimum interval on this route, and it does not check that the conversation exists:
   an event for an unknown `channelId` starts a new, empty conversation when it fires.
 
+## Telegram
+
+Telegram pushes each message to `POST /telegram/webhook`. Cloudflare starts the Worker for it,
+and an idle chat's conversation object sleeps until its next message, so the first message after
+a long quiet may take a moment longer. This page covers receiving messages; sending the reply,
+claiming the bot and files come in later changes.
+
+- **Only Telegram can post.** The route needs the `X-Telegram-Bot-Api-Secret-Token` header to match
+  the webhook secret, stored as the encrypted secret `TELEGRAM-WEBHOOK-SECRET` (the setup call
+  that registers the webhook sets it). With no secret stored, every request is rejected.
+- **Only the owner is answered.** The owner is the `telegram_owner` setting
+  (`{ "userId": 123, "chatId": 123 }`), and a message counts when it is from that user, in a private
+  chat, a group or a topic. Anyone else, and every chat before the bot is claimed, gets no answer
+  and no reply: the route still returns 200, so Telegram does not send it again.
+- **One conversation per chat.** A private chat is `tg-<chatId>`, a group or supergroup with a
+  negative id is `tg-n<number>`, and each forum topic adds `-<topic>`. It is registered as a
+  session, so it appears in `GET /sessions` and `DELETE /sessions/:id` removes it.
+- **Retries are safe.** Telegram's `update_id` is the operation id, so the same update sent twice
+  is stored once. If the conversation cannot be reached, the route answers 500 and Telegram
+  sends the update again.
+- **For now** only the text (or a photo's caption) is used, and a reply to an earlier message
+  carries that message along. Files and photos without a caption are ignored.
+
 ## Tracing (Langfuse)
 
 Lite can send one Langfuse trace per turn, in the same shape as the self-hosted

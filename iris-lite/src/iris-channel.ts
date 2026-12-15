@@ -42,6 +42,16 @@ export class IrisChannel extends DurableObject<Env> {
 		await this.harness.submit(text, { operationId, onAbort: "keep" });
 	}
 
+	/**
+	 * A Telegram message from the claimed owner. `operationId` is Telegram's `update_id`: Pi stores an operation
+	 * once, so Telegram sending the same update again changes nothing. Marks the conversation as Telegram, which
+	 * picks its prompt profile and its user memory layer (the owner's).
+	 */
+	async receiveTelegram(text: string, operationId: string): Promise<void> {
+		this.ctx.storage.kv.put("transport", "telegram");
+		await this.harness.submit(text, { operationId });
+	}
+
 	/** Stores an uploaded file in the workspace (same caps as the file tools); used by the attachments route (and Telegram attachments, M2.8). */
 	saveAttachment(name: string, bytes: Uint8Array) {
 		return storeAttachment(this.#workspace, name, bytes);
