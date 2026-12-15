@@ -4,7 +4,7 @@ import { redactKnownSecrets } from "@irisworks/iris-runtime/redact";
 import { fetchWithService, SERVICES, type SecretReader } from "./service-fetch";
 
 export interface SecretListing {
-	list(): Promise<{ name: string; proxyOnly: boolean; agentReadable: boolean }[]>;
+	list(): Promise<{ name: string; proxyOnly: boolean; agentReadable: boolean; decryptable: boolean }[]>;
 }
 
 const MAX_BODY_CHARS = 20_000;
@@ -31,7 +31,7 @@ export function secretsTool(secrets: SecretListing) {
 		parameters: obj({}),
 		execute: async () => {
 			const stored = await secrets.list();
-			const names = new Set(stored.map((s) => s.name));
+			const names = new Set(stored.filter((s) => s.decryptable).map((s) => s.name));
 			return text(
 				[
 					...(stored.length ? stored.map((s) => `${s.name} | proxyOnly: ${s.proxyOnly} | agentReadable: ${s.agentReadable}`) : ["No secrets are stored."]),
@@ -57,7 +57,8 @@ export function serviceFetchTool(secrets: SecretReader) {
 				throw new Error("headers must be a JSON object, e.g. {\"content-type\": \"application/json\"}");
 			}
 			const response = await fetchWithService(secrets, service, path, { method: method ?? "GET", headers: parsed, body });
-			const out = (await response.text()).slice(0, MAX_BODY_CHARS);
+			// Masked before the cut: a value split by the cut would no longer match.
+			const out = redactKnownSecrets(await response.text()).slice(0, MAX_BODY_CHARS);
 			return text(`${response.status} ${response.statusText}\n${out}`);
 		},
 	});

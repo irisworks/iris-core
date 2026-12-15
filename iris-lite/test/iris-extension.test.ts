@@ -318,7 +318,7 @@ describe("iris extension", () => {
 		const store = async () => {
 			const s = new SecretStore(fakeSqlStorage(), Buffer.alloc(32, 7).toString("base64"));
 			await s.set("GITHUB-TOKEN", TOKEN, { proxyOnly: true, agentReadable: false });
-			return { list: async () => (await s.list()).map(({ name, proxyOnly, agentReadable }) => ({ name, proxyOnly, agentReadable })), get: (n: string) => s.get(n) };
+			return { list: async () => await s.list(), get: (n: string) => s.get(n) };
 		};
 		const everything = async (t: Awaited<ReturnType<typeof open>>) => [...(await t.toolResults()), ...(await t.systemTexts())].join("\n");
 

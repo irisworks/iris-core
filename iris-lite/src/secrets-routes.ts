@@ -36,13 +36,13 @@ async function getSecret(env: Env, id: string, name: string): Promise<Response> 
 async function putSecret(request: Request, env: Env, id: string, name: string): Promise<Response> {
 	const bytes = await readCapped(request, MAX_SECRET_BODY_BYTES);
 	if (!bytes) return errorResponse(413, "too_large", "secret body is too large", id);
-	let body: { value?: unknown; proxyOnly?: unknown; agentReadable?: unknown };
+	let body: null | { value?: unknown; proxyOnly?: unknown; agentReadable?: unknown };
 	try {
 		body = JSON.parse(new TextDecoder().decode(bytes));
 	} catch {
 		return errorResponse(400, "bad_request", "invalid JSON body", id);
 	}
-	if (typeof body.value !== "string" || !body.value) return errorResponse(400, "bad_request", "value must be a non-empty string", id);
+	if (typeof body !== "object" || body === null || typeof body.value !== "string" || !body.value) return errorResponse(400, "bad_request", "value must be a non-empty string", id);
 	for (const flag of [body.proxyOnly, body.agentReadable]) {
 		if (flag !== undefined && typeof flag !== "boolean") return errorResponse(400, "bad_request", "proxyOnly and agentReadable must be booleans", id);
 	}

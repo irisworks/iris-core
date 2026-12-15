@@ -48,6 +48,7 @@ describe("/secrets", () => {
 		expect((await call("PUT", "/secrets/A", { value: "" })).status).toBe(400);
 		expect((await call("PUT", "/secrets/A", { value: "x", proxyOnly: "yes" })).status).toBe(400);
 		expect((await call("PUT", "/secrets/A", "not an object")).status).toBe(400);
+		expect((await call("PUT", "/secrets/A", null)).status).toBe(400);
 		expect((await call("GET", "/secrets/A")).status).toBe(404);
 		await store.set("A", "value-value");
 		expect((await call("DELETE", "/secrets/A")).status).toBe(200);

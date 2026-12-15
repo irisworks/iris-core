@@ -222,7 +222,7 @@ A user secret (a GitHub token, an email key) is an encrypted row in
 - Entry is only through the authenticated API (bearer token) - there is no
   drop-link page, since there is no web UI:
   - `PUT /secrets/:name` with `{ "value": "...", "proxyOnly": true, "agentReadable": false }`
-    (the flags are optional; `proxyOnly` implies not `agentReadable`). `DELETE /secrets/:name` removes it.
+    (the flags are optional; `proxyOnly` implies not `agentReadable`; a PUT replaces the whole row, flags included, so repeat them when rotating a value). `DELETE /secrets/:name` removes it.
   - `GET /secrets` lists names and flags; `GET /secrets/:name` returns the same plus `value`
     only for a row that is `agentReadable` and not `proxyOnly`.
 - **The agent never sees a value.** Its `secrets` tool lists names and flags. Its `service_fetch`
