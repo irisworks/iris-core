@@ -75,6 +75,17 @@ describe("PUT /config/model", () => {
 		}
 	});
 
+	it("rejects non-string keys and models before changing any stored configuration", async () => {
+		await put({ provider: "anthropic", model: "claude-sonnet-5-5", apiKey: "existing-key" });
+
+		expect((await put({ provider: "openai", apiKey: 123 })).status).toBe(400);
+		expect((await put({ provider: "openai", model: { id: "gpt-5" } })).status).toBe(400);
+
+		expect(workspace.getSetting("model_provider")).toBe("anthropic");
+		expect(workspace.getSetting("model")).toBe("claude-sonnet-5-5");
+		expect(await workspace.getSecret("model-api-key")).toBe("existing-key");
+	});
+
 	it("accepts HTTPS custom OpenAI-compatible endpoints", async () => {
 		const response = await put({ provider: "custom", baseUrl: "https://models.example.com/v1" });
 		expect(response.status).toBe(200);

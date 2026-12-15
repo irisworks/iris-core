@@ -26,6 +26,12 @@ export async function configModel(request: Request, env: Env, id: string): Promi
 	if (body.provider !== undefined && !REAL_PROVIDERS.has(body.provider)) {
 		return errorResponse(400, "bad_request", `provider must be one of ${[...REAL_PROVIDERS].join(", ")}`, id);
 	}
+	if (body.apiKey !== undefined && typeof body.apiKey !== "string") {
+		return errorResponse(400, "bad_request", "apiKey must be a string", id);
+	}
+	if (body.model !== undefined && typeof body.model !== "string") {
+		return errorResponse(400, "bad_request", "model must be a string", id);
+	}
 	if (body.baseUrl !== undefined && typeof body.baseUrl !== "string") {
 		return errorResponse(400, "bad_request", "baseUrl must be a string", id);
 	}

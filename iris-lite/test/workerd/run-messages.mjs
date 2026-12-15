@@ -194,6 +194,18 @@ try {
 	clean("GET /history", JSON.stringify(await (await mf.dispatchFetch(...req(`/sessions/${leakId}/history`))).json()));
 
 	console.log("ok: a stored secret the model echoes is masked in /message, /operations, /history and /stream");
+
+	// A persisted model change reaches an already-open channel on its next turn.
+	const modelConfig = await mf.dispatchFetch(...req("/config/model", { ...json({ provider: "anthropic" }), method: "PUT" }));
+	assert.equal(modelConfig.status, 200);
+	assert.equal((await modelConfig.json()).source, "missing");
+	const changedModel = await mf.dispatchFetch(...req(`/sessions/${id}/message`, json({ text: "use the configured model" })));
+	assert.equal(changedModel.status, 200);
+	const changedModelBody = await changedModel.json();
+	assert.equal(changedModelBody.status, "unanswered");
+	assert.equal(changedModelBody.reason, "model_error");
+
+	console.log("ok: a model override is applied to an existing channel before its next turn");
 } finally {
 	await mf.dispose();
 }

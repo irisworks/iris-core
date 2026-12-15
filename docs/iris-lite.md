@@ -111,7 +111,9 @@ Bring your own key is the default; Workers AI is the no-key-needed option.
   without a redeploy: `provider`/`model`/`baseUrl` land in plain settings; the key goes
   through the encrypted secrets store as `model-api-key` - never the plain
   table. The response reports which key source is active (`env`, `api` or
-  `missing`), for later use by `/setup/status`.
+  `missing`), for later use by `/setup/status`. The updated model is applied
+  before the next turn, including in sessions already open; a running turn is
+  not interrupted.
 - Azure AI Foundry (`azure-foundry`) and custom OpenAI-compatible endpoints
   (`custom`) use the direct lane, not Cloudflare AI Gateway. Configure these
   with `IRIS_MODEL_BASE_URL` or `PUT /config/model`'s `baseUrl`; Foundry URLs
