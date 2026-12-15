@@ -5,6 +5,10 @@ import { DEFAULT_MESSAGE_TIMEOUT_MS } from "./messages";
 export const MESSAGE_PATH = /^\/sessions\/([\w-]{1,128})\/message$/;
 export const OPERATION_PATH = /^\/sessions\/([\w-]{1,128})\/operations\/([\w-]{1,128})$/;
 export const STREAM_PATH = /^\/sessions\/([\w-]{1,128})\/stream$/;
+export const HISTORY_PATH = /^\/sessions\/([\w-]{1,128})\/history$/;
+export const STOP_PATH = /^\/sessions\/([\w-]{1,128})\/stop$/;
+export const RESET_PATH = /^\/sessions\/([\w-]{1,128})\/reset$/;
+export const INJECT_TURN_PATH = /^\/sessions\/([\w-]{1,128})\/inject-turn$/;
 
 /**
  * POST /sessions/:id/message. `operationId` is `requestId` (the caller's
@@ -59,4 +63,50 @@ export async function streamSession(request: Request, env: Env, requestId: strin
 	return new Response(body, {
 		headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" },
 	});
+}
+
+/**
+ * GET /sessions/:id/history - messages() mapped to core's log.jsonl shape
+ * (see messages.ts's toHistory(), which runs inside IrisChannel itself -
+ * returning the raw pi entries across the RPC boundary hits TypeScript's
+ * type-instantiation depth limit on pi-ai's Message union).
+ */
+export async function getHistory(request: Request, env: Env, requestId: string, sessionId: string): Promise<Response> {
+	if (request.method !== "GET") return errorResponse(405, "method_not_allowed", "use GET", requestId);
+	const history = await env.IRIS_CHANNEL.getByName(sessionId).getHistory();
+	return Response.json({ history });
+}
+
+/** POST /sessions/:id/stop - Pi abort(). */
+export async function stopSession(request: Request, env: Env, requestId: string, sessionId: string): Promise<Response> {
+	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST", requestId);
+	const wasRunning = await env.IRIS_CHANNEL.getByName(sessionId).stopConversation();
+	return Response.json({ status: "ok", wasRunning });
+}
+
+/** POST /sessions/:id/reset - Pi reset(); no handoff note by default, matching the plan. */
+export async function resetSession(request: Request, env: Env, requestId: string, sessionId: string): Promise<Response> {
+	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST", requestId);
+	await env.IRIS_CHANNEL.getByName(sessionId).resetConversation();
+	return Response.json({ status: "ok" });
+}
+
+/**
+ * POST /sessions/:id/inject-turn - a flagged simplification, see the plan
+ * doc: submits the note as a real (fast) turn under its own entry kind,
+ * rather than core's silent file-log append (PiHarness has no "append,
+ * don't run" primitive on its own surface).
+ */
+export async function injectTurn(request: Request, env: Env, requestId: string, sessionId: string): Promise<Response> {
+	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST", requestId);
+	let body: { text?: string };
+	try {
+		const text = await request.text();
+		body = text ? (JSON.parse(text) as typeof body) : {};
+	} catch {
+		return errorResponse(400, "bad_request", "invalid JSON body", requestId);
+	}
+	if (!body.text) return errorResponse(400, "bad_request", "text is required", requestId);
+	await env.IRIS_CHANNEL.getByName(sessionId).injectTurn(body.text, requestId);
+	return Response.json({ status: "ok" });
 }

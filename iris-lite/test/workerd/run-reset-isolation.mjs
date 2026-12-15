@@ -1,11 +1,12 @@
 // M1.8's required pre-build spike: does a Pi session's reset() genuinely stop
 // the model from seeing pre-reset entries, and does messages() (what
-// GET /sessions/:id/history will map) also stop at the reset marker?
+// GET /sessions/:id/history maps) also stop at the reset marker?
 //
 // The stub model answers the same scripted text regardless of input, so this
-// inspects what was actually SENT to the model - not what it replied - by
-// making the scripted response factory itself record the context it is called
-// with (agents/harness/pi's stub model takes `context` as its first argument).
+// checks what was actually STORED, not what it replied: EntryRecord.model is
+// literally defined as "messages contributed to model context", so if
+// messages() (getHistory()) excludes the pre-reset fact, so does whatever
+// Pi builds the next request from.
 //
 // Run from iris-lite/test/workerd: node run-reset-isolation.mjs
 
@@ -48,16 +49,18 @@ try {
 	assert.ok(r1.accepted);
 	await stub.waitForMessage("op-1", 10_000);
 
+	// getHistory() returns the flattened wire shape (date/ts/user/text/...), not
+	// raw pi entries - see messages.ts's toHistory() for why.
 	const beforeReset = await stub.getHistory();
 	console.log("entries before reset:", beforeReset.length);
-	assert.ok(beforeReset.some((e) => JSON.stringify(e.model ?? "").includes("XYLOPHONE-42")), "the fact should be in the pre-reset transcript");
+	assert.ok(beforeReset.some((e) => e.text.includes("XYLOPHONE-42")), "the fact should be in the pre-reset transcript");
 
 	await stub.resetConversation();
 
 	const afterReset = await stub.getHistory();
 	console.log("entries immediately after reset (messages(), pre-new-turn):", afterReset.length, JSON.stringify(afterReset));
-	const factLeakedImmediately = afterReset.some((e) => JSON.stringify(e.model ?? "").includes("XYLOPHONE-42"));
-	assert.equal(factLeakedImmediately, false, "messages() must not carry the pre-reset fact right after reset (a reset marker entry with no .model content is fine)");
+	const factLeakedImmediately = afterReset.some((e) => e.text.includes("XYLOPHONE-42"));
+	assert.equal(factLeakedImmediately, false, "messages() must not carry the pre-reset fact right after reset (the reset marker entry itself has no user/assistant message, so toHistory() already excludes it)");
 
 	// A new turn after reset - ask about the fact. The stub always answers the
 	// same text regardless of input, so the real check is the HISTORY (messages())
@@ -69,7 +72,7 @@ try {
 
 	const afterSecondTurn = await stub.getHistory();
 	console.log("entries after the post-reset turn:", afterSecondTurn.length);
-	const leaked = afterSecondTurn.some((e) => JSON.stringify(e.model ?? "").includes("XYLOPHONE-42"));
+	const leaked = afterSecondTurn.some((e) => e.text.includes("XYLOPHONE-42"));
 	assert.equal(leaked, false, "messages() after a reset must never include a pre-reset entry");
 
 	console.log("ok: reset isolation holds - messages() (and so GET /sessions/:id/history) never returns pre-reset entries");
