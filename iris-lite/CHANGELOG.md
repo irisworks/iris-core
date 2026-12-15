@@ -128,7 +128,7 @@
   `update_id` is the operation id, so a Telegram retry is stored once. The route answers 200 at once;
   anyone but the owner, other update types and messages with no text or caption are ignored with a
   200, silently. The chat is registered as a session, so it is listed and can be deleted. Replies,
-  claiming, and files and photos come in later changes.
+  claiming, and files and photos follow in M2.7, M2.6 and M2.8.
 - Secrets API (M2.9), bearer token: `GET /secrets` (metadata only), `GET /secrets/:name` (metadata,
   plus `value` only when the row is `agentReadable` and not `proxyOnly`), `PUT /secrets/:name`
   (`{ value, proxyOnly?, agentReadable? }`; `proxyOnly` implies not `agentReadable`) and
