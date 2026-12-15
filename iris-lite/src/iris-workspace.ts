@@ -5,6 +5,7 @@ import { applyWrite, GLOBAL_MEMORY_SEED, type MemoryWriteMode } from "./memory";
 import { deleteSession as runDeleteSession, finishStaleDeletes, type SessionDeleter } from "./session-delete";
 import { SessionRegistry, type SessionRow, type SessionStatus, type SessionTransport } from "./session-registry";
 import { SecretStore, type SetSecretOptions } from "./secret-store";
+import { TelegramClaim, type TelegramOwner } from "./telegram-claim";
 import { Schedules, type ScheduleRow } from "./schedules";
 import type { IrisEvent } from "@irisworks/iris-runtime/event-format";
 
@@ -127,6 +128,33 @@ export class IrisWorkspace extends DurableObject<Env> {
 	setSetting(key: string, value: unknown): void {
 		if (value === undefined) throw new Error(`setting "${key}" needs a value`);
 		this.ctx.storage.sql.exec("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", key, JSON.stringify(value));
+	}
+
+	deleteSetting(key: string): void {
+		this.ctx.storage.sql.exec("DELETE FROM settings WHERE key = ?", key);
+	}
+
+	// The claim methods are sync on purpose: a Durable Object runs one at a time, so two chats cannot both burn one token.
+	#claim(): TelegramClaim {
+		return new TelegramClaim({
+			get: (key) => this.getSetting(key),
+			set: (key, value) => this.setSetting(key, value),
+			delete: (key) => this.deleteSetting(key),
+		});
+	}
+
+	/** A new claim token, or `undefined` if the bot is already claimed. */
+	beginTelegramClaim(): string | undefined {
+		return this.#claim().begin();
+	}
+
+	/** `true` if the token was good and `owner` now owns the bot. */
+	claimTelegram(token: string, owner: TelegramOwner): boolean {
+		return this.#claim().claim(token, owner);
+	}
+
+	resetTelegramClaim(): void {
+		this.#claim().reset();
 	}
 
 	/** A memory layer's text; "" when empty. `owner` is the user id for "user", "" for "global". */

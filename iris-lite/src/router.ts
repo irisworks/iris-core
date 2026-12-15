@@ -22,6 +22,7 @@ import {
 import type { Env } from "./env";
 import { errorResponse, requestId, withRequestId } from "./errors";
 import { SECRET_ITEM_PATH, secretItem, SECRETS_PATH, secretsCollection } from "./secrets-routes";
+import { setupStatus, telegramClaim } from "./setup-routes";
 import { telegramWebhook } from "./telegram";
 import { sessionItem, SESSION_ID_PATH, sessionsCollection, SESSIONS_PATH } from "./sessions-routes";
 
@@ -75,6 +76,10 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 			return addEvent(request, env, id);
 		case "/telegram/webhook":
 			return telegramWebhook(request, env, id);
+		case "/telegram/claim":
+			return telegramClaim(request, env, id);
+		case "/setup/status":
+			return setupStatus(request, env, id);
 		case "/health":
 			return Response.json({ ok: true, configured: Boolean(env.IRIS_API_TOKEN) });
 		default:

@@ -3,11 +3,12 @@ import { readCapped } from "./body";
 import type { Env } from "./env";
 import { errorResponse } from "./errors";
 import { secretMatches } from "./secret-matches";
+import { claimFromMessage, TELEGRAM_OWNER_SETTING } from "./telegram-claim";
+
+export { TELEGRAM_OWNER_SETTING };
 
 /** The webhook's secret, as the claim API (M2.6) stores it: an encrypted row in the workspace's secrets. */
 export const TELEGRAM_WEBHOOK_SECRET = "TELEGRAM-WEBHOOK-SECRET";
-/** Who owns the bot, as the claim API (M2.6) stores it in the workspace's settings: `{ userId, chatId, username? }`. */
-export const TELEGRAM_OWNER_SETTING = "telegram_owner";
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const MAX_UPDATE_BYTES = 1_000_000;
@@ -53,7 +54,8 @@ export async function telegramWebhook(request: Request, env: Env, id: string): P
 	const message = update.message;
 	const owner = (await workspace.getSetting(TELEGRAM_OWNER_SETTING)) as { userId?: unknown } | undefined;
 	// Updates we do not answer still get a 200: a non-2xx makes Telegram send the same update again.
-	// (M2.6: a "/start <token>" from an unclaimed chat is handed to the claim logic before this check.)
+	// A "/start <token>" while nobody owns the bot goes to the claim logic first; the claiming message itself is not a turn.
+	if (message && typeof owner?.userId !== "number") await claimFromMessage(env, message);
 	if (!message || typeof owner?.userId !== "number" || message.from?.id !== owner.userId) return ack();
 
 	const name = conversationName(message);
