@@ -18,6 +18,12 @@ import { stubModels } from "./stub-model";
 /** Which key source is answering a request - for M2.6's later `/setup/status`. */
 export type ModelSource = "env" | "api" | "missing";
 
+/** `IrisWorkspace` settings keys `PUT /config/model` writes to; `IrisChannel` reads them back. */
+export const MODEL_PROVIDER_SETTING = "model_provider";
+export const MODEL_SETTING = "model";
+/** The `SecretStore` name `PUT /config/model` writes the key to. */
+export const MODEL_API_KEY_SECRET = "model-api-key";
+
 /** Settings/secret override from `PUT /config/model`, already read and decrypted. */
 export interface ModelOverride {
 	provider?: string;
