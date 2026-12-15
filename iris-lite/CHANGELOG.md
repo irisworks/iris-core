@@ -60,7 +60,16 @@
   memory, files - then removes the registry row; a crash mid-delete leaves
   the row `deleting`, finished automatically the next time sessions are
   listed).
-
+- Schedules, part 1 of 2 (M2.10): a `schedules` table in the workspace object and its one
+  alarm. Events are core's three types: `immediate`, `one-shot` (an ISO 8601 time with an
+  offset) and `periodic` (a cron and an IANA timezone, with `croner`, which follows clock
+  changes). A fired event reaches its conversation as `[EVENT:<id>:<type>:<info>] <text>`,
+  with an operation id that stays the same on a retry, so it is not delivered twice. A missed
+  one-shot fires late, and a periodic event fires once (not once per missed tick) and moves to
+  its next future tick. A failed delivery is tried again after 30 s, 60 s, 2 min and so on (up
+  to an hour) and given up on after 8 tries. A conversation holds at most 100 events, and
+  an event's text is at most 4000 characters. Deleting a conversation (`DELETE /sessions/:id`)
+  removes its events. Core's `runAsTask` flag is ignored. The agent's `schedule` tool and `POST /event` follow.
 ### Changed
 
 - Every response now carries `X-Iris-Request-Id` (the caller's if it is up to 64
