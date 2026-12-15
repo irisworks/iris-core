@@ -33,6 +33,31 @@ describe("listSecrets", () => {
 		const { runner } = fakeRunner([{ code: 1, stdout: "", stderr: "not authenticated" }]);
 		await expect(listSecrets(ACCOUNT_ID, API_TOKEN, runner)).rejects.toThrow(/not authenticated/);
 	});
+
+	/**
+	 * The actual regression test: a real Cloudflare account run found that a true first-time
+	 * install can never succeed, because `listSecrets` is called before the Worker's first
+	 * `deploy()` ever runs, and `wrangler secret list` hard-fails (exit 1) against a Worker that
+	 * doesn't exist yet - exactly the state of every first-time install. Stderr below is wrangler's
+	 * own exact wording for this, captured from a real run against a real account and a never-
+	 * deployed Worker name.
+	 */
+	it("treats a not-yet-deployed Worker as having no secrets, rather than throwing", async () => {
+		const stderr = [
+			'✘ [ERROR] Worker "iris-lite-m31test-spike" not found.',
+			"",
+			"  If this is a new Worker, run `wrangler deploy` first to create it.",
+			"  Otherwise, check that the Worker name is correct and you're logged into the right account.",
+			"",
+		].join("\n");
+		const { runner } = fakeRunner([{ code: 1, stdout: "", stderr }]);
+		await expect(listSecrets(ACCOUNT_ID, API_TOKEN, runner)).resolves.toEqual(new Set());
+	});
+
+	it("still throws on a non-zero exit that merely mentions 'not found' for an unrelated reason", async () => {
+		const { runner } = fakeRunner([{ code: 1, stdout: "", stderr: "Error: config file not found at wrangler.jsonc" }]);
+		await expect(listSecrets(ACCOUNT_ID, API_TOKEN, runner)).rejects.toThrow(/config file not found/);
+	});
 });
 
 describe("bulkSecrets", () => {
