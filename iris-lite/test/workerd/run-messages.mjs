@@ -117,6 +117,41 @@ try {
 
 	assert.ok(sawEvent("final"), `expected a final event in the stream, got: ${buffered}`);
 	console.log("ok: the stream delivers real final events for a submitted message");
+
+	// History: the user and assistant entries from the turns so far, in core's log.jsonl shape.
+	const history = await (await mf.dispatchFetch(...req(`/sessions/${id}/history`))).json();
+	assert.ok(history.history.length > 0);
+	assert.ok(history.history.some((h) => h.user === "bot" && h.text === "Hello from the Iris Lite stub model."));
+
+	console.log("ok: history maps the transcript to core's log.jsonl shape");
+
+	// Reset: a fresh context - the pre-reset fact (run-reset-isolation.mjs covers isolation in
+	// depth; this just proves the route itself calls through) is gone from a new history read's
+	// user-role entries once a new turn adds fresh ones.
+	const resetResponse = await mf.dispatchFetch(...req(`/sessions/${id}/reset`, { method: "POST" }));
+	assert.equal(resetResponse.status, 200);
+	const afterReset = await (await mf.dispatchFetch(...req(`/sessions/${id}/history`))).json();
+	assert.ok(!afterReset.history.some((h) => h.text === "hello"), "the pre-reset user message should not be in history anymore");
+
+	console.log("ok: reset starts a fresh context");
+
+	// Inject-turn: a flagged simplification (see the plan doc) - it submits a real turn, so it
+	// shows up in history, but (unlike core) the model does see it.
+	const injectResponse = await mf.dispatchFetch(...req(`/sessions/${id}/inject-turn`, json({ text: "[team]: fyi" })));
+	assert.equal(injectResponse.status, 200);
+	const afterInject = await (await mf.dispatchFetch(...req(`/sessions/${id}/history`))).json();
+	assert.ok(afterInject.history.some((h) => h.text === "[team]: fyi"));
+
+	console.log("ok: inject-turn appends a note visible in history");
+
+	// Stop: aborts whatever is running. A fresh async submit immediately followed by stop should
+	// not error even if the run already finished by the time stop reaches it (stub model is fast).
+	await mf.dispatchFetch(...req(`/sessions/${id}/message`, json({ text: "one more", wait: false })));
+	const stopResponse = await mf.dispatchFetch(...req(`/sessions/${id}/stop`, { method: "POST" }));
+	assert.equal(stopResponse.status, 200);
+	assert.equal(typeof (await stopResponse.json()).wasRunning, "boolean");
+
+	console.log("ok: stop answers cleanly whether or not a run was actually in flight");
 } finally {
 	await mf.dispose();
 }

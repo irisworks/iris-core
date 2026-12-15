@@ -72,6 +72,16 @@
   live view - `thinking`, `status`, `tool`, `final` and `file` kinds, with a
   `:ping` every 15 seconds. No replay: a reconnect starts from the current
   view, same as core's own stream route.
+- `GET /sessions/:id/history` (M1.8): the transcript since the newest reset,
+  mapped to core's `log.jsonl` shape. `POST /sessions/:id/stop` aborts the
+  in-flight run; `POST /sessions/:id/reset` starts a fresh context (old
+  entries stay stored behind the reset marker; nothing after it leaks into
+  what the model sees - checked against a real Durable Object, not just
+  trusted from Pi's docs). `POST /sessions/:id/inject-turn` appends a note
+  visible in history, like core's `[team]: ...` convention - unlike core,
+  this one submits as a real (fast) turn, so the model does see it; `PiHarness`
+  has no "append, don't run" primitive on its own surface, a gap flagged for
+  a possible follow-up.
 
 ### Changed
 

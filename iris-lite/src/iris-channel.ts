@@ -1,6 +1,6 @@
 import { Workspace } from "@cloudflare/computer";
 import { DurableObject } from "cloudflare:workers";
-import { Harness, type ConversationView, type ConversationWatch, type EntryRecord } from "@earendil-works/pi-durable";
+import { Harness, type ConversationView, type ConversationWatch } from "@earendil-works/pi-durable";
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import type { Env } from "./env";
@@ -11,7 +11,7 @@ import { applyWrite, memoryUserId, type MemoryScope } from "./memory";
 import { traceTurn } from "./turn-trace";
 import { irisRegistry } from "./iris-registry";
 import { stubModels } from "./stub-model";
-import { OPERATION_PEEK_TIMEOUT_MS, type OperationStatus } from "./messages";
+import { OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
 import { diffView, formatSse, SSE_PING } from "./stream";
 
 /**
@@ -160,9 +160,9 @@ export class IrisChannel extends DurableObject<Env> {
 		return this.harness.session().reset(handoff);
 	}
 
-	/** The active transcript since the newest reset - what GET /sessions/:id/history maps to core's log.jsonl shape. */
-	getHistory(): Promise<EntryRecord[]> {
-		return this.harness.session().messages();
+	/** The active transcript since the newest reset, in core's log.jsonl shape - see messages.ts's toHistory() for why this isn't the raw EntryRecord[]. */
+	async getHistory(): Promise<HistoryEntryWire[]> {
+		return toHistory(await this.harness.session().messages());
 	}
 
 	/**
