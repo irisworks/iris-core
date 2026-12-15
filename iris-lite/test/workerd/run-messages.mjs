@@ -205,7 +205,16 @@ try {
 	assert.equal(changedModelBody.status, "unanswered");
 	assert.equal(changedModelBody.reason, "model_error");
 
-	console.log("ok: a model override is applied to an existing channel before its next turn");
+	const freshSession = await mf.dispatchFetch(...req("/sessions", { method: "POST" }));
+	assert.equal(freshSession.status, 201);
+	const { id: freshId } = await freshSession.json();
+	const firstTurn = await mf.dispatchFetch(...req(`/sessions/${freshId}/message`, json({ text: "use the configured model immediately" })));
+	assert.equal(firstTurn.status, 200);
+	const firstTurnBody = await firstTurn.json();
+	assert.equal(firstTurnBody.status, "unanswered");
+	assert.equal(firstTurnBody.reason, "model_error");
+
+	console.log("ok: model overrides apply to existing channels and before a new channel's first turn");
 } finally {
 	await mf.dispose();
 }
