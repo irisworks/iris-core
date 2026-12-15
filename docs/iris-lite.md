@@ -256,6 +256,11 @@ A user secret (a GitHub token, an email key) is an encrypted row in
   masked (`[REDACTED-SECRET]`) before it enters the transcript. Redaction is best effort: a value
   the model transforms (base64, split across lines) is not caught, and a value shorter than 8
   characters is not tracked.
+- The conversation routes (`POST /message`, `GET /operations/:id`, `GET /history`, `GET /stream`) and
+  the Telegram reply mask the stored secret values too. The conversation reloads them from the
+  workspace each time it answers (the stream at most every 5 seconds), because the masking list is
+  empty again after the object wakes from hibernation. A secret split across two streamed
+  `thinking` frames is not caught.
 
 ## Status
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diffView, formatSse, SSE_PING } from "../src/stream";
+import { diffView, formatSse, redactEvent, SSE_PING } from "../src/stream";
 import type { ConversationView, EntryRecord } from "@earendil-works/pi-durable";
 
 function view(overrides: Partial<ConversationView>): ConversationView {
@@ -79,5 +79,19 @@ describe("formatSse", () => {
 describe("SSE_PING", () => {
 	it("is a comment line, not a named event", () => {
 		expect(SSE_PING).toBe(":ping\n\n");
+	});
+});
+
+describe("redactEvent", () => {
+	const mask = (t: string) => t.replaceAll("ghp_secret99", "[X]");
+
+	it("masks every string in the data, nested, and leaves the rest alone", () => {
+		const event = { kind: "tool" as const, data: { name: "service_fetch", output: 'a "ghp_secret99"\n', nested: [{ reason: "ghp_secret99" }], n: 1 } };
+		expect(redactEvent(event, mask)).toEqual({ kind: "tool", data: { name: "service_fetch", output: 'a "[X]"\n', nested: [{ reason: "[X]" }], n: 1 } });
+	});
+
+	it("masks a value that JSON escaping would otherwise hide from a string match", () => {
+		const out = formatSse(redactEvent({ kind: "final", data: { text: 'say "ghp_secret99"\nnow' } }, mask));
+		expect(out).not.toContain("ghp_secret99");
 	});
 });

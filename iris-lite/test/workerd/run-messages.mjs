@@ -5,6 +5,7 @@
 // Run from iris-lite/test/workerd: node run-messages.mjs
 
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { Miniflare } from "miniflare";
@@ -32,7 +33,7 @@ const mf = new Miniflare({
 		IRIS_CHANNEL: { className: "IrisChannel", useSQLite: true },
 		IRIS_WORKSPACE: { className: "IrisWorkspace", useSQLite: true },
 	},
-	bindings: { IRIS_API_TOKEN: TOKEN, IRIS_MODEL_PROVIDER: "stub" },
+	bindings: { IRIS_API_TOKEN: TOKEN, IRIS_MODEL_PROVIDER: "stub", IRIS_ENCRYPTION_KEY: randomBytes(32).toString("base64") },
 });
 
 function req(path, init = {}) {
@@ -152,6 +153,47 @@ try {
 	assert.equal(typeof (await stopResponse.json()).wasRunning, "boolean");
 
 	console.log("ok: stop answers cleanly whether or not a run was actually in flight");
+
+	// Secrets never leave through the conversation routes. The stub model repeats what it is told to, so a stored
+	// secret is echoed back; nothing was registered for it in this object, so this also covers the empty registry
+	// after a wake (the channel loads the stored values itself before masking).
+	const SECRET = "not-a-real-credential-just-a-test-string";
+	const put = await mf.dispatchFetch(...req("/secrets/echo-test", { ...json({ value: SECRET }), method: "PUT" }));
+	assert.equal(put.status, 201);
+	const leak = await (await mf.dispatchFetch(...req("/sessions", { method: "POST" }))).json();
+	const leakId = leak.id;
+	const clean = (what, text) => assert.ok(!text.includes(SECRET) && text.includes("[REDACTED-SECRET]"), `${what} must mask the secret: ${text}`);
+
+	const streamed = await mf.dispatchFetch(...req(`/sessions/${leakId}/stream`));
+	const streamReader = streamed.body.getReader();
+	const streamPump = (async () => {
+		let out = "";
+		const dec = new TextDecoder();
+		for (;;) {
+			const { value, done } = await streamReader.read();
+			if (done) return out;
+			out += dec.decode(value, { stream: true });
+			if (out.includes("event: final")) return out;
+		}
+	})();
+	const echoed = await mf.dispatchFetch(...req(`/sessions/${leakId}/message`, json({ text: `echo: ${SECRET}` })));
+	assert.equal(echoed.status, 200);
+	clean("POST /message", JSON.stringify(await echoed.json()));
+	const streamText = await Promise.race([streamPump, new Promise((_, reject) => setTimeout(() => reject(new Error("no final event")), 15_000))]);
+	await streamReader.cancel();
+	clean("GET /stream", streamText);
+
+	const opAccepted = await (await mf.dispatchFetch(...req(`/sessions/${leakId}/message`, json({ text: `echo: ${SECRET}`, wait: false })))).json();
+	let opText;
+	for (let attempt = 0; attempt < 20; attempt++) {
+		opText = JSON.stringify(await (await mf.dispatchFetch(...req(`/sessions/${leakId}/operations/${opAccepted.operationId}`))).json());
+		if (!opText.includes("pending")) break;
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+	clean("GET /operations", opText);
+	clean("GET /history", JSON.stringify(await (await mf.dispatchFetch(...req(`/sessions/${leakId}/history`))).json()));
+
+	console.log("ok: a stored secret the model echoes is masked in /message, /operations, /history and /stream");
 } finally {
 	await mf.dispose();
 }

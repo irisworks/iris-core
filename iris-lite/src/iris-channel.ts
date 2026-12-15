@@ -1,7 +1,7 @@
 import { Workspace } from "@cloudflare/computer";
 import { DurableObject } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { registerSecretValue } from "@irisworks/iris-runtime/redact";
+import { redactKnownSecrets, registerSecretValue } from "@irisworks/iris-runtime/redact";
 import { withReplyContext } from "@irisworks/iris-runtime/telegram-format";
 import { Harness, type ConversationView, type ConversationWatch } from "@earendil-works/pi-durable";
 import { PiHarness } from "agents/harness/pi";
@@ -19,7 +19,7 @@ import { traceTurn } from "./turn-trace";
 import { irisRegistry } from "./iris-registry";
 import { liveModels, MODEL_API_KEY_SECRET, MODEL_PROVIDER_SETTING, MODEL_SETTING } from "./live-models";
 import { OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
-import { diffView, formatSse, SSE_PING } from "./stream";
+import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
 import { answerText, chatTarget, commandOf, runCommand, TelegramReplies } from "./telegram-reply";
 
 /**
@@ -118,6 +118,19 @@ export class IrisChannel extends DurableObject<Env> {
 
 	#typingAt = 0;
 
+	#secretsAt = 0;
+
+	/**
+	 * The redaction registry is per isolate and starts empty when this object wakes, so everything that masks output
+	 * (the API routes here, the Telegram reply) loads the stored secret values first. A failed read throws: better an
+	 * error than an unmasked answer. `maxAgeMs` lets a stream reuse a recent load instead of one RPC per frame.
+	 */
+	async #loadSecrets(maxAgeMs = 0): Promise<void> {
+		if (Date.now() - this.#secretsAt < maxAgeMs) return;
+		for (const value of await this.env.IRIS_WORKSPACE.getByName("workspace").secretValues()) registerSecretValue(value);
+		this.#secretsAt = Date.now();
+	}
+
 	/**
 	 * A Telegram message with a file (M2.8). The download happens here, not in the Worker, so it survives the Worker's
 	 * request ending. A file that cannot be kept gets a short reply to the chat and nothing is sent to the agent.
@@ -171,6 +184,7 @@ export class IrisChannel extends DurableObject<Env> {
 	readonly #iris: IrisExtensionOptions = {
 		onAnswer: async (entryId, messages) => {
 			try {
+				await this.#loadSecrets(); // the registry is empty after a wake
 				await this.#replies()?.deliver(entryId, answerText(messages));
 			} catch (error) {
 				console.error("could not send the reply", error); // never fail the run over a send
@@ -273,7 +287,8 @@ export class IrisChannel extends DurableObject<Env> {
 	/** Waits up to `timeoutMs` for the operation to settle. The caller (router.ts) turns a thrown abort into a 504 - the run itself keeps going, readable later through getOperation. */
 	async waitForMessage(operationId: string, timeoutMs: number): Promise<{ status: "done" | "unanswered"; text?: string; reason?: string }> {
 		const result = await this.harness.wait(operationId, { signal: AbortSignal.timeout(timeoutMs) });
-		return { status: result.status, text: result.text, reason: result.reason };
+		await this.#loadSecrets();
+		return { status: result.status, text: mask(result.text), reason: mask(result.reason) };
 	}
 
 	/** A non-blocking peek at one operation, for GET /sessions/:id/operations/:opId. */
@@ -282,7 +297,8 @@ export class IrisChannel extends DurableObject<Env> {
 		if (pending.some((p) => p.operationId === operationId)) return { status: "pending" };
 		try {
 			const result = await this.harness.wait(operationId, { signal: AbortSignal.timeout(OPERATION_PEEK_TIMEOUT_MS) });
-			return result.status === "done" ? { status: "done", text: result.text } : { status: "error", reason: result.reason };
+			await this.#loadSecrets();
+			return result.status === "done" ? { status: "done", text: mask(result.text) } : { status: "error", reason: mask(result.reason) };
 		} catch {
 			// Neither queued/running nor settled within the peek window - an unknown or stale id. Pending is the honest "don't know yet" answer.
 			return { status: "pending" };
@@ -301,7 +317,9 @@ export class IrisChannel extends DurableObject<Env> {
 
 	/** The active transcript since the newest reset, in core's log.jsonl shape - see messages.ts's toHistory() for why this isn't the raw EntryRecord[]. */
 	async getHistory(): Promise<HistoryEntryWire[]> {
-		return toHistory(await this.harness.session().messages());
+		const history = toHistory(await this.harness.session().messages());
+		await this.#loadSecrets();
+		return history.map((h) => ({ ...h, text: redactKnownSecrets(h.text) }));
 	}
 
 	/**
@@ -328,16 +346,19 @@ export class IrisChannel extends DurableObject<Env> {
 		let watch: ConversationWatch | undefined;
 		return new ReadableStream<Uint8Array>({
 			start: async (controller) => {
+				await this.#loadSecrets();
 				watch = await session.watch();
 				let previous: ConversationView | undefined;
 				const emit = (view: ConversationView) => {
-					for (const event of diffView(previous, view)) controller.enqueue(encoder.encode(formatSse(event)));
+					for (const event of diffView(previous, view)) controller.enqueue(encoder.encode(formatSse(redactEvent(event, redactKnownSecrets))));
 					previous = view;
 				};
 				emit(watch.value);
 				ping = setInterval(() => controller.enqueue(encoder.encode(SSE_PING)), 15_000);
 				watch.start(async (call) => {
-					if (call.kind === "value") emit(call.value);
+					if (call.kind !== "value") return;
+					await this.#loadSecrets(5_000);
+					emit(call.value);
 				});
 			},
 			cancel: () => {
@@ -347,3 +368,5 @@ export class IrisChannel extends DurableObject<Env> {
 		});
 	}
 }
+
+const mask = (text: string | undefined) => (text === undefined ? undefined : redactKnownSecrets(text));

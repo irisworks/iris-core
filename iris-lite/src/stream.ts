@@ -63,6 +63,13 @@ export function diffView(previous: ConversationView | undefined, next: Conversat
 	return events;
 }
 
+/** Masks every string in an event's data (tool output, thinking, final text, failure reason) before it is serialised, so JSON escaping cannot hide a value. */
+export function redactEvent(event: StreamEvent, redact: (text: string) => string): StreamEvent {
+	const walk = (v: unknown): unknown =>
+		typeof v === "string" ? redact(v) : Array.isArray(v) ? v.map(walk) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : v;
+	return { ...event, data: walk(event.data) };
+}
+
 function thinkingText(live: LiveStateShape): string {
 	const content = live.generation?.message?.content as { type?: string; thinking?: string }[] | undefined;
 	if (!Array.isArray(content)) return "";

@@ -106,4 +106,19 @@ describe("SecretStore", () => {
 			expect(rows.map((r) => r.name)).toEqual(["apple", "zebra"]);
 		});
 	});
+
+	it("values() returns every decryptable value, and skips a row the key no longer opens", async () => {
+		const sql = fakeSqlStorage();
+		await new SecretStore(sql, key32).set("a", "value-one-111");
+		await new SecretStore(sql, key32).set("b", "value-two-222");
+		await expect(new SecretStore(sql, key32).values().then((v) => v.sort())).resolves.toEqual(["value-one-111", "value-two-222"]);
+		await expect(new SecretStore(sql, otherKey32).values()).resolves.toEqual([]);
+	});
+
+	it("values() is empty, not an error, with no key or nothing stored", async () => {
+		await expect(new SecretStore(fakeSqlStorage(), undefined as unknown as string).values()).resolves.toEqual([]);
+		const sql = fakeSqlStorage();
+		await new SecretStore(sql, key32).set("a", "value-one-111");
+		await expect(new SecretStore(sql, undefined as unknown as string).values()).resolves.toEqual([]);
+	});
 });
