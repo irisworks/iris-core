@@ -43,6 +43,14 @@
   ends and sent right after the answer is delivered (the next message waits for it at most
   2 seconds); a Langfuse outage never changes a reply. `LANGFUSE_CAPTURE_IO=false` leaves out every prompt, reply and tool payload. A turn
   that ends in a model error is not traced yet.
+- Encrypted secrets (M1.6): `IrisWorkspace` gets a `secrets` table, keyed from
+  `IRIS_ENCRYPTION_KEY` (a base64 string of exactly 32 random bytes) with
+  WebCrypto AES-GCM, a fresh random IV per write, and the secret's own name as
+  additional authenticated data. `set`/`get`/`delete`/`list`; `list()` is
+  metadata only (never a value, an iv, or a ciphertext) and flags a row that
+  no longer decrypts under the current key as `decryptable: false`, rather
+  than failing. Nothing in the plain `settings` table ever holds a key or a
+  value.
 - Sessions (M1.7): a `sessions` table in `IrisWorkspace`, a derived index of the
   conversation objects - `POST /sessions` (optional `userId`, `title`, `metadata`;
   returns `{ id }`), `GET /sessions` (paged by activity, newest first), `GET

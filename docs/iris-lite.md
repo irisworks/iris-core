@@ -94,6 +94,25 @@ runtime's, so existing dashboards keep working.
   changes a reply.
 - A turn that ends in a model error is not traced yet.
 
+## Secrets
+
+A user secret (a GitHub token, an email key) is an encrypted row in
+`IrisWorkspace`, never a plain value in the `settings` table.
+
+- Encrypted with WebCrypto AES-GCM, keyed from `IRIS_ENCRYPTION_KEY` - a
+  base64 string of exactly 32 random bytes, set once at deploy. A fresh
+  random IV per write, and the secret's own name as additional authenticated
+  data, so a stored ciphertext cannot be moved to another name.
+- Losing or changing `IRIS_ENCRYPTION_KEY` makes every stored secret
+  unreadable. There is no rotation yet: keep a copy of the key, and re-enter
+  secrets after a loss.
+- `list()` never returns a value, an iv, or a ciphertext - metadata only. A
+  row that no longer decrypts under the current key is flagged
+  `decryptable: false` there, not treated as an error.
+- Entry is only through the authenticated API (a later milestone adds the
+  actual `/secrets/:name` routes) - there is no drop-link page, since there
+  is no web UI.
+
 ## Status
 
 Skeleton stage: the package, its empty Worker, and the template end users

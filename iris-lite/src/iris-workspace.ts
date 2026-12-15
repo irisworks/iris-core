@@ -4,6 +4,7 @@ import type { Env } from "./env";
 import { applyWrite, GLOBAL_MEMORY_SEED, type MemoryWriteMode } from "./memory";
 import { deleteSession as runDeleteSession, finishStaleDeletes, type SessionDeleter } from "./session-delete";
 import { SessionRegistry, type SessionRow, type SessionStatus, type SessionTransport } from "./session-registry";
+import { SecretStore, type SetSecretOptions } from "./secret-store";
 
 /**
  * A session row, for the RPC boundary: metadata/integrations as JSON text,
@@ -31,8 +32,8 @@ function toWire(row: SessionRow): SessionWire {
 
 /**
  * Exactly one per app, addressed as `env.IRIS_WORKSPACE.getByName("workspace")`.
- * RPC surface so far: settings, the global and user memory layers, and the
- * session registry. Secrets (M1.6) and schedules fill in the rest.
+ * RPC surface so far: settings, the global and user memory layers, the
+ * session registry, and secrets. Schedules fill in the rest.
  */
 export class IrisWorkspace extends DurableObject<Env> {
 	readonly #sessions: SessionRegistry;
@@ -40,6 +41,7 @@ export class IrisWorkspace extends DurableObject<Env> {
 		wipeConversation: (id) => this.env.IRIS_CHANNEL.getByName(id).deleteConversation(),
 		cancelSchedules: () => {}, // M2.10 fills this in.
 	};
+	readonly #secrets: SecretStore;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -50,6 +52,7 @@ export class IrisWorkspace extends DurableObject<Env> {
 		// Seeds once: after this the row exists, even if the agent later empties it.
 		ctx.storage.sql.exec("INSERT OR IGNORE INTO memory VALUES ('global', '', ?, ?)", GLOBAL_MEMORY_SEED, Date.now());
 		this.#sessions = new SessionRegistry(ctx.storage.sql);
+		this.#secrets = new SecretStore(ctx.storage.sql, env.IRIS_ENCRYPTION_KEY);
 	}
 
 	createSession(input: { id: string; transport: SessionTransport; externalKey?: string; userId?: string; title?: string; metadata?: string }): SessionWire {
@@ -84,6 +87,26 @@ export class IrisWorkspace extends DurableObject<Env> {
 	 */
 	deleteSession(id: string): Promise<boolean> {
 		return runDeleteSession(this.#sessions, this.#deleter, id);
+	}
+
+	hasSecret(name: string): boolean {
+		return this.#secrets.has(name);
+	}
+
+	getSecret(name: string): Promise<string | undefined> {
+		return this.#secrets.get(name);
+	}
+
+	setSecret(name: string, value: string, options?: SetSecretOptions): Promise<void> {
+		return this.#secrets.set(name, value, options);
+	}
+
+	deleteSecret(name: string): boolean {
+		return this.#secrets.delete(name);
+	}
+
+	listSecrets() {
+		return this.#secrets.list();
 	}
 
 	getSetting(key: string): unknown {

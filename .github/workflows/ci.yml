@@ -80,12 +80,12 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      - name: Bundle check (the Worker builds; no deploy, no account needed)
-        run: npx wrangler deploy --dry-run
-        env:
-          WRANGLER_SEND_METRICS: "false"
-      - name: Workerd test (real SQLite-backed Durable Objects, real cross-object RPC)
+      - name: Workerd tests (secrets round-trip; real cross-object RPC and delete)
         working-directory: iris-lite/test/workerd
         run: |
           npm ci --no-audit --no-fund
           npm test
+      - name: Bundle check (the Worker builds; no deploy, no account needed)
+        run: npx wrangler deploy --dry-run
+        env:
+          WRANGLER_SEND_METRICS: "false"
