@@ -21,6 +21,7 @@ import { liveModels, MODEL_API_KEY_SECRET, MODEL_PROVIDER_SETTING, MODEL_SETTING
 import { OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
 import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
 import { answerText, chatTarget, commandOf, runCommand, TelegramReplies } from "./telegram-reply";
+import { runSandboxCommand } from "./sandbox";
 
 /**
  * One IrisChannel per conversation. Wraps PiHarness so it can run an AI
@@ -199,6 +200,7 @@ export class IrisChannel extends DurableObject<Env> {
 		},
 		schedules: this.ctx.id.name ? this.#schedulesFor(this.ctx.id.name) : undefined,
 		fileTools: fileTools(this.#workspace),
+		bash: this.env.IRIS_SANDBOX_ENABLED === "true" ? (command) => runSandboxCommand(this.ctx.container, command) : undefined,
 		limitedModel: this.#models.selectedProvider === "workers-ai",
 		secrets: {
 			list: () => this.env.IRIS_WORKSPACE.getByName("workspace").listSecrets(),

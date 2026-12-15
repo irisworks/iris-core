@@ -38,6 +38,26 @@ the conversation.
   of the conversation; deleting the conversation deletes its chat memory.
 - `skills`: left out until skills exist.
 
+## Optional shell sandbox
+
+Set `IRIS_SANDBOX_ENABLED=true` to offer the `bash` tool. Each conversation runs
+commands in its own Cloudflare Linux container, with outbound Internet disabled.
+The container does not share files with the conversation workspace or receive
+Iris credentials. Its filesystem is separate and may be lost when Cloudflare
+stops the container. Commands run for at most 30 seconds and return at most
+32 KiB of output. The safety policy refuses commands it denies or marks as
+requiring approval; shell approvals are not supported yet.
+
+The included image provides Bash, Git, Python, curl and Node.js. The command
+shell starts in `/workspace`, which belongs only to the container; it is not the
+conversation's file workspace.
+
+The sandbox uses Cloudflare Containers, so deployments that enable this
+capability need a Workers Paid plan. Local development with the container
+requires a Docker-compatible engine to build and run the image. Set
+`IRIS_SANDBOX_ENABLED` to `"true"` in the Worker's `vars` configuration to
+enable the tool; its default is `"false"`.
+
 ## Files
 
 Each conversation has its own workspace at `/workspace`, stored in the

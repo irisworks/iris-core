@@ -4,14 +4,36 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2026-12-11",
 	"compatibility_flags": ["nodejs_compat"],
+	"vars": { "IRIS_SANDBOX_ENABLED": "false" },
+	"containers": [
+		{
+			"name": "iris-channel-sandbox",
+			"class_name": "IrisChannel",
+			"scheduling_policy": "durable_object",
+			"images": {
+				"base": {
+					"dockerfile": "./template/container/Dockerfile",
+					"build_context": "./template"
+				}
+			}
+		}
+	],
 	"durable_objects": {
 		"bindings": [
 			{ "name": "IRIS_CHANNEL", "class_name": "IrisChannel" },
 			{ "name": "IRIS_WORKSPACE", "class_name": "IrisWorkspace" }
 		]
 	},
-	"migrations": [
-		{ "tag": "v1", "new_sqlite_classes": ["IrisChannel", "IrisWorkspace"] }
-	],
+	"exports": {
+		"IrisChannel": {
+			"type": "durable-object",
+			"storage": "sqlite",
+			"container": "iris-channel-sandbox"
+		},
+		"IrisWorkspace": {
+			"type": "durable-object",
+			"storage": "sqlite"
+		}
+	},
 	"ai": { "binding": "AI" }
 }
