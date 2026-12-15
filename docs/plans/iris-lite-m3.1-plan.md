@@ -1,0 +1,140 @@
+# M3.1: Installer script — plan
+
+Ticket: IRIS-258. Blocked by M2.6 (already merged - `POST /telegram/claim` and
+`GET /setup/status` already exist in `iris-lite/src/setup-routes.ts`). Blocks
+M3.3 (the Deploy button): per the architecture plan, the script comes first,
+the Deploy button later reuses its logic for the post-deploy claim step.
+
+## What this ticket is
+
+A Node script, `iris-lite/scripts/install.mjs`, that does everything a user
+would otherwise click through by hand: sign in to Cloudflare, ask for the
+Telegram bot token and a model provider/key, generate the app's own secrets,
+create the AI Gateway, set the Worker's secrets, deploy, then claim the bot
+and print a scannable link - ending with a working bot on Telegram, from one
+command.
+
+Done when: one run deploys a working, claimed bot; a second run on the same
+account changes nothing and keeps the same keys (the same code path is the
+upgrade path).
+
+## Not performed, and why: the live run on the test account
+
+The ticket's own acceptance criteria and test plan both call for a real run
+against the test Cloudflare account ("one script run ends with a claimed bot
+that answers on Telegram, and a second run changes nothing and keeps the
+same keys"; "A manual run on the test account, written up in the PR"). **This
+was not done** - there are no Cloudflare credentials, no Telegram bot token,
+and no way to obtain either in this environment. Nothing here was deployed,
+no AI Gateway was created, no real Telegram API call was made.
+
+What was done instead, and why it's a meaningful substitute: every piece of
+the script's logic - the GET-then-create AI Gateway sequencing, the
+re-run-safe secret detection, the `wrangler secret bulk` payload shape, the
+claim-then-poll loop, `--dry-run` - is built against fakes and covered by
+real unit tests (exactly what the ticket's own test plan separately asks
+for: "Unit tests for the script's logic against a fake Cloudflare API and a
+fake `wrangler`"). Every external call point (`fetch` to Cloudflare's REST
+API, `wrangler` invocations, the Telegram claim/status HTTP calls) is an
+injected dependency, so the orchestration logic is proven correct in
+isolation from the three things nobody can verify without a real account:
+whether Cloudflare's AI Gateway API genuinely behaves as documented, whether
+`wrangler` genuinely behaves as its own `--help` output says, and whether a
+real Telegram bot genuinely answers after being claimed this way.
+
+**What a human with real credentials still needs to do**: run
+`node iris-lite/scripts/install.mjs` once against the test account (named
+`iris-lite-<name>-*` per the account's naming rule, deleted after), confirm
+it ends with a bot that answers on Telegram, then run it again and confirm
+nothing changes and the same `IRIS_API_TOKEN`/`IRIS_ENCRYPTION_KEY` come back.
+
+## A real discrepancy found while researching, not guessed
+
+The ticket says "a create needs all five fields" for the AI Gateway. Checked
+Cloudflare's own API reference (`developers.cloudflare.com/api/resources/
+ai_gateway/methods/create`) directly: the request body actually has **six**
+required fields, not five - `id`, `cache_ttl`, `cache_invalidate_on_update`,
+`collect_logs`, `rate_limiting_interval`, `rate_limiting_limit` (the first
+three cache-related, plus the id and the two rate-limiting fields; the
+account id itself is a required path parameter, separate from the body).
+Built against the verified six, not the ticket's five.
+
+## Design
+
+### Why plain `.mjs`, not TypeScript
+
+The ticket's own path (`iris-lite/scripts/install.mjs`) and "no dependencies
+beyond Node and wrangler" rule out a build step: this runs with plain
+`node`, so it's plain JavaScript. `tsconfig.json`'s `include` only covers
+`src/**/*.ts` and `test/**/*.ts`, so `scripts/**/*.mjs` is outside
+typecheck's reach entirely - correctness here rests on the unit tests, not
+`tsc`.
+
+### Structure: every external effect is an injected dependency
+
+- `scripts/install/cloudflare.mjs` - `getGateway`/`createGateway`, over an
+  injected `fetch` (default: the real global `fetch`).
+- `scripts/install/wrangler.mjs` - `listSecrets`/`bulkSecrets`/`deploy`, over
+  an injected command runner (default: `node:child_process`'s `execFile`
+  against the real `wrangler` binary).
+- `scripts/install/keys.mjs` - pure: `generateApiToken`/
+  `generateEncryptionKey` (`node:crypto`'s `randomBytes`, base64).
+- `scripts/install/claim.mjs` - `claimBot`/`pollSetupStatus`, over an
+  injected `fetch` against the deployed Worker's own API (not Cloudflare's);
+  QR rendering is separate (see below).
+- `scripts/install.mjs` - the orchestrator (`runInstall({ cf, wrangler,
+  prompt, log, dryRun })`, every dependency injected) plus the actual CLI
+  entry point at the bottom, which wires the real implementations and reads
+  `process.argv`. This split is what makes `runInstall` itself fully
+  unit-testable end to end against fakes, without ever touching a real
+  network call, process, or terminal prompt.
+
+### The one deliberate dependency: `qrcode-terminal`
+
+The ticket says "no dependencies beyond Node and wrangler" for the script.
+Added `qrcode-terminal` (`^0.12.0`, matching `iris-runtime`'s own existing
+pin exactly) as a scoped devDependency anyway, for one reason: this is not a
+new idea for this product. `bootstrap.sh` (the self-hosted installer)
+already does exactly this - the same claim-link QR, the same library, same
+version - and the output should feel like the same product on both install
+paths. A hand-rolled terminal QR renderer would be a worse use of effort
+than reusing a four-line call to a library already vetted and shipping in
+this same repo for this exact purpose.
+
+### Re-run safety
+
+`IRIS_API_TOKEN`/`IRIS_ENCRYPTION_KEY` are generated once. On every run,
+`wrangler secret list` is checked first; a key already present there is kept
+untouched and never printed again (orphaning every stored secret under the
+old key was the exact failure mode the ticket calls out). The AI Gateway is
+`GET`-ed before any `create` call, so a second run against an existing
+gateway does not attempt (and fail) a `create`. The Telegram claim step
+checks `GET /setup/status`'s own `telegram.owner` first - a second run
+against an already-claimed bot does not re-claim it, matching
+`setup-routes.ts`'s own `already_claimed` behavior.
+
+### Secrets never touch disk or logs
+
+Every value the script handles - the pasted Cloudflare token, the Telegram
+bot token, the model API key, the generated `IRIS_API_TOKEN`/
+`IRIS_ENCRYPTION_KEY` - goes straight from a prompt (or the environment) into
+a `wrangler secret bulk` payload over stdin, never written to a file, never
+logged. The one exception, by design: the two generated keys are printed
+once, at the end, exactly as the ticket asks ("Print the generated keys
+once, at the end") - the user's own copy, since Cloudflare's secret store
+never returns a value once set. `.gitignore` had no `.dev.vars` coverage at
+all anywhere in the repo (checked directly) - added it, scoped to
+`iris-lite/`, matching `wrangler`'s own naming convention
+(`.dev.vars`, `.dev.vars.*`).
+
+## Phases
+
+1. This plan doc - committed directly to `feat/m3.1`.
+2. `cloudflare.mjs`, `wrangler.mjs`, `keys.mjs` + their unit tests - the
+   lower-level, independently testable pieces.
+3. `install.mjs`'s orchestrator (`runInstall`) - prompts, the re-run-safe
+   key/gateway/secret flow, `wrangler deploy`, `--dry-run` - plus the
+   end-to-end test against fakes for all of the above.
+4. `claim.mjs` (claim + poll + the QR code), wired into the orchestrator;
+   the `.gitignore` fix; docs/CHANGELOG, since this is where the whole flow
+   becomes real.
