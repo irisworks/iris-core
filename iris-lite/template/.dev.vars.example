@@ -11,3 +11,6 @@ IRIS_ENCRYPTION_KEY=
 # or PUT /config/model (for the model fields, with no redeploy needed). Listing a
 # blank optional secret here would block the Deploy-button form, which treats
 # every entry in this file as required.
+
+# Amazon Bedrock (IRIS_MODEL_PROVIDER=amazon-bedrock): IRIS_MODEL_API_KEY is a Bedrock bearer API key, IRIS_MODEL
+# is the model id (default us.anthropic.claude-sonnet-4-6), IRIS_MODEL_REGION the AWS region (default us-east-1).

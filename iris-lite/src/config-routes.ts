@@ -5,7 +5,7 @@ import { liveModels, MODEL_API_KEY_SECRET, MODEL_PROVIDER_SETTING, MODEL_SETTING
 
 export const CONFIG_MODEL_PATH = "/config/model";
 
-const REAL_PROVIDERS = new Set(["anthropic", "openai", "workers-ai"]);
+const REAL_PROVIDERS = new Set(["anthropic", "openai", "workers-ai", "amazon-bedrock"]);
 
 export async function configModel(request: Request, env: Env, id: string): Promise<Response> {
 	if (request.method !== "PUT") return errorResponse(405, "method_not_allowed", "use PUT", id);

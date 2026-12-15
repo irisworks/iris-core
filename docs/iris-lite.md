@@ -17,6 +17,22 @@ architecture, decisions, and the phased build order — see
 [the Iris Lite architecture and build plan](https://github.com/irisworks/iris-core/blob/main/docs/plans/2026-12-10-iris-lite-architecture-and-build-plan.md)
 on GitHub.
 
+## Amazon Bedrock
+
+Iris Lite can call Amazon Bedrock through its Converse API. Set
+`IRIS_MODEL_PROVIDER=amazon-bedrock`, then configure `IRIS_MODEL_API_KEY` as a
+Worker secret and `IRIS_MODEL_REGION` to the AWS Region where the bearer API key
+was created. The default region is `us-east-1`; the default model is
+`us.anthropic.claude-sonnet-4-6`. Set `IRIS_MODEL` to use another Bedrock model
+available in that Region.
+
+The Worker sends a bearer token directly to Bedrock with `fetch`; it does not
+use AWS SigV4 signing or the Node.js AWS SDK. The configured key must be a
+Bedrock bearer API key permitted to invoke the selected model. Short-term keys
+expire, so rotate them before expiry. Bedrock responses are buffered before
+being returned to the agent, and Lite records token counts but does not estimate
+Bedrock model costs yet.
+
 ## What the model is told
 
 Each conversation runs the `iris` extension, which builds the system prompt
@@ -305,3 +321,7 @@ checked in CI). It is not yet on npm: a second owner and 2FA on the
 `@irisworks` scope need settling first (see `docs/RELEASING.md`), so
 `npm install` against the real registry doesn't work yet. The Deploy button
 itself is a later milestone.
+
+The model lane defaults to Anthropic through the AI Gateway; `IRIS_MODEL_PROVIDER=amazon-bedrock`
+selects Amazon Bedrock's Converse endpoint instead (a Bedrock bearer API key, called straight from
+the Worker with `fetch`).
