@@ -95,7 +95,13 @@ export class IrisWorkspace extends DurableObject<Env> {
 
 	publishSessionActivity(sessionId: string): void {
 		const frame = new TextEncoder().encode(`event: activity\ndata: ${JSON.stringify({ sessionId })}\n\n`);
-		for (const controller of this.#activityStreams) controller.enqueue(frame);
+		for (const controller of [...this.#activityStreams]) {
+			try {
+				controller.enqueue(frame);
+			} catch {
+				this.#activityStreams.delete(controller);
+			}
+		}
 	}
 
 	createSession(input: { id: string; transport: SessionTransport; externalKey?: string; userId?: string; title?: string; metadata?: string }): SessionWire {

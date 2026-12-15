@@ -97,6 +97,17 @@ describe("iris-lite router", () => {
 			expect(saved).toEqual([{ name: "chat-1", file: "notes.txt", size: 5 }]);
 		});
 
+		it("accepts the full 128-character session ID limit", async () => {
+			const sessionId = "a".repeat(128);
+			const response = await worker.fetch(new Request(`https://example.com/sessions/${sessionId}/attachments`, {
+				method: "POST",
+				headers: { Authorization: "Bearer s3cret", "X-Filename": "notes.txt" },
+				body: "hello",
+			}), channelEnv);
+			expect(response.status).toBe(201);
+			expect(saved.at(-1)).toMatchObject({ name: sessionId });
+		});
+
 		it("needs the bearer token, the POST method and an X-Filename", async () => {
 			const noToken = await worker.fetch(new Request("https://example.com/sessions/chat-1/attachments", { method: "POST", body: "x", headers: { "X-Filename": "a" } }), channelEnv);
 			expect(noToken.status).toBe(401);

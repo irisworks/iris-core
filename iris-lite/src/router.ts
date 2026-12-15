@@ -94,7 +94,7 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	}
 }
 
-const ATTACHMENTS_PATH = /^\/sessions\/([\w-]{1,64})\/attachments$/;
+const ATTACHMENTS_PATH = /^\/sessions\/([\w-]{1,128})\/attachments$/;
 const SESSION_ACTION_PATH = /^\/sessions\/([\w-]{1,128})\/(warm|abort)$/;
 
 // Raw body plus an X-Filename header. The registry touch is added with the sessions routes (M1.8).
