@@ -1,6 +1,6 @@
 import { DEFAULT_MAX_UPLOAD_BYTES } from "@irisworks/iris-runtime/api-helpers";
 import { authorize } from "./auth";
-import { getOperation, MESSAGE_PATH, OPERATION_PATH, postMessage } from "./conversation-routes";
+import { getOperation, MESSAGE_PATH, OPERATION_PATH, postMessage, STREAM_PATH, streamSession } from "./conversation-routes";
 import type { Env } from "./env";
 import { errorResponse, requestId, withRequestId } from "./errors";
 import { sessionItem, SESSION_ID_PATH, sessionsCollection, SESSIONS_PATH } from "./sessions-routes";
@@ -31,6 +31,8 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	if (attachments) return uploadAttachment(request, env, id, attachments[1]);
 	const operation = OPERATION_PATH.exec(pathname);
 	if (operation) return getOperation(request, env, id, operation[1], operation[2]);
+	const stream = STREAM_PATH.exec(pathname);
+	if (stream) return streamSession(request, env, id, stream[1]);
 	const message = MESSAGE_PATH.exec(pathname);
 	if (message) return postMessage(request, env, id, message[1]);
 	if (pathname === SESSIONS_PATH) return sessionsCollection(request, env, id);
