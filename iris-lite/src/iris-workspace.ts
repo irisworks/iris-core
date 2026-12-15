@@ -116,6 +116,11 @@ export class IrisWorkspace extends DurableObject<Env> {
 		return this.#secrets.delete(name);
 	}
 
+	/** Plaintext values, only for IrisChannel to register with the redaction backstop; never returned by a route. */
+	secretValues(): Promise<string[]> {
+		return this.#secrets.values();
+	}
+
 	listSecrets() {
 		return this.#secrets.list();
 	}

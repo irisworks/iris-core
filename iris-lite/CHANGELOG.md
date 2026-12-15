@@ -4,6 +4,9 @@
 
 ### Added
 
+- Stored secrets are masked in the conversation routes (`/message`, `/operations/:id`, `/history`, `/stream`):
+  a value the model repeats, or a tool prints, comes back as `[REDACTED-SECRET]`. The masking list is reloaded
+  from the encrypted secrets when a conversation wakes, and before a Telegram reply.
 - Telegram claim and setup status (M2.6): `POST /telegram/claim` registers the Worker's own
   webhook with Telegram (idempotent, secret kept in the encrypted secrets) and returns a
   single-use `https://t.me/<bot>?start=<token>` link, valid 10 minutes. The first private
