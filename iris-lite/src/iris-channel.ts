@@ -344,6 +344,7 @@ export class IrisChannel extends DurableObject<Env> {
 		const encoder = new TextEncoder();
 		let ping: ReturnType<typeof setInterval> | undefined;
 		let watch: ConversationWatch | undefined;
+		let cancelled = false;
 		return new ReadableStream<Uint8Array>({
 			start: async (controller) => {
 				await this.#loadSecrets();
@@ -355,13 +356,24 @@ export class IrisChannel extends DurableObject<Env> {
 				};
 				emit(watch.value);
 				ping = setInterval(() => controller.enqueue(encoder.encode(SSE_PING)), 15_000);
+				// One at a time, in arrival order: the secrets load is async, and a later view must not overtake an earlier one.
+				let queue: Promise<void> = Promise.resolve();
 				watch.start(async (call) => {
 					if (call.kind !== "value") return;
-					await this.#loadSecrets(5_000);
-					emit(call.value);
+					queue = queue
+						.then(async () => {
+							await this.#loadSecrets(5_000);
+							if (!cancelled) emit(call.value);
+						})
+						.catch((error) => {
+							console.error("stream stopped: could not load the secrets to mask with", error);
+							if (!cancelled) controller.error(error); // never send a frame that could not be masked
+						});
+					await queue;
 				});
 			},
 			cancel: () => {
+				cancelled = true;
 				clearInterval(ping);
 				void watch?.stop();
 			},
