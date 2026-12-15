@@ -41,6 +41,7 @@ function toWire(row: SessionRow): SessionWire {
 export class IrisWorkspace extends DurableObject<Env> {
 	readonly #sessions: SessionRegistry;
 	readonly #schedules: Schedules;
+	readonly #activityStreams = new Set<ReadableStreamDefaultController<Uint8Array>>();
 	readonly #deleter: SessionDeleter = {
 		wipeConversation: (id) => this.env.IRIS_CHANNEL.getByName(id).deleteConversation(),
 		// A deleted conversation's events must not revive it. The alarm may now be stale; it fires, finds nothing due and re-arms.
@@ -64,6 +65,37 @@ export class IrisWorkspace extends DurableObject<Env> {
 		ctx.storage.sql.exec("INSERT OR IGNORE INTO memory VALUES ('global', '', ?, ?)", GLOBAL_MEMORY_SEED, Date.now());
 		this.#sessions = new SessionRegistry(ctx.storage.sql);
 		this.#secrets = new SecretStore(ctx.storage.sql, env.IRIS_ENCRYPTION_KEY);
+	}
+
+	fetch(request: Request): Response {
+		if (request.method !== "GET" || new URL(request.url).pathname !== "/watch") return new Response("Not found", { status: 404 });
+
+		let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+		let keepalive: ReturnType<typeof setInterval> | undefined;
+		const stream = new ReadableStream<Uint8Array>({
+			start: (streamController) => {
+				controller = streamController;
+				this.#activityStreams.add(streamController);
+				streamController.enqueue(new TextEncoder().encode(": connected\n\n"));
+				keepalive = setInterval(() => streamController.enqueue(new TextEncoder().encode(": keepalive\n\n")), 20_000);
+			},
+			cancel: () => {
+				if (controller) this.#activityStreams.delete(controller);
+				if (keepalive) clearInterval(keepalive);
+			},
+		});
+		return new Response(stream, {
+			headers: {
+				"Content-Type": "text/event-stream",
+				"Cache-Control": "no-cache",
+				Connection: "keep-alive",
+			},
+		});
+	}
+
+	publishSessionActivity(sessionId: string): void {
+		const frame = new TextEncoder().encode(`event: activity\ndata: ${JSON.stringify({ sessionId })}\n\n`);
+		for (const controller of this.#activityStreams) controller.enqueue(frame);
 	}
 
 	createSession(input: { id: string; transport: SessionTransport; externalKey?: string; userId?: string; title?: string; metadata?: string }): SessionWire {

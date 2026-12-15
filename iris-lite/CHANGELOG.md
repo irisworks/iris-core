@@ -39,6 +39,10 @@
   at most 4096 characters, with a typing indicator; the bot token and secrets the agent used are masked. Send errors 429/5xx retry with backoff.
   Delivery is at-least-once (the last delivered answer is recorded). `/reset`, `/stop` and `/compact` are handled
   before the model, and a message during a run steers it.
+- Control-plane parity routes: `POST /sessions/:id/warm` wakes a session,
+  `POST /sessions/:id/abort` aborts its active turn, and `GET /sessions/watch`
+  streams completed-turn activity. `POST /sessions/upload` accepts base64 JSON
+  and saves to a shared upload workspace; sub-agent uploads are not supported.
 - `iris-lite/` skeleton: the `@irisworks/iris-lite` package, an empty Worker, the
   thin template end users deploy from, and the `iris-lite` CI job (M1.1).
 - Bearer auth on every route except `GET /health` and `POST /telegram/webhook`

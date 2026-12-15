@@ -115,6 +115,16 @@ Bring your own key is the default; Workers AI is the no-key-needed option.
   (`@cf/openai/gpt-oss-120b`, confirmed against the account), and a
   conversation on it is told to mention, once, that it is the limited,
   no-key-needed option.
+- `POST /sessions/:id/warm` wakes an existing conversation without sending a
+  message. `POST /sessions/:id/abort` asks its agent turn to stop.
+- `GET /sessions/watch` is an authenticated server-sent event stream. It sends
+  an `activity` event with a `sessionId` whenever a conversation turn completes,
+  plus keepalives while the connection stays open.
+- `POST /sessions/upload` accepts JSON with `filename` and `contentBase64`,
+  returning `{ local, original }`. It stores the file in a shared upload
+  workspace; only `agentName: "main"` is supported because Lite does not yet
+  have sub-agent workspaces. Per-conversation uploads should use
+  `POST /sessions/:id/attachments`.
 
 ## Schedules
 

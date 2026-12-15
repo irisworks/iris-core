@@ -160,6 +160,14 @@ export class IrisChannel extends DurableObject<Env> {
 		return storeAttachment(this.#workspace, name, bytes);
 	}
 
+	/** Wakes the conversation object without submitting a message. */
+	warm(): void {}
+
+	/** Aborts the conversation's active agent turn. */
+	abort(): Promise<boolean> {
+		return this.harness.abort();
+	}
+
 	// shortcut: nothing writes "userId" yet (the sessions API, M1.8, will); Telegram's owner is fixed.
 	#userId(): string | undefined {
 		return memoryUserId(this.ctx.storage.kv.get<string>("transport"), this.ctx.storage.kv.get<string>("userId"));
@@ -207,13 +215,16 @@ export class IrisChannel extends DurableObject<Env> {
 		// Always touches the registry so the session list stays fresh; also traces to Langfuse when configured.
 		// Fire-and-forget: a registry hiccup must not stop the turn from answering.
 		onTurn: (messages) => {
-			const touched = this.env.IRIS_WORKSPACE.getByName("workspace")
-				.touchSession(this.ctx.id.name ?? this.ctx.id.toString())
+			const sessionId = this.ctx.id.name;
+			const workspace = this.env.IRIS_WORKSPACE.getByName("workspace");
+			const touched = workspace
+				.touchSession(sessionId ?? this.ctx.id.toString())
+				.then(() => (sessionId ? workspace.publishSessionActivity(sessionId) : undefined))
 				.catch((error) => console.error("touchSession failed", error));
 			this.ctx.waitUntil(touched);
 			if (!this.#langfuse) return;
 			const trace = traceTurn(this.#langfuse, messages, {
-				sessionId: this.ctx.id.name ?? this.ctx.id.toString(),
+				sessionId: sessionId ?? this.ctx.id.toString(),
 				transportId: this.ctx.storage.kv.get<string>("transport") ?? "api",
 				userId: this.#userId(),
 			});

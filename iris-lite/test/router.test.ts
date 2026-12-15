@@ -189,4 +189,96 @@ describe("iris-lite router", () => {
 			expect(response.status).toBe(413);
 		});
 	});
+
+	describe("control-plane parity routes", () => {
+		it("streams workspace activity from GET /sessions/watch", async () => {
+			const streamingEnv = {
+				IRIS_API_TOKEN: "s3cret",
+				IRIS_WORKSPACE: {
+					getByName: () => ({
+						fetch: async () => new Response(": connected\n\n", { headers: { "Content-Type": "text/event-stream" } }),
+					}),
+				},
+			} as unknown as Env;
+			const response = await worker.fetch(new Request("https://example.com/sessions/watch", { headers: { Authorization: "Bearer s3cret" } }), streamingEnv);
+			expect(response.status).toBe(200);
+			expect(response.headers.get("Content-Type")).toBe("text/event-stream");
+			expect(await response.text()).toContain(": connected");
+		});
+
+		it("wakes and aborts an existing session", async () => {
+			const id = "session-1";
+			const calls: string[] = [];
+			const actionEnv = {
+				IRIS_API_TOKEN: "s3cret",
+				IRIS_WORKSPACE: { getByName: () => ({ getSession: async () => ({ id }) }) },
+				IRIS_CHANNEL: {
+					getByName: (sessionId: string) => ({
+						warm: async () => calls.push(`warm:${sessionId}`),
+						abort: async () => calls.push(`abort:${sessionId}`),
+					}),
+				},
+			} as unknown as Env;
+			const post = (path: string) => worker.fetch(new Request(`https://example.com${path}`, {
+				method: "POST",
+				headers: { Authorization: "Bearer s3cret" },
+			}), actionEnv);
+
+			expect((await post(`/sessions/${id}/warm`)).status).toBe(200);
+			expect((await post(`/sessions/${id}/abort`)).status).toBe(200);
+			expect(calls).toEqual([`warm:${id}`, `abort:${id}`]);
+		});
+
+		it("uploads base64 content to the shared control-plane workspace", async () => {
+			let stored: { name: string; bytes: Uint8Array } | undefined;
+			const uploadEnv = {
+				IRIS_API_TOKEN: "s3cret",
+				IRIS_CHANNEL: {
+					getByName: (name: string) => ({
+						saveAttachment: async (fileName: string, bytes: Uint8Array) => {
+							expect(name).toBe("control-plane-uploads");
+							stored = { name: fileName, bytes };
+							return { path: `/workspace/attachments/${fileName}` };
+						},
+					}),
+				},
+			} as unknown as Env;
+			const uploadRequest = (body: unknown) => new Request("https://example.com/sessions/upload", {
+				method: "POST",
+				headers: { Authorization: "Bearer s3cret" },
+				body: JSON.stringify(body),
+			});
+			const response = await worker.fetch(
+				uploadRequest({ filename: "note.txt", contentBase64: btoa("hello") }),
+				uploadEnv,
+			);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toEqual({ local: "attachments/note.txt", original: "note.txt" });
+			expect(stored?.name).toBe("note.txt");
+			expect(new TextDecoder().decode(stored?.bytes)).toBe("hello");
+		});
+
+		it("rejects malformed or unsupported uploads and missing sessions", async () => {
+			const uploadEnv = {
+				IRIS_API_TOKEN: "s3cret",
+				IRIS_CHANNEL: { getByName: () => ({ saveAttachment: async () => ({ path: "/workspace/attachments/file" }) }) },
+			} as unknown as Env;
+			const postUpload = (body: unknown) => worker.fetch(new Request("https://example.com/sessions/upload", {
+				method: "POST",
+				headers: { Authorization: "Bearer s3cret" },
+				body: JSON.stringify(body),
+			}), uploadEnv);
+			expect((await postUpload({ filename: "x", contentBase64: "!" })).status).toBe(400);
+			expect((await postUpload({ filename: "x", contentBase64: btoa("x"), agentName: "agent-1" })).status).toBe(400);
+
+			const actionEnv = {
+				IRIS_API_TOKEN: "s3cret",
+				IRIS_WORKSPACE: { getByName: () => ({ getSession: async () => undefined }) },
+			} as unknown as Env;
+			expect((await worker.fetch(new Request("https://example.com/sessions/missing/warm", {
+				method: "POST",
+				headers: { Authorization: "Bearer s3cret" },
+			}), actionEnv)).status).toBe(404);
+		});
+	});
 });
