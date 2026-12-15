@@ -1,0 +1,208 @@
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import { Harness, MemoryStorage } from "@earendil-works/pi-durable";
+import { registerSecretValue } from "@irisworks/iris-runtime/redact";
+import { describe, expect, it, vi } from "vitest";
+import { fileTools } from "../src/files";
+import { irisRegistry } from "../src/iris-registry";
+import { answerText, callTelegram, chatTarget, commandOf, runCommand, TelegramReplies } from "../src/telegram-reply";
+import { fakeMemory } from "./fake-memory";
+import { nodeWorkspace } from "./node-workspace";
+
+const json = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status });
+
+// A fetch that plays these responses in order, and records what was sent.
+function fakeFetch(...responses: Response[]) {
+	const calls: { method: string; body: any }[] = [];
+	const fn = vi.fn(async (url: any, init: any) => {
+		calls.push({ method: String(url).split("/").pop()!, body: JSON.parse(init.body) });
+		return responses.shift() ?? json(200, { ok: true });
+	});
+	return { fn: fn as unknown as typeof fetch, calls };
+}
+const noSleep = vi.fn(async (_ms: number) => {});
+const api = (f: ReturnType<typeof fakeFetch>) => ({ token: "T", fetch: f.fn, sleep: noSleep });
+const memoryStore = () => {
+	let id: number | undefined;
+	return { get: () => id, set: (v: number) => void (id = v) };
+};
+
+describe("helpers", () => {
+	it("maps a conversation name back to its chat", () => {
+		expect(chatTarget("tg-42")).toEqual({ chatId: 42 });
+		expect(chatTarget("tg-n1001234")).toEqual({ chatId: -1001234 });
+		expect(chatTarget("tg-n1001234-7")).toEqual({ chatId: -1001234, threadId: 7 });
+		expect(chatTarget("web-1")).toBeUndefined();
+	});
+	it("recognises only /reset, /stop and /compact", () => {
+		expect(commandOf("/reset")).toBe("reset");
+		expect(commandOf(" /STOP@iris_bot now")).toBe("stop");
+		expect(commandOf("/compact")).toBe("compact");
+		expect(commandOf("/resetting")).toBeUndefined();
+		expect(commandOf("please /reset")).toBeUndefined();
+	});
+	it("takes the text parts of an assistant message", () => {
+		expect(answerText([{ role: "assistant", content: [{ type: "text", text: "Hi " }, { type: "toolCall" }, { type: "text", text: "there" }] }])).toBe("Hi there");
+	});
+});
+
+describe("sending", () => {
+	it("sends a formatted answer as HTML, split into chunks in order", async () => {
+		const f = fakeFetch();
+		const replies = new TelegramReplies(api(f), { chatId: 5, threadId: 9 }, memoryStore());
+		const lines = Array.from({ length: 300 }, (_, i) => `line ${i} **bold** ${"x".repeat(30)}`);
+		await replies.deliver(10, lines.join("\n"));
+		expect(f.calls.length).toBeGreaterThan(1);
+		for (const call of f.calls) {
+			expect(call.method).toBe("sendMessage");
+			expect(call.body).toMatchObject({ chat_id: 5, message_thread_id: 9, parse_mode: "HTML" });
+			expect(call.body.text.length).toBeLessThanOrEqual(4096);
+		}
+		expect(f.calls[0].body.text).toContain("<b>bold</b>");
+		const all = f.calls.map((c) => c.body.text).join("\n");
+		expect(all.indexOf("line 0 ")).toBeLessThan(all.indexOf("line 299 "));
+	});
+
+	it("redacts known secrets from everything it sends", async () => {
+		registerSecretValue("sekrit-value-12345");
+		const f = fakeFetch();
+		const replies = new TelegramReplies(api(f), { chatId: 5 }, memoryStore());
+		await replies.deliver(1, "the key is sekrit-value-12345 ok");
+		await replies.notice("also sekrit-value-12345");
+		const sent = JSON.stringify(f.calls);
+		expect(sent).not.toContain("sekrit-value-12345");
+		expect(sent).toContain("[REDACTED-SECRET]");
+	});
+
+	it("retries 429 (waiting what Telegram asks) and 5xx, then succeeds", async () => {
+		noSleep.mockClear();
+		const f = fakeFetch(json(429, { parameters: { retry_after: 3 } }), json(502), json(200));
+		expect(await callTelegram(api(f), "sendMessage", { text: "x" })).toBe(true);
+		expect(f.calls).toHaveLength(3);
+		expect(noSleep.mock.calls[0][0]).toBe(3000);
+	});
+
+	it("keeps the backoff when a 429 body is not JSON, and tries typing only once", async () => {
+		noSleep.mockClear();
+		const f = fakeFetch(new Response("<html>slow down</html>", { status: 429 }), json(200));
+		expect(await callTelegram(api(f), "sendMessage", {})).toBe(true);
+		expect(noSleep.mock.calls[0][0]).toBe(500);
+		const err = vi.spyOn(console, "error").mockImplementation(() => {});
+		const g = fakeFetch(json(500));
+		await new TelegramReplies(api(g), { chatId: 5 }, memoryStore()).typing();
+		expect(g.calls).toHaveLength(1);
+		err.mockRestore();
+	});
+
+	it("logs a permanent error and does not throw or retry", async () => {
+		const err = vi.spyOn(console, "error").mockImplementation(() => {});
+		const f = fakeFetch(json(400, { description: "chat not found" }));
+		const store = memoryStore();
+		await new TelegramReplies(api(f), { chatId: 5 }, store).deliver(1, "hello");
+		expect(f.calls).toHaveLength(1);
+		expect(err).toHaveBeenCalled();
+		expect(JSON.stringify(err.mock.calls)).not.toContain("bot"); // the URL holds the token
+		expect(store.get()).toBeUndefined(); // not delivered: the marker stays behind
+		err.mockRestore();
+	});
+
+	it("gives up after repeated 5xx and network errors without throwing", async () => {
+		const err = vi.spyOn(console, "error").mockImplementation(() => {});
+		const down = vi.fn(async () => {
+			throw new Error("network down");
+		}) as unknown as typeof fetch;
+		expect(await callTelegram({ token: "T", fetch: down, sleep: noSleep }, "sendMessage", {})).toBe(false);
+		expect(down).toHaveBeenCalledTimes(5);
+		err.mockRestore();
+	});
+
+	it("sends typing as a chat action", async () => {
+		const f = fakeFetch();
+		await new TelegramReplies(api(f), { chatId: 5 }, memoryStore()).typing();
+		expect(f.calls[0]).toMatchObject({ method: "sendChatAction", body: { chat_id: 5, action: "typing" } });
+	});
+});
+
+describe("delivery after an eviction", () => {
+	it("sends an answer once when Pi asks again after it was delivered", async () => {
+		const f = fakeFetch();
+		const store = memoryStore(); // the object's storage: survives the eviction
+		await new TelegramReplies(api(f), { chatId: 5 }, store).deliver(7, "answer");
+		await new TelegramReplies(api(f), { chatId: 5 }, store).deliver(7, "answer"); // new instance, as after a restart
+		expect(f.calls).toHaveLength(1);
+	});
+
+	it("sends again when the marker is behind (the object died before recording it)", async () => {
+		const f = fakeFetch();
+		const store = memoryStore();
+		store.set(3); // an earlier answer
+		await new TelegramReplies(api(f), { chatId: 5 }, store).deliver(7, "answer");
+		expect(f.calls).toHaveLength(1);
+		expect(store.get()).toBe(7);
+	});
+});
+
+describe("commands", () => {
+	it("runs the matching Pi call, then says so", async () => {
+		const ops = { reset: vi.fn(async () => {}), stop: vi.fn(async () => true), compact: vi.fn(async () => {}) };
+		const notice = vi.fn(async () => true);
+		await runCommand("reset", ops, notice);
+		await runCommand("stop", ops, notice);
+		expect([ops.reset.mock.calls.length, ops.stop.mock.calls.length, ops.compact.mock.calls.length]).toEqual([1, 1, 0]);
+		expect(notice).toHaveBeenCalledTimes(2);
+	});
+});
+
+// The hook and the Pi calls the channel makes, on a real Harness (in-memory storage) and a scripted model.
+describe("reply hook on a real Harness", () => {
+	async function open(script: ReturnType<typeof fauxAssistantMessage>[]) {
+		const faux = fauxProvider();
+		faux.setResponses(script);
+		const models = createModels();
+		models.setProvider(faux.provider);
+		const model = faux.getModel();
+		const answers: { id: number; text: string }[] = [];
+		let requests = 0;
+		const registry = irisRegistry({
+			transportId: () => "telegram",
+			constitutionOverride: async () => undefined,
+			memory: fakeMemory(),
+			fileTools: fileTools(nodeWorkspace()),
+			onAnswer: (id, messages) => void answers.push({ id, text: answerText(messages) }),
+			onRequest: () => void requests++,
+		});
+		const harness = await Harness.open(new MemoryStorage(), { models, registry }, ctx);
+		const root = await harness.root(ctx, { agent: { model: { provider: model.provider, modelId: model.id } } });
+		return { root, answers, requests: () => requests, close: () => harness.close(ctx) };
+	}
+	const tool = () => fauxAssistantMessage(fauxToolCall("memory", { scope: "chat", action: "read" } as never), { stopReason: "toolUse" });
+
+	it("hands the final answer, once, and signals each model request", async () => {
+		const t = await open([tool(), fauxAssistantMessage("**done**")]);
+		expect((await (await t.root.submit({ type: "input", content: "hi" }, ctx)).wait(ctx)).status).toBe("done");
+		await vi.waitFor(() => expect(t.answers).toHaveLength(1)); // afterRun runs just after the submission settles
+		expect(t.answers[0].text).toBe("**done**");
+		expect(t.requests()).toBe(2); // run start + after the tool round
+		await t.close();
+	});
+
+	it("takes a message sent during a run with whenBusy: steer", async () => {
+		const t = await open([tool(), fauxAssistantMessage("first"), fauxAssistantMessage("second")]);
+		const a = await t.root.submit({ type: "input", content: "one" }, ctx);
+		const b = await t.root.submit({ type: "input", content: "two", whenBusy: "steer" }, ctx);
+		expect((await a.wait(ctx)).status).toBe("done");
+		expect((await b.wait(ctx)).status).toBe("done");
+		await t.close();
+	});
+
+	it("starts a new context on reset, and answer ids keep growing so the delivery marker stays valid", async () => {
+		const t = await open([fauxAssistantMessage("one"), fauxAssistantMessage("two")]);
+		await (await t.root.submit({ type: "input", content: "hi" }, ctx)).wait(ctx);
+		await t.root.reset(undefined, ctx);
+		await (await t.root.submit({ type: "input", content: "again" }, ctx)).wait(ctx);
+		await vi.waitFor(() => expect(t.answers).toHaveLength(2));
+		expect(t.answers[1].id).toBeGreaterThan(t.answers[0].id);
+		await vi.waitFor(async () => expect((await t.root.entries({}, 100, undefined, ctx)).items.map((e) => e.kind)).toContain("pi.reset"));
+		await t.close();
+	});
+});

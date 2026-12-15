@@ -29,6 +29,10 @@ export interface IrisExtensionOptions {
 	onTurn?: (messages: readonly unknown[]) => void | Promise<void>;
 	/** True when this conversation is running on the no-key-needed Workers AI path - the limited option. */
 	limitedModel?: boolean;
+	/** Called with a run's final answer (the entry id and its messages) once it is committed; it must not throw. Pi asks again after a crash. */
+	onAnswer?: (entryId: number, messages: readonly unknown[]) => void | Promise<void>;
+	/** Called before each model request (the start of a run and after each tool round); for the typing indicator. Must not throw. */
+	onRequest?: () => void;
 }
 
 const API_CHANNEL = "You are talking through the Iris Lite API. Reply in plain Markdown.";
@@ -76,7 +80,7 @@ export function irisExtension(options: IrisExtensionOptions) {
 			...(options.secrets ? [secretsTool(options.secrets), serviceFetchTool(options.secrets)] : []),
 			...(options.fileTools ?? []),
 		].map((tool) => redactTool(tool)),
-		hooks: options.onTurn ? [turnHook(options.onTurn)] : [],
+		hooks: [...(options.onTurn ? [turnHook(options.onTurn)] : []), ...(options.onAnswer || options.onRequest ? [replyHook(options)] : [])],
 		sections: [
 			section("constitution", async () => (await options.constitutionOverride())?.trim() || CONSTITUTION),
 			section("channel", () => getPromptProfile(options.transportId())?.formattingSection ?? API_CHANNEL),
@@ -110,6 +114,22 @@ function turnHook(onTurn: NonNullable<IrisExtensionOptions["onTurn"]>) {
 			} catch (error) {
 				console.warn("could not read the turn for tracing", error);
 			}
+			return undefined;
+		},
+	});
+}
+
+// Hands the answer to the transport from inside the object, so a crash before the send is retried by Pi (afterRun asks again).
+function replyHook(options: Pick<IrisExtensionOptions, "onAnswer" | "onRequest">) {
+	return hook(GenerationTask, {
+		beforeRequest: () => {
+			options.onRequest?.();
+			return undefined;
+		},
+		afterRun: async (run, api, context) => {
+			if (!options.onAnswer) return undefined;
+			const page = await api.entries({ minEntryId: run.answer, maxEntryId: run.answer, order: "ascending" }, 1, undefined, context);
+			await options.onAnswer(run.answer, page.items.flatMap((entry) => entry.model ?? []));
 			return undefined;
 		},
 	});
