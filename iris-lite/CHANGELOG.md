@@ -144,6 +144,14 @@
   under `/workspace/attachments` with the same names and caps as uploads. The agent is told the
   file's name, type, size and path, plus the caption. A file over Telegram's 20 MB bot limit, over
   a workspace cap, or that fails to download gets a short reply in the chat instead.
+- Installer script (M3.1): `scripts/install.mjs`, run with `node` - signs in with a pasted
+  Cloudflare API token, asks for the Telegram bot token and a model provider/key/id, generates
+  `IRIS_API_TOKEN`/`IRIS_ENCRYPTION_KEY` once (never again on a re-run - `wrangler secret list`
+  detects an existing one and keeps it), creates the AI Gateway (`GET` first, so a re-run never
+  attempts a `create` against one that already exists), sets the Worker's secrets with
+  `wrangler secret bulk` and deploys, then claims the Telegram bot and prints a scannable `t.me`
+  link as a terminal QR code. `--dry-run` reports what it would do without doing it. Safe to run
+  again - that is also the upgrade path.
 
 ### Changed
 

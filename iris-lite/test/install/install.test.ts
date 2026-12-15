@@ -20,8 +20,16 @@ function fakeCf(gateway: { id: string }, created = false) {
 function fakeWrangler(existingSecrets: string[] = []) {
 	const listSecrets = vi.fn().mockResolvedValue(new Set(existingSecrets));
 	const bulkSecrets = vi.fn().mockResolvedValue(undefined);
-	const deploy = vi.fn().mockResolvedValue("Deployed");
+	const deploy = vi.fn().mockResolvedValue({ stdout: "Deployed", url: "https://iris-lite-dev.example.workers.dev" });
 	return { listSecrets, bulkSecrets, deploy };
+}
+
+function fakeClaim({ alreadyClaimed = false, link = "https://t.me/my_bot?start=abc123" } = {}) {
+	const getSetupStatus = vi.fn().mockResolvedValue({ telegram: { owner: alreadyClaimed ? "claimed" : "unclaimed" } });
+	const claimBot = vi.fn().mockResolvedValue({ link });
+	const printClaimQr = vi.fn().mockResolvedValue(undefined);
+	const pollUntilClaimed = vi.fn().mockResolvedValue({ telegram: { owner: "claimed" } });
+	return { getSetupStatus, claimBot, printClaimQr, pollUntilClaimed };
 }
 
 const STANDARD_ANSWERS = [
@@ -34,13 +42,14 @@ const STANDARD_ANSWERS = [
 ];
 
 describe("runInstall", () => {
-	it("a fresh run generates both keys, sets every secret, creates the gateway, and deploys", async () => {
+	it("a fresh run generates both keys, sets every secret, creates the gateway, deploys, and claims the bot", async () => {
 		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
 		const cf = fakeCf({ id: "iris-lite" }, true);
 		const wrangler = fakeWrangler([]); // no secrets set yet
+		const claim = fakeClaim();
 		const log = vi.fn();
 
-		const result = await runInstall({ prompt, cf, wrangler, log });
+		const result = await runInstall({ prompt, cf, wrangler, claim, log });
 
 		expect(cf.ensureGateway).toHaveBeenCalledWith("acct-1", "cf-tok-1");
 		expect(wrangler.bulkSecrets).toHaveBeenCalledTimes(1);
@@ -57,17 +66,37 @@ describe("runInstall", () => {
 		expect(result.created).toBe(true);
 		expect(result.apiToken).toBeTypeOf("string");
 		expect(result.encryptionKey).toBeTypeOf("string");
+		// the claim flow runs, authenticated with the freshly generated token
+		expect(claim.getSetupStatus).toHaveBeenCalledWith("https://iris-lite-dev.example.workers.dev", result.apiToken);
+		expect(claim.claimBot).toHaveBeenCalledWith("https://iris-lite-dev.example.workers.dev", result.apiToken);
+		expect(claim.printClaimQr).toHaveBeenCalledWith("https://t.me/my_bot?start=abc123", log);
+		expect(claim.pollUntilClaimed).toHaveBeenCalledTimes(1);
+		expect(result.claimed).toBe(true);
 		// printed once, at the end
 		expect(log.mock.calls.some((call) => String(call[0]).includes(result.apiToken as string))).toBe(true);
 	});
 
-	it("a second run keeps IRIS_API_TOKEN and IRIS_ENCRYPTION_KEY out of the bulk payload entirely", async () => {
+	it("skips claiming (already claimed) without calling claimBot again", async () => {
+		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
+		const cf = fakeCf({ id: "iris-lite" }, true);
+		const wrangler = fakeWrangler([]);
+		const claim = fakeClaim({ alreadyClaimed: true });
+
+		const result = await runInstall({ prompt, cf, wrangler, claim, log: vi.fn() });
+
+		expect(claim.getSetupStatus).toHaveBeenCalledTimes(1);
+		expect(claim.claimBot).not.toHaveBeenCalled();
+		expect(result.claimed).toBe(true);
+	});
+
+	it("a second run keeps IRIS_API_TOKEN and IRIS_ENCRYPTION_KEY out of the bulk payload, and skips the claim check entirely (the token's value cannot be read back)", async () => {
 		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
 		const cf = fakeCf({ id: "iris-lite" }, false); // already exists
 		const wrangler = fakeWrangler(["IRIS_API_TOKEN", "IRIS_ENCRYPTION_KEY", "TELEGRAM_BOT_TOKEN"]);
+		const claim = fakeClaim();
 		const log = vi.fn();
 
-		const result = await runInstall({ prompt, cf, wrangler, log });
+		const result = await runInstall({ prompt, cf, wrangler, claim, log });
 
 		const secrets = wrangler.bulkSecrets.mock.calls[0][0];
 		expect(secrets).not.toHaveProperty("IRIS_API_TOKEN");
@@ -75,16 +104,21 @@ describe("runInstall", () => {
 		expect(result.apiToken).toBeUndefined();
 		expect(result.encryptionKey).toBeUndefined();
 		expect(result.created).toBe(false);
+		expect(result.claimed).toBe(false);
+		expect(claim.getSetupStatus).not.toHaveBeenCalled();
+		expect(claim.claimBot).not.toHaveBeenCalled();
 		// never printed, since nothing was generated
 		expect(log.mock.calls.some((call) => String(call[0]).includes("IRIS_API_TOKEN (save this"))).toBe(false);
+		expect(log.mock.calls.some((call) => String(call[0]).includes("cannot read its value back"))).toBe(true);
 	});
 
 	it("workers-ai needs no model API key, and does not prompt for one", async () => {
 		const { prompt, asked } = fakePrompt(["acct-1", "cf-tok-1", "tg-tok-1", "workers-ai", ""]);
 		const cf = fakeCf({ id: "iris-lite" }, true);
 		const wrangler = fakeWrangler([]);
+		const claim = fakeClaim();
 
-		const result = await runInstall({ prompt, cf, wrangler, log: vi.fn() });
+		const result = await runInstall({ prompt, cf, wrangler, claim, log: vi.fn() });
 
 		expect(asked).toHaveLength(5); // no "API key" prompt for workers-ai
 		const secrets = wrangler.bulkSecrets.mock.calls[0][0];
@@ -97,24 +131,27 @@ describe("runInstall", () => {
 		const { prompt } = fakePrompt(["acct-1", "cf-tok-1", "tg-tok-1", "made-up-provider"]);
 		const cf = fakeCf({ id: "iris-lite" });
 		const wrangler = fakeWrangler([]);
+		const claim = fakeClaim();
 
-		await expect(runInstall({ prompt, cf, wrangler, log: vi.fn() })).rejects.toThrow(/unknown model provider/);
+		await expect(runInstall({ prompt, cf, wrangler, claim, log: vi.fn() })).rejects.toThrow(/unknown model provider/);
 		expect(cf.ensureGateway).not.toHaveBeenCalled();
 		expect(wrangler.bulkSecrets).not.toHaveBeenCalled();
 	});
 
 	describe("--dry-run", () => {
-		it("touches no mutating call, but still reports what it would do", async () => {
+		it("touches no mutating call, including the claim flow, but still reports what it would do", async () => {
 			const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
 			const cf = fakeCf({ id: "iris-lite" });
 			const wrangler = fakeWrangler([]);
+			const claim = fakeClaim();
 			const log = vi.fn();
 
-			const result = await runInstall({ prompt, cf, wrangler, log, dryRun: true });
+			const result = await runInstall({ prompt, cf, wrangler, claim, log, dryRun: true });
 
 			expect(cf.ensureGateway).not.toHaveBeenCalled();
 			expect(wrangler.bulkSecrets).not.toHaveBeenCalled();
 			expect(wrangler.deploy).not.toHaveBeenCalled();
+			expect(claim.claimBot).not.toHaveBeenCalled();
 			expect(wrangler.listSecrets).toHaveBeenCalledTimes(1); // read-only, fine to still check
 			expect(result.dryRun).toBe(true);
 			expect(log.mock.calls.some((call) => String(call[0]).includes("--dry-run"))).toBe(true);
