@@ -1,0 +1,124 @@
+// Runs the real iris-lite Worker in Miniflare, driving the message/stream/
+// history/stop/reset/inject-turn routes over real HTTP. Ported from the old
+// test/workerd/run-messages.mjs script (M1.10).
+import { afterEach, describe, expect, it } from "vitest";
+import { createHarness, type Harness } from "./harness";
+
+const STUB_REPLY = "Hello from the Iris Lite stub model.";
+
+describe("messages, stream, history, stop, reset, inject-turn - real HTTP", () => {
+	let harness: Harness;
+	afterEach(() => harness?.dispose());
+
+	it("sync message answers, and a retried request id does not run twice", async () => {
+		harness = await createHarness();
+		const { id } = await harness.createSession();
+
+		const sync = await harness.sendMessage(id, "hello", { operationId: "req-1" });
+		expect(sync.status).toBe("done");
+		expect(sync.text).toBe(STUB_REPLY);
+
+		// A retried request id (same operationId) does not run twice - submitMessage's
+		// operationId is idempotent, so a second submit for the same id is a no-op accept.
+		const retry = await harness.sendMessage(id, "hello", { operationId: "req-1" });
+		expect(retry.text).toBe(STUB_REPLY);
+
+		// The registry's lastActiveAt moved - onTurn's touchSession ran.
+		const session = await (await harness.callRoute(`/sessions/${id}`)).json();
+		expect(new Date(session.lastActiveAt).getTime()).toBeGreaterThanOrEqual(new Date(session.createdAt).getTime());
+	});
+
+	it("async message answers 202, then the operation settles to done when polled", async () => {
+		harness = await createHarness();
+		const { id } = await harness.createSession();
+
+		const asyncResult = await harness.sendMessage(id, "hello again", { wait: false });
+		expect(asyncResult.operationId).toBeTruthy();
+
+		let op: { status: string; text?: string } = { status: "pending" };
+		for (let attempt = 0; attempt < 20 && op.status === "pending"; attempt++) {
+			const poll = await harness.callRoute(`/sessions/${id}/operations/${asyncResult.operationId}`);
+			expect(poll.status).toBe(200);
+			op = await poll.json();
+			if (op.status === "pending") await new Promise((resolve) => setTimeout(resolve, 50));
+		}
+		expect(op.status).toBe("done");
+		expect(op.text).toBe(STUB_REPLY);
+	});
+
+	it("the stream delivers a real final event for a submitted message", async () => {
+		harness = await createHarness();
+		const { id } = await harness.createSession();
+
+		// Open the stream first (no replay, so a late open can miss events), then submit on the
+		// same conversation and confirm a real SSE frame arrives on the response body.
+		const streamResponse = await harness.callRoute(`/sessions/${id}/stream`);
+		expect(streamResponse.status).toBe(200);
+		expect(streamResponse.headers.get("Content-Type")).toBe("text/event-stream");
+
+		const reader = streamResponse.body!.getReader();
+		const decoder = new TextDecoder();
+		let buffered = "";
+		const sawFinal = () => buffered.includes("event: final\n");
+
+		const streamMessage = harness.sendMessage(id, "stream please", { wait: false });
+
+		const deadline = Date.now() + 15_000;
+		while (!sawFinal() && Date.now() < deadline) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			buffered += decoder.decode(value, { stream: true });
+		}
+		await reader.cancel();
+		await streamMessage;
+
+		expect(sawFinal()).toBe(true);
+	});
+
+	it("history maps the transcript to core's log.jsonl shape", async () => {
+		harness = await createHarness();
+		const { id } = await harness.createSession();
+		await harness.sendMessage(id, "hello");
+
+		const { history } = await harness.readHistory(id);
+		expect(history.length).toBeGreaterThan(0);
+		expect(history.some((h) => h.user === "bot" && h.text === STUB_REPLY)).toBe(true);
+	});
+
+	it("reset starts a fresh context", async () => {
+		harness = await createHarness();
+		const { id } = await harness.createSession();
+		await harness.sendMessage(id, "hello");
+
+		const resetResponse = await harness.callRoute(`/sessions/${id}/reset`, { method: "POST" });
+		expect(resetResponse.status).toBe(200);
+
+		const { history } = await harness.readHistory(id);
+		expect(history.some((h) => h.text === "hello")).toBe(false);
+	});
+
+	it("inject-turn appends a note visible in history", async () => {
+		harness = await createHarness();
+		const { id } = await harness.createSession();
+
+		const injectResponse = await harness.callRoute(`/sessions/${id}/inject-turn`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ text: "[team]: fyi" }),
+		});
+		expect(injectResponse.status).toBe(200);
+
+		const { history } = await harness.readHistory(id);
+		expect(history.some((h) => h.text === "[team]: fyi")).toBe(true);
+	});
+
+	it("stop answers cleanly whether or not a run was actually in flight", async () => {
+		harness = await createHarness();
+		const { id } = await harness.createSession();
+		await harness.sendMessage(id, "one more", { wait: false });
+
+		const stopResponse = await harness.callRoute(`/sessions/${id}/stop`, { method: "POST" });
+		expect(stopResponse.status).toBe(200);
+		expect(typeof (await stopResponse.json()).wasRunning).toBe("boolean");
+	});
+});

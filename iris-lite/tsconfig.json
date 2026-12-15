@@ -13,5 +13,5 @@
 		"types": ["@cloudflare/workers-types"]
 	},
 	"include": ["src/**/*.ts", "test/**/*.ts"],
-	"exclude": ["node_modules", "template"]
+	"exclude": ["node_modules", "template", "test/workerd"]
 }
