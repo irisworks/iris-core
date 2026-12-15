@@ -77,7 +77,7 @@ export class Schedules {
 			const second = nextTick(event.schedule, event.timezone, next);
 			if (second !== undefined && second - next < minIntervalMs) return { error: `a repeating event can fire at most once every ${minIntervalMs / 60_000} minutes` };
 		}
-		const id = `schedule-${now}-${crypto.randomUUID().slice(0, 4)}`;
+		const id = `schedule-${now}-${crypto.randomUUID().slice(0, 8)}`;
 		const at = event.type === "one-shot" ? event.at : null;
 		const [schedule, timezone] = event.type === "periodic" ? [event.schedule, event.timezone] : [null, null];
 		this.sql.exec(
