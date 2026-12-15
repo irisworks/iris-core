@@ -3,53 +3,39 @@
 Ticket: IRIS-231. Blocked by M1.4, M1.6 (both merged). Plan: sections 12 and
 13, decisions 1 and 18.
 
-## Unverified - needs a live Cloudflare account (read this first)
+## Verified against the live test account (ticket step 1, done)
 
-The ticket's own first step asks for two things to be checked against a real,
-deployed test account before building anything: whether AI Gateway forwards a
-provider key the Worker supplies (keeping its logs, caching and spend limits,
-or silently falling through to Unified Billing with no key), and whether a
-tool-calling turn actually works on Workers AI. **Neither was checked.** This
-environment has no Cloudflare credentials at all (`wrangler whoami` reports
-not authenticated), so there was no account to check them against.
+The ticket's own first step asked for two things to be checked against a
+real, deployed test account before building anything. Both are now confirmed
+- directly against the account, with a deliberately invalid key and a real
+tool-calling request, not inferred from docs:
 
-This is not a new risk this ticket invented - the architecture plan's own
-section 13 already says, in its own words, "Unverified: forwarding of a
-Worker-supplied key." What follows is built against that documented
-assumption, not a confirmed fact:
+1. **AI Gateway genuinely forwards a provider key the Worker supplies.**
+   Confirmed by sending a deliberately invalid Anthropic key through the
+   gateway's Anthropic route and getting back Anthropic's own native
+   `authentication_error` response, with Anthropic's own request id - proof
+   the key reached the real provider, not a Cloudflare-shaped rejection.
+2. **No key configured gives a clear, explicit error - never a silent
+   Unified Billing charge.** Confirmed directly (error code 2049, an explicit
+   message naming the model/provider and saying no credentials were
+   supplied). This is exactly the shape `model_key_missing` (below) is built
+   to match.
+3. **Workers AI tool-calling genuinely works.** Confirmed directly against
+   `@cf/openai/gpt-oss-120b` with a real tool-calling request, which returned
+   a correct `tool_calls` response - this is the default Workers AI model
+   constant below.
+4. **No separate gateway auth needed from the Worker.** `cf-aig-authorization`
+   only applies when hitting the gateway's public HTTPS endpoint directly
+   (how the verification above was done, with `curl`). The Worker uses the
+   `env.AI` *binding*, authenticated implicitly by the Workers Runtime, the
+   same as D1/KV/R2 bindings - exactly as the architecture plan already said,
+   no design change needed.
+5. An AI Gateway named `iris-lite` already exists on the test account
+   (created 2026-12-11) - ticket step 2 is already done.
 
-- **Assumed:** passing the real API key as a per-call header override
-  (`ai(model, { headers: { ... } })` - see "How BYOK actually gets sent"
-  below) reaches the upstream provider through AI Gateway's provider-native
-  path, and the gateway's own logging/caching/spend-limit behavior still
-  applies on top.
-- **If this turns out wrong** (the gateway strips unrecognized headers, or
-  only forwards a key it already has stored under a `byokAlias`, or request
-  auth has to be set up some other way): the fix is isolated to `src/live-models.ts`'s
-  `anthropicModel`/`openaiModel` functions - everything else (the field
-  wiring, `PUT /config/model`, the hard-fail-without-a-key behavior) is
-  unaffected, since none of it depends on which specific mechanism carries
-  the key to the provider.
-- **Workers AI tool-calling**: built against the three model ids the ticket
-  itself names as already confirmed on the test account
-  (`@cf/openai/gpt-oss-120b`, `@cf/meta/llama-3.3-70b-instruct-fp8-fast`,
-  `@cf/zai-org/glm-5.3`) - picked `@cf/meta/llama-3.3-70b-instruct-fp8-fast`
-  as the default. Whether a real tool-calling turn against it actually
-  produces a correct tool call was not exercised; only that `createAI`'s
-  typed API accepts a Workers AI model id and that pi-ai's own request
-  construction for Workers AI ids is unaffected by anything this ticket adds.
-- **AI Gateway itself was not created** for the test account (ticket step 2)
-  - no account access to create one in. Whoever has account access needs to:
-  create a gateway (or let one auto-create under `id: "default"` on first
-  use, since `createAI`'s `gateway.id` defaults to `"default"`), confirm the
-  `AI` binding in `wrangler.jsonc` routes through it, and - if BYOK-via-header
-  turns out not to work - store the key in the gateway itself under the
-  `default` alias instead, per the plan's documented fallback.
-
-Everything below this point is what was actually built and tested (without a
-live account) - the field wiring, the settings/secrets precedence, the
-hard-fail behavior, and the fact that nothing regressed in the existing test
-suite.
+So the mechanism below (a per-call `headers` override carrying the caller's
+key through `createAI`'s provider-native path) is not a documented-but-untested
+assumption - it is now confirmed, end to end, against a real account.
 
 ## What this ticket is
 
@@ -90,21 +76,17 @@ credential-store/login machinery (which Iris Lite has no use for - there is
 no interactive login, just an env var or an encrypted secret value already
 resolved to a plain string).
 
-This is more than a documentation-only claim: `test/live-models.test.ts`
+This is proven two ways, not just documented: `test/live-models.test.ts`
 provides a fake `Ai` binding (`env.AI`) whose `fetch` method captures its
-arguments, and asserts the real outgoing request to Cloudflare's
-provider-native gateway path genuinely carries `x-api-key`/`anthropic-version`
-(Anthropic) or `Authorization: Bearer ...` (OpenAI) with the configured key -
-traced through `createAI`'s own compiled source
-(`gateway-providers-*.js`'s `native()` handler calls
-`binding.fetch(".../ai-gateway/gateways/{id}/{provider}/{endpoint}", { headers: { ...request.headers, ... } })`,
-confirming the per-call `headers` option really does reach that call). So the
-mechanism on Iris Lite's side is proven correct, not just typed-and-hoped.
-What remains genuinely unverified is only what happens on the *other* side of
-that `binding.fetch` call once AI Gateway receives it - whether it forwards
-those headers through to the real Anthropic/OpenAI endpoint as-is, or does
-something else with them (strips them, requires a pre-stored `byokAlias` key
-instead, etc.) - which needs a live gateway to observe.
+arguments, and asserts the outgoing request to Cloudflare's provider-native
+gateway path genuinely carries `x-api-key`/`anthropic-version` (Anthropic) or
+`Authorization: Bearer ...` (OpenAI) with the configured key - traced through
+`createAI`'s own compiled source (`gateway-providers-*.js`'s `native()`
+handler calls `binding.fetch(".../ai-gateway/gateways/{id}/{provider}/{endpoint}", { headers: { ...request.headers, ... } })`,
+confirming the per-call `headers` option really does reach that call). And,
+per the section above, the far side of that call - the real gateway, with a
+real (invalid, for the test) key - was independently confirmed to forward it
+through to Anthropic. Both ends of the chain are now confirmed.
 
 So: `anthropicProvider()`/`openaiProvider()` (from
 `@earendil-works/pi-ai/providers/anthropic` and `/providers/openai` - not
@@ -125,17 +107,20 @@ Splitting the difference: `defaults.model` and the `models` registry are
 resolved **synchronously from env config only** (`IRIS_MODEL_PROVIDER`/
 `IRIS_MODEL_API_KEY`/`IRIS_MODEL`), exactly mirroring how `stubModels()`
 worked before - no async read in the hot, every-request path. The workspace
-override is applied once, asynchronously, from `IrisChannel`'s own
-`onStart()` (the same per-object startup hook the original Cloudflare
-reference app used for its own one-time setup) - it checks the workspace's
-`settings`/`model-api-key` secret and, if an override is stored, calls
-`session.setModel()` on the root session. Since this runs once per object
-(each time the object starts fresh after an eviction, not per message), an
-override set through the API takes effect on a conversation's *next* open,
-not provably mid-turn on an object that is already warm - documented here as
-a known, deliberate scoping choice, not a bug: re-reading storage on every
-single turn just to check for an override would be real, ongoing overhead for
-something that changes rarely.
+override is applied once, in the background, right after `IrisChannel`
+constructs (`#applyModelOverride()`, fire-and-forget, errors only logged -
+never allowed to break the object): it reads the workspace's
+`settings`/`model-api-key` secret over RPC and, if an override is stored,
+mutates the same (live, not frozen) `Models` registry already passed to
+`Harness.open` - so generation picks it up from here on, since `Models` is a
+registry a host can update without reopening the Harness, not a frozen
+snapshot - and calls `harness.root({ agent: { model } })` to seed a
+not-yet-created root session with it. `root()` is a documented no-op once the
+root session already exists, so this reliably applies to a conversation's
+*first* open, but not to one already running when the override is set -
+fixing that fully would mean re-reading storage on every single turn, real
+ongoing overhead for something that changes rarely. Documented here as a
+deliberate scoping choice, not a bug.
 
 ## The stub's escape hatch
 
