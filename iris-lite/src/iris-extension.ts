@@ -15,6 +15,8 @@ export interface IrisExtensionOptions {
 	memory: MemoryBackend;
 	/** The workspace file tools, when the conversation has a workspace. */
 	fileTools?: readonly ToolRegistration[];
+	/** The Browser Run tool, when the Worker has browser bindings. */
+	browserTool?: ToolRegistration;
 	/** This conversation's scheduled events. Absent when the conversation has no name to deliver to. */
 	schedules?: {
 		create(event: IrisEvent): Promise<{ id: string } | { error: string }>;
@@ -60,7 +62,12 @@ export function irisExtension(options: IrisExtensionOptions) {
 
 	return defineExtension({
 		name: "iris",
-		tools: [memoryTool, ...(options.schedules ? [scheduleTool(options.schedules)] : []), ...(options.fileTools ?? [])],
+		tools: [
+			memoryTool,
+			...(options.schedules ? [scheduleTool(options.schedules)] : []),
+			...(options.browserTool ? [options.browserTool] : []),
+			...(options.fileTools ?? []),
+		],
 		hooks: options.onTurn ? [turnHook(options.onTurn)] : [],
 		sections: [
 			section("constitution", async () => (await options.constitutionOverride())?.trim() || CONSTITUTION),

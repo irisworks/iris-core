@@ -1,12 +1,15 @@
 import type { IrisChannel } from "./iris-channel";
 import type { LangfuseEnv } from "./langfuse";
 import type { IrisWorkspace } from "./iris-workspace";
+import type { BrowserBinding } from "agents/browser";
 
 // Every binding and variable the Worker will ever need. Later tickets read
 // from this one interface instead of declaring their own.
 export interface Env extends LangfuseEnv {
 	IRIS_CHANNEL: DurableObjectNamespace<IrisChannel>;
 	IRIS_WORKSPACE: DurableObjectNamespace<IrisWorkspace>;
+	BROWSER: BrowserBinding;
+	LOADER: WorkerLoader;
 	AI: Ai;
 	IRIS_API_TOKEN: string;
 	TELEGRAM_BOT_TOKEN?: string; // blank until Telegram is set up

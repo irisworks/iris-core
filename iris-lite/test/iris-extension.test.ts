@@ -1,6 +1,7 @@
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
-import { Harness, MemoryStorage } from "@earendil-works/pi-durable";
+import { defineTool, Harness, MemoryStorage } from "@earendil-works/pi-durable";
+import { obj, str } from "@earendil-works/pi-schema";
 import { describe, expect, it } from "vitest";
 import { irisRegistry } from "../src/iris-registry";
 import { fileTools } from "../src/files";
@@ -30,7 +31,7 @@ const remember = (scope: string, action: string, content?: string) =>
 // Opens a real Harness (in-memory storage) on the stub model, like IrisChannel does.
 async function open(
 	state: { transport: string; override?: string },
-	{ memory = fakeMemory(), script, workspace, schedules }: { memory?: ReturnType<typeof fakeMemory>; script?: ReturnType<typeof fauxAssistantMessage>[]; workspace?: ReturnType<typeof nodeWorkspace>; schedules?: Parameters<typeof irisRegistry>[0]["schedules"] } = {},
+	{ memory = fakeMemory(), script, workspace, schedules, browserTool }: { memory?: ReturnType<typeof fakeMemory>; script?: ReturnType<typeof fauxAssistantMessage>[]; workspace?: ReturnType<typeof nodeWorkspace>; schedules?: Parameters<typeof irisRegistry>[0]["schedules"]; browserTool?: Parameters<typeof irisRegistry>[0]["browserTool"] } = {},
 ) {
 	const stub = script ? scripted(script) : stubModels();
 	const registry = irisRegistry({
@@ -39,6 +40,7 @@ async function open(
 		memory,
 		fileTools: workspace && fileTools(workspace),
 		schedules,
+		browserTool,
 	});
 	const harness = await Harness.open(new MemoryStorage(), { models: stub.models, registry }, ctx);
 	const root = await harness.root(ctx, { agent: { model: { provider: stub.model.provider, modelId: stub.model.id } } });
@@ -83,6 +85,25 @@ describe("iris extension", () => {
 		const t = await open({ transport: "telegram" });
 		await t.turn("hello");
 		expect((await t.systemTexts())[0]).toContain("Telegram Formatting");
+		await t.close();
+	});
+
+	it("registers the Browser Run tool when supplied", async () => {
+		const browser = defineTool({
+			name: "browser",
+			description: "Browse the web.",
+			parameters: obj({ code: str() }),
+			execute: async ({ code }) => ({ output: [{ type: "text", text: `Browsed ${code}` }] }),
+		});
+		const t = await open(
+			{ transport: "api" },
+			{
+				browserTool: browser,
+				script: [call("browser", { code: "example.com" }), fauxAssistantMessage("done")],
+			},
+		);
+		await t.turn("open example.com");
+		expect((await t.toolResults()).join("\n")).toContain("Browsed example.com");
 		await t.close();
 	});
 

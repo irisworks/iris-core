@@ -4,6 +4,8 @@
 
 ### Added
 
+- A persistent Browser Run tool for Iris Lite conversations, backed by the
+  `BROWSER` and `LOADER` Worker bindings.
 - `iris-lite/` skeleton: the `@irisworks/iris-lite` package, an empty Worker, the
   thin template end users deploy from, and the `iris-lite` CI job (M1.1).
 - Bearer auth on every route except `GET /health` and `POST /telegram/webhook`

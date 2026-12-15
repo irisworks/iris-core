@@ -57,6 +57,18 @@ The agent works on it with `read`, `write`, `edit`, `ls`, `grep` and `delete`.
 - Files stay in SQLite for now. Cloudflare's R2 mount is read-only, so files
   larger than the caps are not supported yet.
 
+## Browser
+
+Each conversation has a persistent browser backed by Cloudflare Browser Run.
+The agent can use the `browser` tool to control pages with the Chrome DevTools
+Protocol; tabs and logins carry over between runs. Browser scripts run through
+the Worker's Dynamic Worker Loader.
+
+The Worker configuration needs a `BROWSER` Browser Rendering binding and a
+`LOADER` Worker Loader binding. The package and deployment template configure
+both; local Wrangler development uses the remote Browser Run service. Browser
+usage is subject to Cloudflare's plan limits and billing.
+
 ## Sessions
 
 Every conversation has a row in a shared registry, so the Worker can list,

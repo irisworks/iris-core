@@ -11,6 +11,7 @@
 	},
 	"dependencies": {
 		"@cloudflare/computer": "0.11.5",
+		"@cloudflare/codemode": "0.5.9",
 		"@earendil-works/chord": "1.9.1",
 		"@earendil-works/pi-ai": "1.9.1",
 		"@earendil-works/pi-durable": "1.9.1",

@@ -1,6 +1,8 @@
 import { Workspace } from "@cloudflare/computer";
 import { DurableObject } from "cloudflare:workers";
 import { Harness } from "@earendil-works/pi-durable";
+import { Browser, browserRun } from "agents/browser";
+import { browserTool } from "agents/browser/pi";
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import type { Env } from "./env";
@@ -33,6 +35,8 @@ export class IrisChannel extends DurableObject<Env> {
 
 	// The conversation's files, in this object's own SQLite, so deleting the object deletes them.
 	readonly #workspace = new Workspace({ storage: this.ctx.storage });
+
+	readonly #browser = new Browser({ provider: browserRun(this.env.BROWSER) });
 
 	/**
 	 * A scheduled event arrives as a message. `operationId` is the same on a retried alarm, so Pi stores it once;
@@ -81,6 +85,7 @@ export class IrisChannel extends DurableObject<Env> {
 	readonly #iris: IrisExtensionOptions = {
 		schedules: this.ctx.id.name ? this.#schedulesFor(this.ctx.id.name) : undefined,
 		fileTools: fileTools(this.#workspace),
+		browserTool: browserTool({ browser: this.#browser, loader: this.env.LOADER }),
 		onTurn: this.#langfuse && ((messages) => {
 			const trace = traceTurn(this.#langfuse!, messages, {
 				sessionId: this.ctx.id.name ?? this.ctx.id.toString(),
@@ -141,7 +146,7 @@ export class IrisChannel extends DurableObject<Env> {
 		// No maxTurns: no tool-round cap, matching core.
 		defaults: { model: this.#stub.model },
 	});
-	readonly lifecycle = Lifecycle.install(this).use(this.harness);
+	readonly lifecycle = Lifecycle.install(this).use(this.#browser).use(this.harness);
 
 	/** Wipes every table in this object - pi's own, iris_memory, the workspace files. Called by IrisWorkspace.deleteSession(); idempotent, since wiping an already-empty object is a no-op. */
 	deleteConversation(): void {
