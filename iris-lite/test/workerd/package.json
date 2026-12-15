@@ -4,7 +4,7 @@
 	"type": "module",
 	"description": "Runs iris-lite's Durable Objects in Miniflare, for the things a plain-Node fake can't prove: run-secrets.mjs proves SecretStore round-trips a secret through a real IrisWorkspace; run-sessions.mjs proves a real IrisWorkspace -> IrisChannel RPC call, including ctx.storage.deleteAll(), actually completes; run-reset-isolation.mjs proves Pi's reset() genuinely stops a pre-reset fact from reaching later turns. Separate from the main package so esbuild and Miniflare stay out of its dependencies and lockfile; it has its own lockfile (install with npm ci).",
 	"scripts": {
-		"test": "node run-secrets.mjs && node run-sessions.mjs && node run-reset-isolation.mjs"
+		"test": "node run-secrets.mjs && node run-sessions.mjs && node run-reset-isolation.mjs && node run-messages.mjs"
 	},
 	"devDependencies": {
 		"esbuild": "0.28.2",
