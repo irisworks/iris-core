@@ -21,6 +21,7 @@ const BEDROCK_PROVIDER = "amazon-bedrock";
 const BEDROCK_API = "bedrock-converse-stream";
 const DEFAULT_MODEL = "us.anthropic.claude-sonnet-4-6";
 const DEFAULT_REGION = "us-east-1";
+type ConverseOptions = StreamOptions & { toolChoice?: unknown };
 
 export interface BedrockModelOptions {
 	modelId?: string;
@@ -94,7 +95,7 @@ export function bedrockModels(options: BedrockModelOptions): { models: ReturnTyp
 function streamBedrock(
 	model: Model<typeof BEDROCK_API>,
 	context: TranscriptContext,
-	options: StreamOptions | SimpleStreamOptions,
+	options: ConverseOptions,
 	resolveKey: () => Promise<string | undefined>,
 	fetcher: typeof globalThis.fetch,
 ): ReturnType<typeof createAssistantMessageEventStream> {
@@ -149,11 +150,16 @@ function streamBedrock(
 	return stream;
 }
 
-function converseRequest(context: TranscriptContext, model: Model<typeof BEDROCK_API>, options: StreamOptions | SimpleStreamOptions) {
+function converseRequest(context: TranscriptContext, model: Model<typeof BEDROCK_API>, options: ConverseOptions) {
 	const messages: Record<string, unknown>[] = [];
 	const systemText: string[] = [];
 	const sections = new Map<string, string>();
 	const tools = new Map<string, Tool>();
+	const toolResults: Record<string, unknown>[] = [];
+	const flushToolResults = () => {
+		if (!toolResults.length) return;
+		messages.push({ role: "user", content: toolResults.splice(0) });
+	};
 
 	for (const item of context.messages) {
 		if (item.role === "system") {
@@ -168,6 +174,18 @@ function converseRequest(context: TranscriptContext, model: Model<typeof BEDROCK
 			continue;
 		}
 
+		if (item.role === "toolResult") {
+			toolResults.push({
+				toolResult: {
+					toolUseId: item.toolCallId,
+					status: item.isError ? "error" : "success",
+					content: item.content.map((block) => block.type === "text" ? { text: block.text } : bedrockImage(block)),
+				},
+			});
+			continue;
+		}
+
+		flushToolResults();
 		if (item.role === "user") {
 			const content = typeof item.content === "string"
 				? [{ text: item.content }]
@@ -190,17 +208,8 @@ function converseRequest(context: TranscriptContext, model: Model<typeof BEDROCK
 			continue;
 		}
 
-		messages.push({
-			role: "user",
-			content: [{
-				toolResult: {
-					toolUseId: item.toolCallId,
-					status: item.isError ? "error" : "success",
-					content: item.content.map((block) => block.type === "text" ? { text: block.text } : bedrockImage(block)),
-				},
-			}],
-		});
 	}
+	flushToolResults();
 
 	const system = [...systemText, ...sections.values()].filter(Boolean);
 	const request: Record<string, unknown> = {
@@ -211,7 +220,8 @@ function converseRequest(context: TranscriptContext, model: Model<typeof BEDROCK
 		},
 	};
 	if (system.length) request.system = system.map((text) => ({ text }));
-	if (tools.size && !("toolChoice" in options && options.toolChoice === "none")) {
+	const toolChoice = requestedToolChoice("toolChoice" in options ? options.toolChoice : undefined);
+	if (tools.size && toolChoice) {
 		request.toolConfig = {
 			tools: [...tools.values()].map((tool) => ({
 				toolSpec: {
@@ -220,10 +230,23 @@ function converseRequest(context: TranscriptContext, model: Model<typeof BEDROCK
 					inputSchema: { json: jsonObject(tool.parameters, `tool schema "${tool.name}"`) },
 				},
 			})),
-			toolChoice: { auto: {} },
+			toolChoice,
 		};
 	}
 	return request;
+}
+
+function requestedToolChoice(
+	choice: unknown,
+): { auto: Record<string, never> } | { any: Record<string, never> } | { tool: { name: string } } | undefined {
+	if (choice === undefined || choice === "auto") return { auto: {} };
+	if (choice === "none") return undefined;
+	if (choice === "any") return { any: {} };
+	if (typeof choice === "object" && choice !== null && !Array.isArray(choice)) {
+		const value = choice as Record<string, unknown>;
+		if (value.type === "tool" && typeof value.name === "string") return { tool: { name: value.name } };
+	}
+	throw new Error(`unsupported Amazon Bedrock tool choice: ${String(choice)}`);
 }
 
 function appendContent(stream: AssistantMessageEventStream, message: AssistantMessage, block: Record<string, unknown>): void {

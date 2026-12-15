@@ -321,7 +321,3 @@ checked in CI). It is not yet on npm: a second owner and 2FA on the
 `@irisworks` scope need settling first (see `docs/RELEASING.md`), so
 `npm install` against the real registry doesn't work yet. The Deploy button
 itself is a later milestone.
-
-The model lane defaults to Anthropic through the AI Gateway; `IRIS_MODEL_PROVIDER=amazon-bedrock`
-selects Amazon Bedrock's Converse endpoint instead (a Bedrock bearer API key, called straight from
-the Worker with `fetch`).

@@ -72,7 +72,10 @@ describe("Bedrock model lane", () => {
 					provider: "amazon-bedrock",
 					api: "bedrock-converse-stream",
 					model: model.id,
-					content: [{ type: "toolCall", id: "tool-1", name: "read", arguments: { path: "notes.txt" } }],
+					content: [
+						{ type: "toolCall", id: "tool-1", name: "read", arguments: { path: "notes.txt" } },
+						{ type: "toolCall", id: "tool-2", name: "read", arguments: { path: "todo.txt" } },
+					],
 					usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
 					stopReason: "toolUse",
 					timestamp: 2,
@@ -85,14 +88,34 @@ describe("Bedrock model lane", () => {
 					isError: false,
 					timestamp: 3,
 				},
+				{
+					role: "toolResult",
+					toolCallId: "tool-2",
+					toolName: "read",
+					content: [{ type: "text", text: "todo contents" }],
+					isError: false,
+					timestamp: 4,
+				},
 			],
 		});
 
 		expect(payload).toMatchObject({
 			messages: [
 				{ role: "user", content: [{ text: "Read the file." }] },
-				{ role: "assistant", content: [{ toolUse: { toolUseId: "tool-1", name: "read", input: { path: "notes.txt" } } }] },
-				{ role: "user", content: [{ toolResult: { toolUseId: "tool-1", status: "success", content: [{ text: "file contents" }] } }] },
+				{
+					role: "assistant",
+					content: [
+						{ toolUse: { toolUseId: "tool-1", name: "read", input: { path: "notes.txt" } } },
+						{ toolUse: { toolUseId: "tool-2", name: "read", input: { path: "todo.txt" } } },
+					],
+				},
+				{
+					role: "user",
+					content: [
+						{ toolResult: { toolUseId: "tool-1", status: "success", content: [{ text: "file contents" }] } },
+						{ toolResult: { toolUseId: "tool-2", status: "success", content: [{ text: "todo contents" }] } },
+					],
+				},
 			],
 		});
 	});
@@ -120,6 +143,33 @@ describe("Bedrock model lane", () => {
 		);
 
 		expect(payload).not.toHaveProperty("toolConfig");
+	});
+
+	it("maps Bedrock-specific any and named tool choices", async () => {
+		const payloads: unknown[] = [];
+		const { models, model } = bedrockModels({
+			apiKey: async () => "key",
+			fetch: async (_input, init) => {
+				payloads.push(JSON.parse(String(init?.body)) as unknown);
+				return Response.json({
+					output: { message: { role: "assistant", content: [{ text: "Done." }] } },
+					stopReason: "end_turn",
+					usage: { inputTokens: 1, outputTokens: 1 },
+				});
+			},
+		});
+		const registeredModel = models.getModel(model.provider, model.id)!;
+		const context = {
+			messages: [{ role: "user" as const, content: "Use a tool.", timestamp: 1 }],
+			tools: [{ name: "read", description: "Read a file", parameters: { type: "object" } }],
+		};
+		await models.complete(registeredModel, context, { toolChoice: "any" });
+		await models.complete(registeredModel, context, { toolChoice: { type: "tool", name: "read" } });
+
+		expect(payloads).toMatchObject([
+			{ toolConfig: { toolChoice: { any: {} } } },
+			{ toolConfig: { toolChoice: { tool: { name: "read" } } } },
+		]);
 	});
 
 	it("surfaces Bedrock errors without leaking the API key", async () => {
