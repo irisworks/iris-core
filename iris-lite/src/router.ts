@@ -2,6 +2,22 @@ import { DEFAULT_MAX_UPLOAD_BYTES } from "@irisworks/iris-runtime/api-helpers";
 import { parseEvent } from "@irisworks/iris-runtime/event-format";
 import { authorize } from "./auth";
 import { readCapped } from "./body";
+import {
+	getHistory,
+	getOperation,
+	HISTORY_PATH,
+	injectTurn,
+	INJECT_TURN_PATH,
+	MESSAGE_PATH,
+	OPERATION_PATH,
+	postMessage,
+	RESET_PATH,
+	resetSession,
+	STOP_PATH,
+	stopSession,
+	STREAM_PATH,
+	streamSession,
+} from "./conversation-routes";
 import type { Env } from "./env";
 import { errorResponse, requestId, withRequestId } from "./errors";
 import { telegramWebhook } from "./telegram";
@@ -31,6 +47,20 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	const { pathname } = new URL(request.url);
 	const attachments = ATTACHMENTS_PATH.exec(pathname);
 	if (attachments) return uploadAttachment(request, env, id, attachments[1]);
+	const operation = OPERATION_PATH.exec(pathname);
+	if (operation) return getOperation(request, env, id, operation[1], operation[2]);
+	const stream = STREAM_PATH.exec(pathname);
+	if (stream) return streamSession(request, env, id, stream[1]);
+	const history = HISTORY_PATH.exec(pathname);
+	if (history) return getHistory(request, env, id, history[1]);
+	const stop = STOP_PATH.exec(pathname);
+	if (stop) return stopSession(request, env, id, stop[1]);
+	const reset = RESET_PATH.exec(pathname);
+	if (reset) return resetSession(request, env, id, reset[1]);
+	const inject = INJECT_TURN_PATH.exec(pathname);
+	if (inject) return injectTurn(request, env, id, inject[1]);
+	const message = MESSAGE_PATH.exec(pathname);
+	if (message) return postMessage(request, env, id, message[1]);
 	if (pathname === SESSIONS_PATH) return sessionsCollection(request, env, id);
 	const sessionId = SESSION_ID_PATH.exec(pathname);
 	if (sessionId) return sessionItem(request, env, id, sessionId[1]);
@@ -41,7 +71,6 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 			return telegramWebhook(request, env, id);
 		case "/health":
 			return Response.json({ ok: true, configured: Boolean(env.IRIS_API_TOKEN) });
-		// Routes get added by later tickets (M1.8 sessions, M2.5 Telegram, ...).
 		default:
 			return errorResponse(404, "not_found", "not found", id);
 	}
