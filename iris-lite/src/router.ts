@@ -1,5 +1,6 @@
 import { DEFAULT_MAX_UPLOAD_BYTES } from "@irisworks/iris-runtime/api-helpers";
 import { authorize } from "./auth";
+import { CONFIG_MODEL_PATH, configModel } from "./config-routes";
 import type { Env } from "./env";
 import { errorResponse, requestId, withRequestId } from "./errors";
 import { sessionItem, SESSION_ID_PATH, sessionsCollection, SESSIONS_PATH } from "./sessions-routes";
@@ -31,6 +32,7 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	if (pathname === SESSIONS_PATH) return sessionsCollection(request, env, id);
 	const sessionId = SESSION_ID_PATH.exec(pathname);
 	if (sessionId) return sessionItem(request, env, id, sessionId[1]);
+	if (pathname === CONFIG_MODEL_PATH) return configModel(request, env, id);
 	switch (pathname) {
 		case "/health":
 			return Response.json({ ok: true, configured: Boolean(env.IRIS_API_TOKEN) });
