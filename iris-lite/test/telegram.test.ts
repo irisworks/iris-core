@@ -8,7 +8,7 @@ import worker from "../src/router";
 import { conversationName, TELEGRAM_OWNER_SETTING, TELEGRAM_WEBHOOK_SECRET } from "../src/telegram";
 import { fakeMemory } from "./fake-memory";
 
-const SECRET = "wh-secret_123";
+const SECRET = "test-webhook-header";
 const OWNER = { userId: 42, chatId: 42, username: "me" };
 
 /** A fake workspace and conversation objects, recording what the webhook hands over. */
