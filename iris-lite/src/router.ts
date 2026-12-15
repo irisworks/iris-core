@@ -1,4 +1,5 @@
 import { DEFAULT_MAX_UPLOAD_BYTES } from "@irisworks/iris-runtime/api-helpers";
+import { parseEvent } from "@irisworks/iris-runtime/event-format";
 import { authorize } from "./auth";
 import type { Env } from "./env";
 import { errorResponse, requestId, withRequestId } from "./errors";
@@ -32,6 +33,8 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	const sessionId = SESSION_ID_PATH.exec(pathname);
 	if (sessionId) return sessionItem(request, env, id, sessionId[1]);
 	switch (pathname) {
+		case "/event":
+			return addEvent(request, env, id);
 		case "/health":
 			return Response.json({ ok: true, configured: Boolean(env.IRIS_API_TOKEN) });
 		// Routes get added by later tickets (M1.8 sessions, M2.5 Telegram, ...).
@@ -84,4 +87,24 @@ async function readCapped(request: Request, cap: number): Promise<Uint8Array | n
 	let offset = 0;
 	for (const chunk of chunks) (bytes.set(chunk, offset), (offset += chunk.length));
 	return bytes;
+}
+
+const MAX_EVENT_BODY_BYTES = 16_000;
+
+// The body is core's event file as JSON: { type, channelId, text, at | schedule + timezone }.
+async function addEvent(request: Request, env: Env, id: string): Promise<Response> {
+	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST", id);
+	const bytes = await readCapped(request, MAX_EVENT_BODY_BYTES);
+	if (!bytes) return errorResponse(413, "too_large", "event body is too large", id);
+	const body = new TextDecoder().decode(bytes);
+	let event;
+	try {
+		event = parseEvent(body, "request body");
+	} catch (error) {
+		return errorResponse(400, "bad_request", error instanceof Error ? error.message : "invalid event", id);
+	}
+	if (!event) return errorResponse(400, "bad_request", "invalid event", id);
+	const result = await env.IRIS_WORKSPACE.getByName("workspace").createSchedule(event);
+	if ("error" in result) return errorResponse(400, "bad_request", result.error, id);
+	return Response.json({ id: result.id }, { status: 201 });
 }

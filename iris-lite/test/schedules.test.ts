@@ -38,6 +38,26 @@ describe("creating events", () => {
 		expect(schedules.list()).toHaveLength(1); // only the valid one above
 	});
 
+	it("refuses fields of the wrong type instead of throwing", () => {
+		const { schedules } = setup();
+		const bad = (event: object) => schedules.create(event as never);
+		expect(bad({ type: "immediate", channelId: 123, text: "x" })).toMatchObject({ error: "channelId must be a string" });
+		expect(bad({ type: "immediate", channelId: "c", text: ["x"] })).toMatchObject({ error: "text must be a string" });
+		expect(bad({ type: "one-shot", channelId: "c", text: "x", at: 5 })).toMatchObject({ error: "at must be a string" });
+		expect(bad({ type: "periodic", channelId: "c", text: "x", schedule: { a: 1 }, timezone: "UTC" })).toMatchObject({ error: "schedule must be a string" });
+		expect(schedules.list()).toEqual([]);
+	});
+
+	it("can refuse a repeating event that fires too often", () => {
+		const { schedules } = setup();
+		const every = (cron: string) => schedules.create({ type: "periodic", channelId: "c", text: "x", schedule: cron, timezone: "UTC" }, T0, 5 * 60_000);
+		expect(every("* * * * *")).toMatchObject({ error: expect.stringContaining("every 5 minutes") });
+		expect(every("*/2 * * * *")).toHaveProperty("error");
+		expect(every("*/5 * * * *")).toHaveProperty("id");
+		expect(every("0 9 * * *")).toHaveProperty("id");
+		expect(schedules.create({ type: "periodic", channelId: "c", text: "x", schedule: "* * * * *", timezone: "UTC" }, T0)).toHaveProperty("id"); // no limit unless asked
+	});
+
 	it("limits the text and how many events one conversation can hold", () => {
 		const { schedules } = setup();
 		expect(schedules.create({ type: "immediate", channelId: "c", text: "x".repeat(4001) })).toMatchObject({ error: expect.stringContaining("4000") });
