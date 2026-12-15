@@ -81,6 +81,10 @@ look up and update them without reading each conversation's own object.
   id instead; `GET /sessions/:id/operations/:opId` reads the result once it's
   ready. Every answered turn updates the session's place in the list, whether
   or not Langfuse tracing is on.
+- `GET /sessions/:id/stream` follows the conversation live, as server-sent
+  events: `thinking`, `status`, `tool`, `final` and `file` kinds, with a
+  `:ping` every 15 seconds so the connection stays open. There's no replay -
+  a reconnect sees only what happens from then on, not what it missed.
 
 ## Tracing (Langfuse)
 

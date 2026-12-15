@@ -91,6 +91,32 @@ try {
 	assert.equal(op.text, "Hello from the Iris Lite stub model.");
 
 	console.log("ok: async message answers 202, then the operation settles to done when polled");
+
+	// Stream: open it first (no replay, so a late open can miss events), then submit a message
+	// on the same conversation and confirm real SSE frames arrive on the response body.
+	const streamResponse = await mf.dispatchFetch(...req(`/sessions/${id}/stream`));
+	assert.equal(streamResponse.status, 200);
+	assert.equal(streamResponse.headers.get("Content-Type"), "text/event-stream");
+
+	const reader = streamResponse.body.getReader();
+	const decoder = new TextDecoder();
+	let buffered = "";
+	const sawEvent = (kind) => buffered.includes(`event: ${kind}\n`);
+
+	// Fire the message concurrently; don't await its full settle here, just enough to admit it.
+	const streamMsg = mf.dispatchFetch(...req(`/sessions/${id}/message`, json({ text: "stream please", wait: false })));
+
+	const deadline = Date.now() + 15_000;
+	while (!sawEvent("final") && Date.now() < deadline) {
+		const { value, done } = await reader.read();
+		if (done) break;
+		buffered += decoder.decode(value, { stream: true });
+	}
+	await reader.cancel();
+	await streamMsg;
+
+	assert.ok(sawEvent("final"), `expected a final event in the stream, got: ${buffered}`);
+	console.log("ok: the stream delivers real final events for a submitted message");
 } finally {
 	await mf.dispose();
 }

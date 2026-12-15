@@ -68,6 +68,10 @@
   `GET /sessions/:id/operations/:opId` reads its result once it settles. A
   turn's end always touches the session's registry row (`last_active_at`),
   and traces to Langfuse too when configured.
+- `GET /sessions/:id/stream` (M1.8): server-sent events of the conversation's
+  live view - `thinking`, `status`, `tool`, `final` and `file` kinds, with a
+  `:ping` every 15 seconds. No replay: a reconnect starts from the current
+  view, same as core's own stream route.
 
 ### Changed
 

@@ -4,6 +4,7 @@ import { DEFAULT_MESSAGE_TIMEOUT_MS } from "./messages";
 
 export const MESSAGE_PATH = /^\/sessions\/([\w-]{1,128})\/message$/;
 export const OPERATION_PATH = /^\/sessions\/([\w-]{1,128})\/operations\/([\w-]{1,128})$/;
+export const STREAM_PATH = /^\/sessions\/([\w-]{1,128})\/stream$/;
 
 /**
  * POST /sessions/:id/message. `operationId` is `requestId` (the caller's
@@ -44,4 +45,18 @@ export async function getOperation(request: Request, env: Env, requestId: string
 	if (request.method !== "GET") return errorResponse(405, "method_not_allowed", "use GET", requestId);
 	const status = await env.IRIS_CHANNEL.getByName(sessionId).getOperation(operationId);
 	return Response.json(status);
+}
+
+/**
+ * GET /sessions/:id/stream - SSE, no replay: a reconnect starts from the
+ * current view. The ReadableStream itself is built inside the Durable
+ * Object (streamEvents()); this just sets the right headers around it.
+ */
+export async function streamSession(request: Request, env: Env, requestId: string, sessionId: string): Promise<Response> {
+	if (request.method !== "GET") return errorResponse(405, "method_not_allowed", "use GET", requestId);
+	// The RPC stub is itself thenable - the real ReadableStream only exists once awaited.
+	const body = await env.IRIS_CHANNEL.getByName(sessionId).streamEvents();
+	return new Response(body, {
+		headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive" },
+	});
 }
