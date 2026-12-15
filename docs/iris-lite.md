@@ -57,6 +57,23 @@ The agent works on it with `read`, `write`, `edit`, `ls`, `grep` and `delete`.
 - Files stay in SQLite for now. Cloudflare's R2 mount is read-only, so files
   larger than the caps are not supported yet.
 
+## Sessions
+
+Every conversation has a row in a shared registry, so the Worker can list,
+look up and update them without reading each conversation's own object.
+
+- `POST /sessions` (optional `userId`, `title`, `metadata`) creates one and
+  returns `{ id }`. `GET /sessions` lists them newest-active-first, paged with
+  a cursor (`?limit=&cursor=`). `GET /sessions/:id` reads one; `PATCH
+  /sessions/:id` changes `title` and/or `metadata` - a field left out of the
+  request body is left untouched, and `metadata` merges onto the existing
+  value rather than replacing it.
+- `DELETE /sessions/:id` wipes the conversation's whole object - its
+  transcript, chat memory and files all go with it - then removes the
+  registry row. A delete that is interrupted partway (a crash, a redeploy)
+  leaves the row marked `deleting`; the next time anyone lists sessions, it
+  is finished automatically before the page is returned.
+
 ## Tracing (Langfuse)
 
 Lite can send one Langfuse trace per turn, in the same shape as the self-hosted

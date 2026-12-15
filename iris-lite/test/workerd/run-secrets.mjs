@@ -2,7 +2,7 @@
 // Durable Object in actual workerd (Miniflare), not just the node:sqlite
 // simulation the rest of SecretStore's own tests use.
 //
-// Run from iris-lite: cd test/workerd && npm ci && npm test
+// Run from iris-lite: cd test/workerd && npm ci && node run-secrets.mjs
 
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";

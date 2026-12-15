@@ -51,6 +51,15 @@
   no longer decrypts under the current key as `decryptable: false`, rather
   than failing. Nothing in the plain `settings` table ever holds a key or a
   value.
+- Sessions (M1.7): a `sessions` table in `IrisWorkspace`, a derived index of the
+  conversation objects - `POST /sessions` (optional `userId`, `title`, `metadata`;
+  returns `{ id }`), `GET /sessions` (paged by activity, newest first), `GET
+  /sessions/:id` and `PATCH /sessions/:id` (title and/or metadata; an omitted field
+  is left untouched, metadata merges onto the existing value), and `DELETE
+  /sessions/:id` (wipes the conversation's whole object - transcript, chat
+  memory, files - then removes the registry row; a crash mid-delete leaves
+  the row `deleting`, finished automatically the next time sessions are
+  listed).
 
 ### Changed
 

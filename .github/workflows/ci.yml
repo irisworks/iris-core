@@ -80,7 +80,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      - name: Workerd test (SecretStore round-trips through a real Durable Object)
+      - name: Workerd tests (secrets round-trip; real cross-object RPC and delete)
         working-directory: iris-lite/test/workerd
         run: |
           npm ci --no-audit --no-fund
