@@ -166,7 +166,7 @@ Two ways to add an event:
 Telegram pushes each message to `POST /telegram/webhook`. Cloudflare starts the Worker for it,
 and an idle chat's conversation object sleeps until its next message, so the first message after
 a long quiet may take a moment longer. This page covers receiving messages; sending the reply,
-claiming the bot and files come in later changes.
+files come in later changes.
 
 - **Only Telegram can post.** The route needs the `X-Telegram-Bot-Api-Secret-Token` header to match
   the webhook secret, stored as the encrypted secret `TELEGRAM-WEBHOOK-SECRET` (the setup call
@@ -175,6 +175,16 @@ claiming the bot and files come in later changes.
   (`{ "userId": 123, "chatId": 123 }`), and a message counts when it is from that user, in a private
   chat, a group or a topic. Anyone else, and every chat before the bot is claimed, gets no answer
   and no reply: the route still returns 200, so Telegram does not send it again.
+- **Claiming the bot.** With `TELEGRAM_BOT_TOKEN` set, call `POST /telegram/claim` (bearer token).
+  The Worker registers its own `/telegram/webhook` with Telegram (calling it again re-registers) and
+  answers `{ "link": "https://t.me/<bot>?start=<token>" }`. Open the link and press Start: the first
+  private chat to send a valid, unused token within 10 minutes becomes the owner and gets a short
+  confirmation. A used or expired token does nothing, silently. The call answers 409 while the bot is
+  claimed. `DELETE /telegram/claim` unclaims it so a new link can claim again; the webhook stays registered with Telegram. If you swap `TELEGRAM_BOT_TOKEN` for another bot's, the next claim call forgets the old owner.
+- **Checking setup.** `GET /setup/status` (bearer token) answers
+  `{ version, latestVersion, model: { provider, keySource }, telegram: { tokenSet, webhookSet, owner }, secrets: { undecryptable } }`.
+  `keySource` is `env`, `api` (a stored `IRIS_MODEL_API_KEY` secret) or `missing`; `owner` is `claimed` or
+  `unclaimed`; `latestVersion` is `null` until releases are published.
 - **One conversation per chat.** A private chat is `tg-<chatId>`, a group or supergroup with a
   negative id is `tg-n<number>`, and each forum topic adds `-<topic>`. It is registered as a
   session, so it appears in `GET /sessions` and `DELETE /sessions/:id` removes it.

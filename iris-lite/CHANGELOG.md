@@ -4,6 +4,12 @@
 
 ### Added
 
+- Telegram claim and setup status (M2.6): `POST /telegram/claim` registers the Worker's own
+  webhook with Telegram (idempotent, secret kept in the encrypted secrets) and returns a
+  single-use `https://t.me/<bot>?start=<token>` link, valid 10 minutes. The first private
+  chat to send `/start <token>` becomes the owner and gets a confirmation; everyone else
+  gets nothing. `DELETE /telegram/claim` unclaims. `GET /setup/status` lists the version,
+  model key, Telegram and secrets state.
 - `iris-lite/` skeleton: the `@irisworks/iris-lite` package, an empty Worker, the
   thin template end users deploy from, and the `iris-lite` CI job (M1.1).
 - Bearer auth on every route except `GET /health` and `POST /telegram/webhook`
