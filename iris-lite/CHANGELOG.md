@@ -4,6 +4,16 @@
 
 ### Added
 
+- Telegram claim and setup status (M2.6): `POST /telegram/claim` registers the Worker's own
+  webhook with Telegram (idempotent, secret kept in the encrypted secrets) and returns a
+  single-use `https://t.me/<bot>?start=<token>` link, valid 10 minutes. The first private
+  chat to send `/start <token>` becomes the owner and gets a confirmation; everyone else
+  gets nothing. `DELETE /telegram/claim` unclaims. `GET /setup/status` lists the version,
+  model key, Telegram and secrets state.
+- Telegram replies (M2.7): the conversation sends its answer itself, as HTML in order-preserving chunks of
+  at most 4096 characters, with a typing indicator; the bot token and secrets the agent used are masked. Send errors 429/5xx retry with backoff.
+  Delivery is at-least-once (the last delivered answer is recorded). `/reset`, `/stop` and `/compact` are handled
+  before the model, and a message during a run steers it.
 - `iris-lite/` skeleton: the `@irisworks/iris-lite` package, an empty Worker, the
   thin template end users deploy from, and the `iris-lite` CI job (M1.1).
 - Bearer auth on every route except `GET /health` and `POST /telegram/webhook`
@@ -119,6 +129,18 @@
   anyone but the owner, other update types and messages with no text or caption are ignored with a
   200, silently. The chat is registered as a session, so it is listed and can be deleted. Replies,
   claiming, and files and photos come in later changes.
+- Secrets API (M2.9), bearer token: `GET /secrets` (metadata only), `GET /secrets/:name` (metadata,
+  plus `value` only when the row is `agentReadable` and not `proxyOnly`), `PUT /secrets/:name`
+  (`{ value, proxyOnly?, agentReadable? }`; `proxyOnly` implies not `agentReadable`) and
+  `DELETE /secrets/:name`. The agent gets a `secrets` tool (names and flags, never values) and a
+  `service_fetch` tool that calls a bundled service (`github`, `resend`, ...) with its stored
+  credential injected, only at that service's own upstream. Injected values are registered with
+  core's `redactKnownSecrets` and masked in every tool result as `[REDACTED-SECRET]`.
+- Telegram attachments (M2.8): a document, photo (largest size), voice note, audio or video from
+  the owner is downloaded by the conversation's own object (`getFile`, then the file URL) and stored
+  under `/workspace/attachments` with the same names and caps as uploads. The agent is told the
+  file's name, type, size and path, plus the caption. A file over Telegram's 20 MB bot limit, over
+  a workspace cap, or that fails to download gets a short reply in the chat instead.
 
 ### Changed
 

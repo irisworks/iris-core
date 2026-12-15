@@ -1,11 +1,15 @@
 import { Workspace } from "@cloudflare/computer";
 import { DurableObject } from "cloudflare:workers";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { registerSecretValue } from "@irisworks/iris-runtime/redact";
+import { withReplyContext } from "@irisworks/iris-runtime/telegram-format";
 import { Harness, type ConversationView, type ConversationWatch } from "@earendil-works/pi-durable";
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import type { Env } from "./env";
 import { fileTools, storeAttachment } from "./files";
 import { LangfuseClient, langfuseConfig } from "./langfuse";
+import { receiveAttachment, type TgAttachment } from "./telegram-attachments";
 
 // The agent cannot schedule something that repeats more often than this; the API (POST /event) has no such limit.
 const MIN_AGENT_INTERVAL_MS = 5 * 60_000;
@@ -16,6 +20,7 @@ import { irisRegistry } from "./iris-registry";
 import { liveModels, MODEL_API_KEY_SECRET, MODEL_PROVIDER_SETTING, MODEL_SETTING } from "./live-models";
 import { OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
 import { diffView, formatSse, SSE_PING } from "./stream";
+import { answerText, chatTarget, commandOf, runCommand, TelegramReplies } from "./telegram-reply";
 
 /**
  * One IrisChannel per conversation. Wraps PiHarness so it can run an AI
@@ -79,7 +84,62 @@ export class IrisChannel extends DurableObject<Env> {
 	 */
 	async receiveTelegram(text: string, operationId: string): Promise<void> {
 		this.ctx.storage.kv.put("transport", "telegram");
-		await this.harness.submit(text, { operationId });
+		const command = commandOf(text);
+		// A command is answered here and never reaches the model. A retried update (same id) does not run it twice.
+		if (command) {
+			if (this.ctx.storage.kv.get<string>("tg_command") === operationId) return;
+			const session = this.harness.session();
+			const replies = this.#replies();
+			await runCommand(
+				command,
+				{
+					reset: () => session.reset(),
+					stop: () => session.abort(),
+					compact: async () => (await this.harness.conversation("1")).compact(undefined, BACKGROUND_CONTEXT),
+				},
+				replies && ((text) => replies.notice(text)),
+			);
+			this.ctx.storage.kv.put("tg_command", operationId); // after it ran: a failed command is retried by Telegram
+			return;
+		}
+		// A message during a run joins it after the current tool round; otherwise it starts one.
+		await this.harness.submit(text, { operationId, whenBusy: "steer" });
+	}
+
+	// The Telegram sender for this conversation; undefined for any other transport, or before the bot token is set.
+	#replies(): TelegramReplies | undefined {
+		const target = chatTarget(this.ctx.id.name);
+		const token = this.env.TELEGRAM_BOT_TOKEN;
+		if (!target || !token || this.ctx.storage.kv.get<string>("transport") !== "telegram") return undefined;
+		registerSecretValue(token); // so a reply that echoes the token is masked
+		const kv = this.ctx.storage.kv;
+		return new TelegramReplies({ token }, target, { get: () => kv.get<number>("tg_delivered"), set: (id) => kv.put("tg_delivered", id) });
+	}
+
+	#typingAt = 0;
+
+	/**
+	 * A Telegram message with a file (M2.8). The download happens here, not in the Worker, so it survives the Worker's
+	 * request ending. A file that cannot be kept gets a short reply to the chat and nothing is sent to the agent.
+	 */
+	async receiveTelegramFile(
+		input: { attachment: TgAttachment; caption: string; replyTo?: Parameters<typeof withReplyContext>[1] },
+		operationId: string,
+	): Promise<void> {
+		this.ctx.storage.kv.put("transport", "telegram"); // before #replies(), which needs it
+		const replies = this.#replies();
+		const token = this.env.TELEGRAM_BOT_TOKEN;
+		if (!replies || !token) return console.error("telegram attachment dropped: no bot token or not a Telegram conversation");
+		// A Telegram retry (the update_id again) must not download and store the file a second time.
+		const key = `tgfile:${operationId}`;
+		let text = this.ctx.storage.kv.get<string>(key);
+		if (text === undefined) {
+			const result = await receiveAttachment(input.attachment, input.caption, token, (name, bytes) => this.saveAttachment(name, bytes));
+			if ("reply" in result) return void (await replies.notice(result.reply));
+			text = result.text;
+			this.ctx.storage.kv.put(key, text);
+		}
+		return this.receiveTelegram(withReplyContext(text, input.replyTo), operationId);
 	}
 
 	/** Stores an uploaded file in the workspace (same caps as the file tools); used by the attachments route (and Telegram attachments, M2.8). */
@@ -109,9 +169,27 @@ export class IrisChannel extends DurableObject<Env> {
 	})();
 
 	readonly #iris: IrisExtensionOptions = {
+		onAnswer: async (entryId, messages) => {
+			try {
+				await this.#replies()?.deliver(entryId, answerText(messages));
+			} catch (error) {
+				console.error("could not send the reply", error); // never fail the run over a send
+			}
+		},
+		onRequest: () => {
+			const now = Date.now();
+			if (now - this.#typingAt < 4000) return; // Telegram shows "typing" for ~5 s
+			this.#typingAt = now;
+			const sent = this.#replies()?.typing();
+			if (sent) this.ctx.waitUntil(sent);
+		},
 		schedules: this.ctx.id.name ? this.#schedulesFor(this.ctx.id.name) : undefined,
 		fileTools: fileTools(this.#workspace),
 		limitedModel: this.#models.selectedProvider === "workers-ai",
+		secrets: {
+			list: () => this.env.IRIS_WORKSPACE.getByName("workspace").listSecrets(),
+			get: (name) => this.env.IRIS_WORKSPACE.getByName("workspace").getSecret(name),
+		},
 		// Always touches the registry so the session list stays fresh; also traces to Langfuse when configured.
 		// Fire-and-forget: a registry hiccup must not stop the turn from answering.
 		onTurn: (messages) => {

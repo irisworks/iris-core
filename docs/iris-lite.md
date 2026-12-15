@@ -165,8 +165,8 @@ Two ways to add an event:
 
 Telegram pushes each message to `POST /telegram/webhook`. Cloudflare starts the Worker for it,
 and an idle chat's conversation object sleeps until its next message, so the first message after
-a long quiet may take a moment longer. This page covers receiving messages; sending the reply,
-claiming the bot and files come in later changes.
+a long quiet may take a moment longer. The conversation sends its own reply, so it still goes out after a restart.
+Files come in a later change.
 
 - **Only Telegram can post.** The route needs the `X-Telegram-Bot-Api-Secret-Token` header to match
   the webhook secret, stored as the encrypted secret `TELEGRAM-WEBHOOK-SECRET` (the setup call
@@ -175,14 +175,36 @@ claiming the bot and files come in later changes.
   (`{ "userId": 123, "chatId": 123 }`), and a message counts when it is from that user, in a private
   chat, a group or a topic. Anyone else, and every chat before the bot is claimed, gets no answer
   and no reply: the route still returns 200, so Telegram does not send it again.
+- **Claiming the bot.** With `TELEGRAM_BOT_TOKEN` set, call `POST /telegram/claim` (bearer token).
+  The Worker registers its own `/telegram/webhook` with Telegram (calling it again re-registers) and
+  answers `{ "link": "https://t.me/<bot>?start=<token>" }`. Open the link and press Start: the first
+  private chat to send a valid, unused token within 10 minutes becomes the owner and gets a short
+  confirmation. A used or expired token does nothing, silently. The call answers 409 while the bot is
+  claimed. `DELETE /telegram/claim` unclaims it so a new link can claim again; the webhook stays registered with Telegram. If you swap `TELEGRAM_BOT_TOKEN` for another bot's, the next claim call forgets the old owner.
+- **Checking setup.** `GET /setup/status` (bearer token) answers
+  `{ version, latestVersion, model: { provider, keySource }, telegram: { tokenSet, webhookSet, owner }, secrets: { undecryptable } }`.
+  `keySource` is `env`, `api` (a stored `IRIS_MODEL_API_KEY` secret) or `missing`; `owner` is `claimed` or
+  `unclaimed`; `latestVersion` is `null` until releases are published.
 - **One conversation per chat.** A private chat is `tg-<chatId>`, a group or supergroup with a
   negative id is `tg-n<number>`, and each forum topic adds `-<topic>`. It is registered as a
   session, so it appears in `GET /sessions` and `DELETE /sessions/:id` removes it.
 - **Retries are safe.** Telegram's `update_id` is the operation id, so the same update sent twice
   is stored once. If the conversation cannot be reached, the route answers 500 and Telegram
   sends the update again.
-- **For now** only the text (or a photo's caption) is used, and a reply to an earlier message
-  carries that message along. Files and photos without a caption are ignored.
+- **Replies.** The answer is sent with the bot token (`TELEGRAM_BOT_TOKEN`) as formatted HTML, split into
+  several messages if it is long, in order. The chat shows "typing" while the agent works. The bot token and any secret
+  the agent has used are masked in every message sent. A send that fails with 429 or a server error is retried
+  with a delay; any other error is logged and dropped. Delivery is at-least-once: after a crash an answer
+  can arrive twice, but is not lost.
+- **Commands.** `/reset` starts a new conversation, `/stop` stops the running work and `/compact`
+  summarises the history. The model never sees them. A message sent while the agent is working joins
+  that work after its current tool step.
+- **Files.** A document, photo (the largest size), voice note, audio or video is downloaded by the
+  conversation itself and saved under `/workspace/attachments`, with the same names and size limits
+  as `POST /sessions/:id/attachments`. The agent gets a line with the file's name, type, size and
+  path, then the caption. Voice notes are saved as files. Telegram only lets bots download files up to
+  20 MB, so a larger file (or one over the workspace limits, or that fails to download) gets a short
+  reply in the chat and nothing is sent to the agent. This needs `TELEGRAM_BOT_TOKEN`.
 
 ## Tracing (Langfuse)
 
@@ -219,9 +241,21 @@ A user secret (a GitHub token, an email key) is an encrypted row in
 - `list()` never returns a value, an iv, or a ciphertext - metadata only. A
   row that no longer decrypts under the current key is flagged
   `decryptable: false` there, not treated as an error.
-- Entry is only through the authenticated API (a later milestone adds the
-  actual `/secrets/:name` routes) - there is no drop-link page, since there
-  is no web UI.
+- Entry is only through the authenticated API (bearer token) - there is no
+  drop-link page, since there is no web UI:
+  - `PUT /secrets/:name` with `{ "value": "...", "proxyOnly": true, "agentReadable": false }`
+    (the flags are optional; `proxyOnly` implies not `agentReadable`; a PUT replaces the whole row, flags included, so repeat them when rotating a value). `DELETE /secrets/:name` removes it.
+  - `GET /secrets` lists names and flags; `GET /secrets/:name` returns the same plus `value`
+    only for a row that is `agentReadable` and not `proxyOnly`.
+- **The agent never sees a value.** Its `secrets` tool lists names and flags. Its `service_fetch`
+  tool calls a bundled service (`github`, `resend`, `anthropic`, `openai`, `slack`, `deepseek`,
+  `mistral`, with the same secret names as core, e.g. `GITHUB-TOKEN`) and adds the stored credential
+  to the request itself. Only that service's own upstream is reachable, and redirects are not followed.
+  When the secret is not set, the tool tells the user to set it with `PUT /secrets/<name>`.
+- Every value the Worker injects is registered with core's redaction, and every tool result is
+  masked (`[REDACTED-SECRET]`) before it enters the transcript. Redaction is best effort: a value
+  the model transforms (base64, split across lines) is not caught, and a value shorter than 8
+  characters is not tracked.
 
 ## Status
 
