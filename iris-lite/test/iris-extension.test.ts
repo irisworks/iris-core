@@ -7,7 +7,8 @@ import { fileTools } from "../src/files";
 import { MEMORY_CAP_BYTES } from "../src/memory";
 import { stubModels } from "../src/stub-model";
 import { fakeMemory, fakeWorkspace } from "./fake-memory";
-import { nodeWorkspace } from "./node-workspace";
+import { Schedules } from "../src/schedules";
+import { nodeSql, nodeWorkspace } from "./node-workspace";
 
 // A model that plays these replies in order: tool calls first, then the final answer.
 function scripted(replies: ReturnType<typeof fauxAssistantMessage>[]) {
@@ -34,11 +35,13 @@ async function open(
 		script,
 		workspace,
 		limitedModel,
+		schedules,
 	}: {
 		memory?: ReturnType<typeof fakeMemory>;
 		script?: ReturnType<typeof fauxAssistantMessage>[];
 		workspace?: ReturnType<typeof nodeWorkspace>;
 		limitedModel?: boolean;
+		schedules?: Parameters<typeof irisRegistry>[0]["schedules"];
 	} = {},
 ) {
 	const stub = script ? scripted(script) : stubModels();
@@ -48,6 +51,7 @@ async function open(
 		memory,
 		fileTools: workspace && fileTools(workspace),
 		limitedModel,
+		schedules,
 	});
 	const harness = await Harness.open(new MemoryStorage(), { models: stub.models, registry }, ctx);
 	const root = await harness.root(ctx, { agent: { model: { provider: stub.model.provider, modelId: stub.model.id } } });
@@ -213,6 +217,95 @@ describe("iris extension", () => {
 			await t.turn("make a todo file");
 			expect(await workspace.fs.readFile("/workspace/todo.md", "utf8")).toBe("- buy coffee");
 			await t.close();
+		});
+	});
+
+	describe("schedule tool", () => {
+		// The real schedule table, seen from one conversation, like IrisChannel's backend.
+		function backend(store = new Schedules(nodeSql().sql), channelId = "chat-1") {
+			return {
+				store,
+				schedules: {
+					create: async (event: Parameters<Schedules["create"]>[0]) => store.create({ ...event, channelId }),
+					list: async () => store.list(channelId),
+					cancel: async (id: string) => store.cancel(id, channelId),
+				},
+			};
+		}
+		const run = async (calls: object[], b = backend()) => {
+			const t = await open({ transport: "api" }, { schedules: b.schedules, script: [...calls.map((args) => call("schedule", args)), fauxAssistantMessage("ok")] });
+			await t.turn("schedule things");
+			const results = await t.toolResults();
+			await t.close();
+			return { results, store: b.store };
+		};
+
+		it("creates a one-time event from at, and a repeating one from cron (UTC unless a timezone is given)", async () => {
+			const { results, store } = await run([
+				{ action: "create", text: "call mum", at: "2026-12-25T10:00:00+05:30" },
+				{ action: "create", text: "standup", cron: "0 9 * * 1-5" },
+				{ action: "create", text: "morning", cron: "0 8 * * *", timezone: "Asia/Kolkata" },
+			]);
+			expect(results.every((r) => r.includes("Scheduled schedule-") && r.includes("Now: 20"))).toBe(true);
+			expect(store.list("chat-1").map((r) => [r.type, r.timezone])).toEqual(expect.arrayContaining([["one-shot", null], ["periodic", "UTC"], ["periodic", "Asia/Kolkata"]]));
+		});
+
+		it("refuses to repeat more often than every 5 minutes (the channel's backend sets that limit)", async () => {
+			const store = new Schedules(nodeSql().sql);
+			const limited = { create: async (event: Parameters<Schedules["create"]>[0]) => store.create({ ...event, channelId: "chat-1" }, Date.now(), 5 * 60_000), list: async () => store.list("chat-1"), cancel: async (id: string) => store.cancel(id, "chat-1") };
+			const t = await open({ transport: "api" }, { schedules: limited, script: [call("schedule", { action: "create", text: "spam", cron: "* * * * *" }), fauxAssistantMessage("ok")] });
+			await t.turn("spam me");
+			expect((await t.toolResults())[0]).toContain("every 5 minutes");
+			expect(store.list()).toEqual([]);
+			await t.close();
+		});
+
+		it("explains what is missing or wrong, and stores nothing", async () => {
+			const { results, store } = await run([
+				{ action: "create", at: "2026-12-25T10:00:00+05:30" },
+				{ action: "create", text: "x" },
+				{ action: "create", text: "x", at: "2026-12-25T10:00:00Z", cron: "0 9 * * *" },
+				{ action: "create", text: "x", cron: "not a cron" },
+				{ action: "create", text: "x", at: "tomorrow" },
+			]);
+			expect(results[0]).toContain("needs text");
+			expect(results[1]).toContain("at (once) or cron");
+			expect(results[2]).toContain("not both");
+			expect(results[3]).toContain("invalid cron");
+			expect(results[4]).toContain("ISO 8601");
+			expect(store.list()).toEqual([]);
+		});
+
+		it("lists this conversation's events after the current time, and cancels one by id", async () => {
+			const b = backend();
+			const { id } = b.store.create({ type: "one-shot", channelId: "chat-1", text: "mine", at: "2026-12-25T10:00:00Z" }) as { id: string };
+			b.store.create({ type: "one-shot", channelId: "chat-2", text: "someone else's", at: "2026-12-25T10:00:00Z" });
+			const { results } = await run([{ action: "list" }, { action: "cancel", id }, { action: "list" }], b);
+			expect(results[0]).toMatch(/^.*Now: 20\d\d-.*\\n.*mine/);
+			expect(results[0]).not.toContain("someone else's");
+			expect(results[1]).toContain(`Cancelled ${id}`);
+			expect(results[2]).toContain("Nothing is scheduled.");
+			expect(b.store.list("chat-2")).toHaveLength(1);
+		});
+
+		it("cannot cancel an event of another conversation, or one that does not exist", async () => {
+			const b = backend();
+			const { id } = b.store.create({ type: "immediate", channelId: "chat-2", text: "theirs" }) as { id: string };
+			const { results } = await run([{ action: "cancel", id }, { action: "cancel", id: "schedule-0-none" }, { action: "cancel" }], b);
+			expect(results[0]).toContain("No scheduled event");
+			expect(results[1]).toContain("No scheduled event");
+			expect(results[2]).toContain("needs id");
+			expect(b.store.list("chat-2")).toHaveLength(1);
+		});
+
+		it("is only offered when the conversation can have a schedule", () => {
+			const names = (schedules?: Parameters<typeof irisRegistry>[0]["schedules"]) =>
+				irisRegistry({ transportId: () => "api", constitutionOverride: async () => undefined, memory: fakeMemory(), schedules })
+					.snapshot()
+					.tools()
+					.map((t) => t.tool.name);
+			expect(names(backend().schedules)).toContain("schedule");
+			expect(names()).not.toContain("schedule");
 		});
 	});
 });

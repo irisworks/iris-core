@@ -75,6 +75,28 @@
   (`@cf/openai/gpt-oss-120b`); a conversation running on it is told, in its
   own system prompt, to mention plainly once that it is the limited,
   no-key-needed option.
+- Schedules (M2.10): a `schedules` table in the workspace object and its one
+  alarm. Events are core's three types: `immediate`, `one-shot` (an ISO 8601 time with an
+  offset) and `periodic` (a cron and an IANA timezone, with `croner`, which follows clock
+  changes). A fired event reaches its conversation as `[EVENT:<id>:<type>:<info>] <text>`,
+  with an operation id that stays the same on a retry, so it is not delivered twice. A missed
+  one-shot fires late, and a periodic event fires once (not once per missed tick) and moves to
+  its next future tick. A failed delivery is tried again after 30 s, 60 s, 2 min and so on (up
+  to an hour) and given up on after 8 tries. A conversation holds at most 100 events, and
+  an event's text is at most 4000 characters. Deleting a conversation (`DELETE /sessions/:id`)
+  removes its events. Core's `runAsTask` flag is ignored. The agent gets a `schedule` tool (create with `at` for once or `cron` for repeating,
+  list, cancel), limited to its own conversation and to events that repeat at most every 5 minutes; because the prompt has no clock, `list` and
+  `create` report the current time. `POST /event` (bearer token) adds an event written like
+  core's event files, `immediate` included.
+- Telegram webhook ingress (M2.5): `POST /telegram/webhook`, open to the internet and checked by
+  the `X-Telegram-Bot-Api-Secret-Token` header against the webhook secret (the encrypted secret
+  `TELEGRAM-WEBHOOK-SECRET`; with none stored, everything is rejected). A message from the claimed
+  owner (the `telegram_owner` setting) goes to its own conversation, named from the message alone:
+  `tg-<chatId>`, `tg-n<abs>` for a negative group id, and `-<topic>` for a forum topic. Telegram's
+  `update_id` is the operation id, so a Telegram retry is stored once. The route answers 200 at once;
+  anyone but the owner, other update types and messages with no text or caption are ignored with a
+  200, silently. The chat is registered as a session, so it is listed and can be deleted. Replies,
+  claiming, and files and photos come in later changes.
 
 ### Changed
 

@@ -1,9 +1,11 @@
 import { defineExtension, defineTool, GenerationTask, hook, section, type ToolRegistration } from "@earendil-works/pi-durable";
 import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import type { IrisEvent } from "@irisworks/iris-runtime/event-format";
 import "@irisworks/iris-runtime/telegram-format"; // registers the telegram prompt profile
 import { getPromptProfile } from "@irisworks/iris-runtime/transport-types";
 import { CONSTITUTION } from "./constitution";
 import { fitToCap, MEMORY_CAP_BYTES, type MemoryBackend, type MemoryScope } from "./memory";
+import type { ScheduleRow } from "./schedules";
 
 export interface IrisExtensionOptions {
 	/** The conversation's transport; "api" when it has none. */
@@ -13,6 +15,12 @@ export interface IrisExtensionOptions {
 	memory: MemoryBackend;
 	/** The workspace file tools, when the conversation has a workspace. */
 	fileTools?: readonly ToolRegistration[];
+	/** This conversation's scheduled events. Absent when the conversation has no name to deliver to. */
+	schedules?: {
+		create(event: IrisEvent): Promise<{ id: string } | { error: string }>;
+		list(): Promise<ScheduleRow[]>;
+		cancel(id: string): Promise<boolean>;
+	};
 	/** Called with a finished turn's messages, oldest first (for tracing). Absent when nothing wants them. */
 	onTurn?: (messages: readonly unknown[]) => void | Promise<void>;
 	/** True when this conversation is running on the no-key-needed Workers AI path - the limited option. */
@@ -57,7 +65,7 @@ export function irisExtension(options: IrisExtensionOptions) {
 
 	return defineExtension({
 		name: "iris",
-		tools: [memoryTool, ...(options.fileTools ?? [])],
+		tools: [memoryTool, ...(options.schedules ? [scheduleTool(options.schedules)] : []), ...(options.fileTools ?? [])],
 		hooks: options.onTurn ? [turnHook(options.onTurn)] : [],
 		sections: [
 			section("constitution", async () => (await options.constitutionOverride())?.trim() || CONSTITUTION),
@@ -93,6 +101,48 @@ function turnHook(onTurn: NonNullable<IrisExtensionOptions["onTurn"]>) {
 				console.warn("could not read the turn for tracing", error);
 			}
 			return undefined;
+		},
+	});
+}
+
+const iso = (ms: number) => new Date(ms).toISOString();
+
+const describeRow = (row: ScheduleRow) =>
+	`${row.id} | ${row.type === "periodic" ? `repeats: ${row.schedule} (${row.timezone})` : row.type === "one-shot" ? "once" : "immediate"} | next: ${iso(row.retry_at ?? row.next_run_at)} | ${row.text}`;
+
+// The system prompt has no clock (it must not change between requests), so the tool reports the time itself.
+function scheduleTool(schedules: NonNullable<IrisExtensionOptions["schedules"]>) {
+	return defineTool({
+		name: "schedule",
+		description:
+			"Schedule a message to yourself in this conversation, list the scheduled ones, or cancel one. When it fires, the text arrives here as a message from the schedule, so write text as an instruction to your future self (for example \"post the standup reminder\"). create: give at (one time, ISO 8601 with an offset such as 2026-07-20T17:00:00+05:30) or cron (repeating, 5 fields) with timezone (IANA, default UTC). You do not know the current time: call list, which starts with it, before working out an at.",
+		parameters: obj({
+			action: oneOf(["create", "list", "cancel"] as const),
+			text: opt(str()),
+			at: opt(str()),
+			cron: opt(str()),
+			timezone: opt(str()),
+			id: opt(str()),
+		}),
+		execute: async ({ action, text, at, cron, timezone, id }) => {
+			const now = `Now: ${iso(Date.now())}`;
+			if (action === "list") {
+				const rows = await schedules.list();
+				return { output: [{ type: "text", text: [now, ...(rows.length ? rows.map(describeRow) : ["Nothing is scheduled."])].join("\n") }] };
+			}
+			if (action === "cancel") {
+				if (!id) throw new Error('Action "cancel" needs id (see list).');
+				if (!(await schedules.cancel(id))) throw new Error(`No scheduled event ${id} in this conversation.`);
+				return { output: [{ type: "text", text: `Cancelled ${id}.` }] };
+			}
+			if (!text) throw new Error('Action "create" needs text.');
+			if (!at && !cron) throw new Error('Give at (once) or cron (repeating) to create.');
+			if (at && cron) throw new Error("Give either at or cron, not both.");
+			const result = await schedules.create(
+				at ? { type: "one-shot", channelId: "", text, at } : { type: "periodic", channelId: "", text, schedule: cron!, timezone: timezone || "UTC" },
+			);
+			if ("error" in result) throw new Error(result.error);
+			return { output: [{ type: "text", text: `Scheduled ${result.id}. ${now}` }] };
 		},
 	});
 }
