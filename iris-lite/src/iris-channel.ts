@@ -77,6 +77,7 @@ export class IrisChannel extends DurableObject<Env> {
 
 	readonly #iris: IrisExtensionOptions = {
 		fileTools: fileTools(this.#workspace),
+		limitedModel: this.#models.selectedProvider === "workers-ai",
 		onTurn: this.#langfuse && ((messages) => {
 			const trace = traceTurn(this.#langfuse!, messages, {
 				sessionId: this.ctx.id.name ?? this.ctx.id.toString(),

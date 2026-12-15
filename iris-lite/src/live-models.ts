@@ -67,8 +67,8 @@ const NO_OP_AUTH = {
  * Wraps a single catalog model so Models.getModel(id, provider) finds it, while every
  * actual request goes through createAI's own stream/streamSimple - the gateway lane,
  * with the caller's key attached as a request header (see docs/plans/iris-lite-m1.9-plan.md,
- * "How BYOK actually gets sent" - this is the one documented mechanism for a raw key with
- * no stored credential, and it is unverified against a live account).
+ * "How BYOK actually gets sent" - confirmed against the live test account to genuinely
+ * reach the upstream provider).
  */
 function gatewayProvider(id: string, model: Model<string>, ai: ReturnType<typeof createAI>, headers: Record<string, string>): Provider {
 	return createProvider({
@@ -96,11 +96,14 @@ function openaiAuthHeaders(apiKey: string): Record<string, string> {
  * that keeps the scripted model reachable for every existing test - see
  * docs/plans/iris-lite-m1.9-plan.md, "The stub's escape hatch".
  */
-export function liveModels(env: Env, override?: ModelOverride): { models: MutableModels; model: PiModel; source: ModelSource } {
+export function liveModels(
+	env: Env,
+	override?: ModelOverride,
+): { models: MutableModels; model: PiModel; source: ModelSource; selectedProvider: string } {
 	const provider = override?.provider ?? env.IRIS_MODEL_PROVIDER ?? "anthropic";
 
 	if (provider === "stub") {
-		return { ...stubModels(), source: "missing" };
+		return { ...stubModels(), source: "missing", selectedProvider: provider };
 	}
 
 	const modelId = override?.model ?? env.IRIS_MODEL ?? DEFAULT_MODEL[provider];
@@ -110,24 +113,26 @@ export function liveModels(env: Env, override?: ModelOverride): { models: Mutabl
 		const cf = ai(modelId);
 		const models = createModels();
 		models.setProvider(ai.provider);
-		return { models, model: { provider: cf.provider, id: cf.id }, source: "env" };
+		return { models, model: { provider: cf.provider, id: cf.id }, source: "env", selectedProvider: provider };
 	}
 
 	if (provider !== "anthropic" && provider !== "openai") {
-		return { ...modelKeyMissing(`unknown provider "${provider}"`), source: "missing" };
+		return { ...modelKeyMissing(`unknown provider "${provider}"`), source: "missing", selectedProvider: provider };
 	}
 
 	const apiKey = override?.apiKey ?? env.IRIS_MODEL_API_KEY;
 	const source: ModelSource = override?.apiKey ? "api" : env.IRIS_MODEL_API_KEY ? "env" : "missing";
-	if (!apiKey) return { ...modelKeyMissing(provider), source: "missing" };
+	if (!apiKey) return { ...modelKeyMissing(provider), source: "missing", selectedProvider: provider };
 
 	const catalog = provider === "anthropic" ? anthropicProvider() : openaiProvider();
 	const catalogModel = catalog.getModels().find((m) => m.id === modelId);
-	if (!catalogModel) return { ...modelKeyMissing(`unknown model "${modelId}" for ${provider}`), source: "missing" };
+	if (!catalogModel) {
+		return { ...modelKeyMissing(`unknown model "${modelId}" for ${provider}`), source: "missing", selectedProvider: provider };
+	}
 
 	const ai = createAI({ binding: env.AI });
 	const headers = provider === "anthropic" ? anthropicAuthHeaders(apiKey) : openaiAuthHeaders(apiKey);
 	const models = createModels();
 	models.setProvider(gatewayProvider(provider, catalogModel, ai, headers));
-	return { models, model: { provider, id: catalogModel.id }, source };
+	return { models, model: { provider, id: catalogModel.id }, source, selectedProvider: provider };
 }

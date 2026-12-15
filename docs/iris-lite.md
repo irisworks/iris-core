@@ -93,7 +93,9 @@ Bring your own key is the default; Workers AI is the no-key-needed option.
   table. The response reports which key source is active (`env`, `api` or
   `missing`), for later use by `/setup/status`.
 - The Workers AI path defaults to a tool-calling-capable model
-  (`@cf/openai/gpt-oss-120b`, confirmed against the account).
+  (`@cf/openai/gpt-oss-120b`, confirmed against the account), and a
+  conversation on it is told to mention, once, that it is the limited,
+  no-key-needed option.
 
 ## Tracing (Langfuse)
 

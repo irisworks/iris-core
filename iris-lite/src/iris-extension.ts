@@ -15,9 +15,14 @@ export interface IrisExtensionOptions {
 	fileTools?: readonly ToolRegistration[];
 	/** Called with a finished turn's messages, oldest first (for tracing). Absent when nothing wants them. */
 	onTurn?: (messages: readonly unknown[]) => void | Promise<void>;
+	/** True when this conversation is running on the no-key-needed Workers AI path - the limited option. */
+	limitedModel?: boolean;
 }
 
 const API_CHANNEL = "You are talking through the Iris Lite API. Reply in plain Markdown.";
+
+const LIMITED_MODEL_NOTE =
+	"You are running on Workers AI, the no-API-key-needed option - a smaller, more limited model than Iris normally uses. Mention this plainly once, early in the conversation, then don't repeat it. PUT /config/model switches to a bring-your-own-key provider for full capability.";
 
 const SCOPES: readonly MemoryScope[] = ["global", "chat", "user"];
 const LAYER_TITLE = { global: "Global (all conversations)", chat: "Chat (this conversation)", user: "User (this user)" };
@@ -57,6 +62,7 @@ export function irisExtension(options: IrisExtensionOptions) {
 		sections: [
 			section("constitution", async () => (await options.constitutionOverride())?.trim() || CONSTITUTION),
 			section("channel", () => getPromptProfile(options.transportId())?.formattingSection ?? API_CHANNEL),
+			section("model", () => (options.limitedModel ? LIMITED_MODEL_NOTE : undefined)),
 			section("memory", async () => {
 				const layers = await Promise.all(SCOPES.map((scope) => options.memory.read(scope)));
 				const parts = SCOPES.flatMap((scope, i) => {

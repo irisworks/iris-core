@@ -54,9 +54,15 @@ describe("liveModels - provider/source selection", () => {
 	});
 
 	it("workers-ai needs no key at all, and resolves to the default tool-calling model", () => {
-		const { model, source } = liveModels(env({ IRIS_MODEL_PROVIDER: "workers-ai" }));
+		const { model, source, selectedProvider } = liveModels(env({ IRIS_MODEL_PROVIDER: "workers-ai" }));
 		expect(source).toBe("env");
 		expect(model.id).toBe("@cf/openai/gpt-oss-120b");
+		expect(selectedProvider).toBe("workers-ai");
+	});
+
+	it("selectedProvider reports which path was actually chosen, for the limited-model prompt note", () => {
+		expect(liveModels(env({ IRIS_MODEL_PROVIDER: "anthropic", IRIS_MODEL_API_KEY: "sk" })).selectedProvider).toBe("anthropic");
+		expect(liveModels(env()).selectedProvider).toBe("anthropic"); // the default, even though it ends up missing
 	});
 
 	it("the override's provider switches the provider even when env is set to something else", () => {

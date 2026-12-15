@@ -72,7 +72,9 @@
   `model-api-key` - never the plain table - and the response reports which
   key source is active (`env`, `api` or `missing`). Workers AI defaults to a
   tool-calling-capable model, confirmed against the account
-  (`@cf/openai/gpt-oss-120b`).
+  (`@cf/openai/gpt-oss-120b`); a conversation running on it is told, in its
+  own system prompt, to mention plainly once that it is the limited,
+  no-key-needed option.
 
 ### Changed
 
