@@ -75,6 +75,28 @@
   (`@cf/openai/gpt-oss-120b`); a conversation running on it is told, in its
   own system prompt, to mention plainly once that it is the limited,
   no-key-needed option.
+- `POST /sessions/:id/message` (M1.8): sends a message to the conversation.
+  `X-Iris-Request-Id` is Pi's own idempotency key, so a retried request never
+  runs the turn twice. Sync (default) waits for the answer and answers `504`
+  on timeout - the run itself keeps going in the background either way.
+  `{ wait: false }` answers `202` with the operation id immediately instead;
+  `GET /sessions/:id/operations/:opId` reads its result once it settles. A
+  turn's end always touches the session's registry row (`last_active_at`),
+  and traces to Langfuse too when configured.
+- `GET /sessions/:id/stream` (M1.8): server-sent events of the conversation's
+  live view - `thinking`, `status`, `tool`, `final` and `file` kinds, with a
+  `:ping` every 15 seconds. No replay: a reconnect starts from the current
+  view, same as core's own stream route.
+- `GET /sessions/:id/history` (M1.8): the transcript since the newest reset,
+  mapped to core's `log.jsonl` shape. `POST /sessions/:id/stop` aborts the
+  in-flight run; `POST /sessions/:id/reset` starts a fresh context (old
+  entries stay stored behind the reset marker; nothing after it leaks into
+  what the model sees - checked against a real Durable Object, not just
+  trusted from Pi's docs). `POST /sessions/:id/inject-turn` appends a note
+  visible in history, like core's `[team]: ...` convention - unlike core,
+  this one submits as a real (fast) turn, so the model does see it; `PiHarness`
+  has no "append, don't run" primitive on its own surface, a gap flagged for
+  a possible follow-up.
 - Schedules (M2.10): a `schedules` table in the workspace object and its one
   alarm. Events are core's three types: `immediate`, `one-shot` (an ISO 8601 time with an
   offset) and `periodic` (a cron and an IANA timezone, with `croner`, which follows clock
