@@ -2,6 +2,7 @@ import { DEFAULT_MAX_UPLOAD_BYTES } from "@irisworks/iris-runtime/api-helpers";
 import { parseEvent } from "@irisworks/iris-runtime/event-format";
 import { authorize } from "./auth";
 import { readCapped } from "./body";
+import { CONFIG_MODEL_PATH, configModel } from "./config-routes";
 import {
 	getHistory,
 	getOperation,
@@ -64,6 +65,7 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	if (pathname === SESSIONS_PATH) return sessionsCollection(request, env, id);
 	const sessionId = SESSION_ID_PATH.exec(pathname);
 	if (sessionId) return sessionItem(request, env, id, sessionId[1]);
+	if (pathname === CONFIG_MODEL_PATH) return configModel(request, env, id);
 	switch (pathname) {
 		case "/event":
 			return addEvent(request, env, id);

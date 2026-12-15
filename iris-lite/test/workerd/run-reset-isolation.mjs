@@ -36,7 +36,7 @@ const mf = new Miniflare({
 		IRIS_CHANNEL: { className: "IrisChannel", useSQLite: true },
 		IRIS_WORKSPACE: { className: "IrisWorkspace", useSQLite: true },
 	},
-	bindings: { IRIS_API_TOKEN: "test-token" },
+	bindings: { IRIS_API_TOKEN: "test-token", IRIS_MODEL_PROVIDER: "stub" },
 });
 
 try {

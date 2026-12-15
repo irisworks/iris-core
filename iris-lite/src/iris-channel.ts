@@ -13,7 +13,7 @@ import type { IrisExtensionOptions } from "./iris-extension";
 import { applyWrite, memoryUserId, type MemoryScope } from "./memory";
 import { traceTurn } from "./turn-trace";
 import { irisRegistry } from "./iris-registry";
-import { stubModels } from "./stub-model";
+import { liveModels, MODEL_API_KEY_SECRET, MODEL_PROVIDER_SETTING, MODEL_SETTING } from "./live-models";
 import { OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
 import { diffView, formatSse, SSE_PING } from "./stream";
 
@@ -21,17 +21,45 @@ import { diffView, formatSse, SSE_PING } from "./stream";
  * One IrisChannel per conversation. Wraps PiHarness so it can run an AI
  * agent turn, with pi's own tables on this object's SQLite storage.
  *
- * Uses the scripted stub model for now, so a turn runs with no provider
- * key. M1.9 swaps this for the real gateway/Workers AI wiring.
+ * The model is env-config by default (liveModels(this.env), resolved
+ * synchronously - PiHarness needs defaults.model at construction, and a
+ * secrets read is unavoidably async). A PUT /config/model override, stored
+ * in IrisWorkspace, is applied in the background right after construction:
+ * see #applyModelOverride.
  */
 export class IrisChannel extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		// The chat memory layer. Lives in this object, so deleting the conversation deletes it.
 		ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS iris_memory (content TEXT NOT NULL, updated_at INTEGER NOT NULL)");
+		this.#applyModelOverride().catch((error) => console.error("model override unreadable, using the env default", error));
 	}
 
-	readonly #stub = stubModels();
+	readonly #models = liveModels(this.env);
+
+	/**
+	 * A PUT /config/model override takes effect for a session not yet
+	 * created (root() is a no-op once the root exists - see its own doc
+	 * comment) - so this reliably applies to a conversation's first open,
+	 * but not to one already running when the override is set. Mutating the
+	 * same Models instance already passed to Harness.open also means any
+	 * provider it adds is visible to generation from here on, since Models
+	 * is a live registry, not a frozen snapshot (HarnessOptions.models'
+	 * own doc comment: "a host can replace its model configuration without
+	 * reopening the Harness").
+	 */
+	async #applyModelOverride(): Promise<void> {
+		const workspace = this.env.IRIS_WORKSPACE.getByName("workspace");
+		const [provider, model, apiKey] = await Promise.all([
+			workspace.getSetting(MODEL_PROVIDER_SETTING) as Promise<string | undefined>,
+			workspace.getSetting(MODEL_SETTING) as Promise<string | undefined>,
+			workspace.getSecret(MODEL_API_KEY_SECRET),
+		]);
+		if (provider === undefined && model === undefined && apiKey === undefined) return;
+		const override = liveModels(this.env, { provider, model, apiKey });
+		for (const p of override.models.getProviders()) this.#models.models.setProvider(p);
+		await this.harness.root({ agent: { model: { provider: override.model.provider, modelId: override.model.id } } });
+	}
 
 	// The conversation's files, in this object's own SQLite, so deleting the object deletes them.
 	readonly #workspace = new Workspace({ storage: this.ctx.storage });
@@ -83,6 +111,7 @@ export class IrisChannel extends DurableObject<Env> {
 	readonly #iris: IrisExtensionOptions = {
 		schedules: this.ctx.id.name ? this.#schedulesFor(this.ctx.id.name) : undefined,
 		fileTools: fileTools(this.#workspace),
+		limitedModel: this.#models.selectedProvider === "workers-ai",
 		// Always touches the registry so the session list stays fresh; also traces to Langfuse when configured.
 		// Fire-and-forget: a registry hiccup must not stop the turn from answering.
 		onTurn: (messages) => {
@@ -144,11 +173,11 @@ export class IrisChannel extends DurableObject<Env> {
 		harness: ({ storage, context, instrument }) =>
 			Harness.open(
 				storage,
-				instrument({ models: this.#stub.models, registry: irisRegistry(this.#iris) }),
+				instrument({ models: this.#models.models, registry: irisRegistry(this.#iris) }),
 				context,
 			),
 		// No maxTurns: no tool-round cap, matching core.
-		defaults: { model: this.#stub.model },
+		defaults: { model: this.#models.model },
 	});
 	readonly lifecycle = Lifecycle.install(this).use(this.harness);
 

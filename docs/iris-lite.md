@@ -93,6 +93,29 @@ look up and update them without reading each conversation's own object.
   caller waiting on a full turn's answer - though the agent does see it and
   may respond, unlike a purely silent note.
 
+## Models
+
+Bring your own key is the default; Workers AI is the no-key-needed option.
+
+- `IRIS_MODEL_PROVIDER` is `anthropic` (the default), `openai` or
+  `workers-ai`. `IRIS_MODEL_API_KEY` is required for the first two, ignored
+  for the third. `IRIS_MODEL` optionally overrides each provider's default
+  model id.
+- Calls go through Cloudflare AI Gateway via the `AI` binding - confirmed
+  against a real account to genuinely forward the key and to answer a
+  missing-key request with an explicit error, never a silent charge.
+- With `anthropic`/`openai` and no key resolved, a turn fails cleanly with a
+  `model_key_missing` error - never a quiet fallback to Workers AI.
+- `PUT /config/model` (`{ provider, apiKey?, model? }`) changes it without a
+  redeploy: `provider`/`model` land in the plain settings, the key goes
+  through the encrypted secrets store as `model-api-key` - never the plain
+  table. The response reports which key source is active (`env`, `api` or
+  `missing`), for later use by `/setup/status`.
+- The Workers AI path defaults to a tool-calling-capable model
+  (`@cf/openai/gpt-oss-120b`, confirmed against the account), and a
+  conversation on it is told to mention, once, that it is the limited,
+  no-key-needed option.
+
 ## Schedules
 
 Reminders and recurring events live in the workspace object, fired by one alarm that

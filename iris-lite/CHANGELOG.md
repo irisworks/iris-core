@@ -60,6 +60,21 @@
   memory, files - then removes the registry row; a crash mid-delete leaves
   the row `deleting`, finished automatically the next time sessions are
   listed).
+- Real models (M1.9): `IrisChannel` now runs on `anthropic` (default),
+  `openai` or `workers-ai` (`IRIS_MODEL_PROVIDER`), routed through AI Gateway
+  via the `AI` binding - confirmed against the test account to genuinely
+  forward a Worker-supplied key, and to answer a missing-key request with an
+  explicit error rather than a silent Unified Billing charge. No key for
+  `anthropic`/`openai` fails the turn with a clear `model_key_missing` error,
+  never a quiet fallback. `PUT /config/model` (`{ provider, apiKey?, model? }`)
+  changes it without a redeploy: `provider`/`model` go in the plain `settings`
+  table, the key goes through the encrypted `secrets` table (M1.6) as
+  `model-api-key` - never the plain table - and the response reports which
+  key source is active (`env`, `api` or `missing`). Workers AI defaults to a
+  tool-calling-capable model, confirmed against the account
+  (`@cf/openai/gpt-oss-120b`); a conversation running on it is told, in its
+  own system prompt, to mention plainly once that it is the limited,
+  no-key-needed option.
 - `POST /sessions/:id/message` (M1.8): sends a message to the conversation.
   `X-Iris-Request-Id` is Pi's own idempotency key, so a retried request never
   runs the turn twice. Sync (default) waits for the answer and answers `504`

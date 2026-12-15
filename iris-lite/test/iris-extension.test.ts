@@ -30,7 +30,19 @@ const remember = (scope: string, action: string, content?: string) =>
 // Opens a real Harness (in-memory storage) on the stub model, like IrisChannel does.
 async function open(
 	state: { transport: string; override?: string },
-	{ memory = fakeMemory(), script, workspace, schedules }: { memory?: ReturnType<typeof fakeMemory>; script?: ReturnType<typeof fauxAssistantMessage>[]; workspace?: ReturnType<typeof nodeWorkspace>; schedules?: Parameters<typeof irisRegistry>[0]["schedules"] } = {},
+	{
+		memory = fakeMemory(),
+		script,
+		workspace,
+		limitedModel,
+		schedules,
+	}: {
+		memory?: ReturnType<typeof fakeMemory>;
+		script?: ReturnType<typeof fauxAssistantMessage>[];
+		workspace?: ReturnType<typeof nodeWorkspace>;
+		limitedModel?: boolean;
+		schedules?: Parameters<typeof irisRegistry>[0]["schedules"];
+	} = {},
 ) {
 	const stub = script ? scripted(script) : stubModels();
 	const registry = irisRegistry({
@@ -38,6 +50,7 @@ async function open(
 		constitutionOverride: async () => state.override,
 		memory,
 		fileTools: workspace && fileTools(workspace),
+		limitedModel,
 		schedules,
 	});
 	const harness = await Harness.open(new MemoryStorage(), { models: stub.models, registry }, ctx);
@@ -84,6 +97,18 @@ describe("iris extension", () => {
 		await t.turn("hello");
 		expect((await t.systemTexts())[0]).toContain("Telegram Formatting");
 		await t.close();
+	});
+
+	it("adds the limited-model note only when running on Workers AI", async () => {
+		const limited = await open({ transport: "api" }, { limitedModel: true });
+		await limited.turn("hello");
+		expect((await limited.systemTexts())[0]).toContain("Workers AI");
+		await limited.close();
+
+		const normal = await open({ transport: "api" });
+		await normal.turn("hello");
+		expect((await normal.systemTexts())[0]).not.toContain("Workers AI");
+		await normal.close();
 	});
 
 	it("lets the workspace override win, and adds an entry only when it changes", async () => {
