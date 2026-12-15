@@ -194,3 +194,41 @@ all anywhere in the repo (checked directly) - added it, scoped to
    /accounts/acct-1/workers/scripts/.../secrets, perhaps your object
    identifier is invalid" - proof the token now genuinely reaches wrangler,
    which then correctly rejects the fake account id used in that test run.
+
+6. A second real bug, found by the coordinator re-testing phase 5's fix
+   against a real account and a never-deployed Worker name: a true
+   first-time install can never succeed as written. `runInstall()` calls
+   `listSecrets()` before the Worker's first `deploy()` ever runs, but
+   `wrangler secret list` hard-fails (exit 1) against a Worker that
+   doesn't exist yet - exactly the state of every first-time install, the
+   primary case this whole ticket exists for.
+
+   Checked wrangler's own source (`node_modules/wrangler/wrangler-dist/cli.js`)
+   rather than guessing at a fix: `secret list`'s handler catches the
+   underlying Cloudflare API's "worker not found" error (`isWorkerNotFoundError`,
+   API codes 10007/10090) and re-throws it as a fixed `UserError` with no
+   structured code or JSON shape surviving into the CLI's stderr - string-
+   matching on its exact wording is the only signal available. Matched on
+   both the "Worker "..." not found." line and its "run `wrangler deploy`
+   first" companion line together (always emitted from the same error), so
+   an unrelated error that happens to mention "not found" isn't misread as
+   this one - covered by its own test case.
+
+   `listSecrets` now treats this specific error as "no secrets yet" (an
+   empty `Set`) instead of throwing - the correct behavior, since a Worker
+   that doesn't exist trivially has none. Also checked, directly in
+   wrangler's source rather than assuming it: whether `bulkSecrets`/`deploy`
+   have the same problem. They don't - `secret bulk`'s handler has its own
+   `isWorkerNotFoundError` catch that auto-creates a draft Worker (via
+   `createDraftWorker`) and retries when there are secrets to write, and
+   `deploy` is wrangler's own documented Worker-creation path (its error
+   text for `secret list` literally says "run `wrangler deploy` first to
+   create it").
+
+   Regression test uses wrangler's exact captured stderr from the
+   coordinator's real repro (a real account, a real never-deployed Worker
+   name) as the fake runner's response, plus a second test confirming an
+   unrelated "not found" message (a missing config file) still throws.
+   Confirmed the first test actually catches the bug: reverted the fix
+   locally, watched it fail with the original "wrangler secret list
+   failed" error, restored it and watched it pass.

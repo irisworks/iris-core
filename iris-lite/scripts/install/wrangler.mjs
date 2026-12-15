@@ -42,12 +42,29 @@ export function realRunner(args, { stdin, env, spawnImpl = spawn } = {}) {
 }
 
 /**
+ * `wrangler secret list`'s own exact wording for a Worker that hasn't been deployed yet (confirmed
+ * against wrangler's source - the one case its "secret list" command doesn't fall back to treating
+ * as empty, unlike "secret bulk", which auto-creates a draft Worker on this same underlying error).
+ * No structured code/JSON shape survives into the CLI's stderr for this - wrangler's own handler
+ * catches the API's `isWorkerNotFoundError` (API error code 10007/10090) and re-throws it as this
+ * fixed, un-coded message, so string-matching on it is the only signal available to us. Matching
+ * both the "not found" line and its "run wrangler deploy first" companion line (always emitted
+ * together, from the same error) keeps this from mistaking some other, unrelated error for this one.
+ */
+const WORKER_NOT_FOUND_RE = /Worker "[^"]+"[^\n]* not found\.[\s\S]*If this is a new Worker, run `wrangler deploy` first to create it\./;
+
+/**
  * Secret names already set on the Worker (never their values - wrangler never returns those).
+ * A Worker that hasn't been deployed yet - the state of every first-time install, before its
+ * first `deploy()` - trivially has no secrets, rather than being an error.
  * @param {Runner} [runner]
  */
 export async function listSecrets(accountId, apiToken, runner = realRunner) {
 	const result = await runner(["secret", "list"], { env: cloudflareEnv(accountId, apiToken) });
-	if (result.code !== 0) throw new Error(`wrangler secret list failed: ${result.stderr || result.stdout}`);
+	if (result.code !== 0) {
+		if (WORKER_NOT_FOUND_RE.test(result.stderr)) return new Set();
+		throw new Error(`wrangler secret list failed: ${result.stderr || result.stdout}`);
+	}
 	const parsed = JSON.parse(result.stdout);
 	return new Set(parsed.map((secret) => secret.name));
 }
