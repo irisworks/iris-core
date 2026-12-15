@@ -21,4 +21,12 @@ describe("stubModels", () => {
 			expect(reply.content).toEqual([{ type: "text", text: "Hello from the Iris Lite stub model." }]);
 		}
 	});
+
+	it('answers "echo: <text>" with <text>, so a test can make the model repeat a value', async () => {
+		const { models, model } = stubModels();
+		const reply = await models.completeSimple(models.getModel(model.provider, model.id)!, {
+			messages: [{ role: "user", content: "echo: ghp_abc12345", timestamp: Date.now() }],
+		});
+		expect(reply.content).toEqual([{ type: "text", text: "ghp_abc12345" }]);
+	});
 });

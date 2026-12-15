@@ -73,6 +73,48 @@ look up and update them without reading each conversation's own object.
   registry row. A delete that is interrupted partway (a crash, a redeploy)
   leaves the row marked `deleting`; the next time anyone lists sessions, it
   is finished automatically before the page is returned.
+- `POST /sessions/:id/message` (`{ text }`) sends a message. `X-Iris-Request-Id`
+  is the idempotency key, so retrying the same request never runs the turn
+  twice. By default it waits for the answer and answers `504` if that takes
+  too long - the turn keeps running regardless, so a timed-out wait doesn't
+  mean a lost answer. `{ wait: false }` answers right away with the operation
+  id instead; `GET /sessions/:id/operations/:opId` reads the result once it's
+  ready. Every answered turn updates the session's place in the list, whether
+  or not Langfuse tracing is on.
+- `GET /sessions/:id/stream` follows the conversation live, as server-sent
+  events: `thinking`, `status`, `tool`, `final` and `file` kinds, with a
+  `:ping` every 15 seconds so the connection stays open. There's no replay -
+  a reconnect sees only what happens from then on, not what it missed.
+- `GET /sessions/:id/history` reads the transcript since the newest reset.
+  `POST /sessions/:id/stop` aborts whatever is running; `POST
+  /sessions/:id/reset` starts a fresh context - older messages stay stored,
+  but the model (and this route) never sees past the reset. `POST
+  /sessions/:id/inject-turn` (`{ text }`) adds a note to history without the
+  caller waiting on a full turn's answer - though the agent does see it and
+  may respond, unlike a purely silent note.
+
+## Models
+
+Bring your own key is the default; Workers AI is the no-key-needed option.
+
+- `IRIS_MODEL_PROVIDER` is `anthropic` (the default), `openai` or
+  `workers-ai`. `IRIS_MODEL_API_KEY` is required for the first two, ignored
+  for the third. `IRIS_MODEL` optionally overrides each provider's default
+  model id.
+- Calls go through Cloudflare AI Gateway via the `AI` binding - confirmed
+  against a real account to genuinely forward the key and to answer a
+  missing-key request with an explicit error, never a silent charge.
+- With `anthropic`/`openai` and no key resolved, a turn fails cleanly with a
+  `model_key_missing` error - never a quiet fallback to Workers AI.
+- `PUT /config/model` (`{ provider, apiKey?, model? }`) changes it without a
+  redeploy: `provider`/`model` land in the plain settings, the key goes
+  through the encrypted secrets store as `model-api-key` - never the plain
+  table. The response reports which key source is active (`env`, `api` or
+  `missing`), for later use by `/setup/status`.
+- The Workers AI path defaults to a tool-calling-capable model
+  (`@cf/openai/gpt-oss-120b`, confirmed against the account), and a
+  conversation on it is told to mention, once, that it is the limited,
+  no-key-needed option.
 
 ## Schedules
 
@@ -123,8 +165,7 @@ Two ways to add an event:
 
 Telegram pushes each message to `POST /telegram/webhook`. Cloudflare starts the Worker for it,
 and an idle chat's conversation object sleeps until its next message, so the first message after
-a long quiet may take a moment longer. This page covers receiving messages; sending the reply,
-claiming the bot and files come in later changes.
+a long quiet may take a moment longer. The conversation sends its own reply, so it still goes out after a restart.
 
 - **Only Telegram can post.** The route needs the `X-Telegram-Bot-Api-Secret-Token` header to match
   the webhook secret, stored as the encrypted secret `TELEGRAM-WEBHOOK-SECRET` (the setup call
@@ -133,14 +174,36 @@ claiming the bot and files come in later changes.
   (`{ "userId": 123, "chatId": 123 }`), and a message counts when it is from that user, in a private
   chat, a group or a topic. Anyone else, and every chat before the bot is claimed, gets no answer
   and no reply: the route still returns 200, so Telegram does not send it again.
+- **Claiming the bot.** With `TELEGRAM_BOT_TOKEN` set, call `POST /telegram/claim` (bearer token).
+  The Worker registers its own `/telegram/webhook` with Telegram (calling it again re-registers) and
+  answers `{ "link": "https://t.me/<bot>?start=<token>" }`. Open the link and press Start: the first
+  private chat to send a valid, unused token within 10 minutes becomes the owner and gets a short
+  confirmation. A used or expired token does nothing, silently. The call answers 409 while the bot is
+  claimed. `DELETE /telegram/claim` unclaims it so a new link can claim again; the webhook stays registered with Telegram. If you swap `TELEGRAM_BOT_TOKEN` for another bot's, the next claim call forgets the old owner.
+- **Checking setup.** `GET /setup/status` (bearer token) answers
+  `{ version, latestVersion, model: { provider, keySource }, telegram: { tokenSet, webhookSet, owner }, secrets: { undecryptable } }`.
+  `keySource` is `env`, `api` (a stored `IRIS_MODEL_API_KEY` secret) or `missing`; `owner` is `claimed` or
+  `unclaimed`; `latestVersion` is `null` until releases are published.
 - **One conversation per chat.** A private chat is `tg-<chatId>`, a group or supergroup with a
   negative id is `tg-n<number>`, and each forum topic adds `-<topic>`. It is registered as a
   session, so it appears in `GET /sessions` and `DELETE /sessions/:id` removes it.
 - **Retries are safe.** Telegram's `update_id` is the operation id, so the same update sent twice
   is stored once. If the conversation cannot be reached, the route answers 500 and Telegram
   sends the update again.
-- **For now** only the text (or a photo's caption) is used, and a reply to an earlier message
-  carries that message along. Files and photos without a caption are ignored.
+- **Replies.** The answer is sent with the bot token (`TELEGRAM_BOT_TOKEN`) as formatted HTML, split into
+  several messages if it is long, in order. The chat shows "typing" while the agent works. The bot token and any secret
+  the agent has used are masked in every message sent. A send that fails with 429 or a server error is retried
+  with a delay; any other error is logged and dropped. Delivery is at-least-once: after a crash an answer
+  can arrive twice, but is not lost.
+- **Commands.** `/reset` starts a new conversation, `/stop` stops the running work and `/compact`
+  summarises the history. The model never sees them. A message sent while the agent is working joins
+  that work after its current tool step.
+- **Files.** A document, photo (the largest size), voice note, audio or video is downloaded by the
+  conversation itself and saved under `/workspace/attachments`, with the same names and size limits
+  as `POST /sessions/:id/attachments`. The agent gets a line with the file's name, type, size and
+  path, then the caption. Voice notes are saved as files. Telegram only lets bots download files up to
+  20 MB, so a larger file (or one over the workspace limits, or that fails to download) gets a short
+  reply in the chat and nothing is sent to the agent. This needs `TELEGRAM_BOT_TOKEN`.
 
 ## Command approvals
 
@@ -150,10 +213,10 @@ match the confirmation rules pause until the owner responds in Telegram. The bot
 configured so Iris can send the approval prompt. Prompts are sent only in the owner's private
 chat, not in groups:
 
-- Iris sends the full command and the reason to the conversation. Commands too long to display
-  are refused rather than shown incompletely.
-- Reply directly to the approval prompt with a standalone `yes` to approve or `no` to deny.
-  Other messages and unthreaded yes/no replies do not approve the command.
+- Iris sends the command preview and the reason to the conversation. Commands too long to display
+  are refused rather than shown incompletely. Stored secret values are redacted from the preview.
+- Reply directly to the approval prompt with standalone `yes` or `approve` to approve, or `no` or
+  `deny` to deny. Other messages and unthreaded replies do not approve the command.
 - Only one command can wait for approval in a conversation. The request expires after 24 hours;
   a timeout or denial leaves the command unexecuted.
 
@@ -195,21 +258,38 @@ A user secret (a GitHub token, an email key) is an encrypted row in
 - `list()` never returns a value, an iv, or a ciphertext - metadata only. A
   row that no longer decrypts under the current key is flagged
   `decryptable: false` there, not treated as an error.
-- Entry is only through the authenticated API (a later milestone adds the
-  actual `/secrets/:name` routes) - there is no drop-link page, since there
-  is no web UI.
+- Entry is only through the authenticated API (bearer token) - there is no
+  drop-link page, since there is no web UI:
+  - `PUT /secrets/:name` with `{ "value": "...", "proxyOnly": true, "agentReadable": false }`
+    (the flags are optional; `proxyOnly` implies not `agentReadable`; a PUT replaces the whole row, flags included, so repeat them when rotating a value). `DELETE /secrets/:name` removes it.
+  - `GET /secrets` lists names and flags; `GET /secrets/:name` returns the same plus `value`
+    only for a row that is `agentReadable` and not `proxyOnly`.
+- **The agent never sees a value.** Its `secrets` tool lists names and flags. Its `service_fetch`
+  tool calls a bundled service (`github`, `resend`, `anthropic`, `openai`, `slack`, `deepseek`,
+  `mistral`, with the same secret names as core, e.g. `GITHUB-TOKEN`) and adds the stored credential
+  to the request itself. Only that service's own upstream is reachable, and redirects are not followed.
+  When the secret is not set, the tool tells the user to set it with `PUT /secrets/<name>`.
+- Every value the Worker injects is registered with core's redaction, and every tool result is
+  masked (`[REDACTED-SECRET]`) before it enters the transcript. Redaction is best effort: a value
+  the model transforms (base64, split across lines) is not caught, and a value shorter than 8
+  characters is not tracked.
+- The conversation routes (`POST /message`, `GET /operations/:id`, `GET /history`, `GET /stream`) and
+  the Telegram reply mask the stored secret values too. The conversation reloads them from the
+  workspace each time it answers (the stream at most every 5 seconds), because the masking list is
+  empty again after the object wakes from hibernation. A secret split across two streamed
+  `thinking` frames is not caught.
 
 ## Status
 
-Skeleton stage: the package, its empty Worker, and the template end users
-will deploy from all exist, with CI running against them. The Worker now
-requires a bearer token (`Authorization: Bearer <IRIS_API_TOKEN>`) on every
-route except `GET /health`. Every response carries an `X-Iris-Request-Id`
-header (the one you send, if it is up to 64 letters, digits, `_` or `-`, or a
-generated one); an unexpected error returns a
-generic message with that id and the detail goes to the Worker's logs. No real
-conversation, storage, or model logic yet — that starts with the Durable Object
-work that follows.
+The Worker and its conversation and workspace objects work end to end: the sessions
+API, real models, encrypted secrets, memory and file tools, Langfuse tracing, a Telegram
+bot you can claim (with replies and files), secrets with `service_fetch`, and schedules. Every
+route except `GET /health` requires a bearer token (`Authorization: Bearer <IRIS_API_TOKEN>`),
+except the Telegram webhook, which checks its own secret header. Every response carries an
+`X-Iris-Request-Id` header (the one you send, if it is up to 64 letters, digits, `_` or `-`, or a
+generated one); an unexpected error returns a generic message with that id and the detail goes
+to the Worker's logs. Still to come: the install and release work, skills and MCP, and the
+control-plane routes.
 
 The template is not deployable yet: it depends on `@irisworks/iris-lite`,
 which is not published to npm, and the package itself is marked private

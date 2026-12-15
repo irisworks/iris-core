@@ -15,9 +15,12 @@ export function stubModels(): { models: MutableModels; model: PiModel } {
 	const faux = fauxProvider();
 	// The faux provider consumes one queued response per call and then errors, so this step
 	// queues itself again: every turn gets an answer, not only the first.
-	const answer: FauxResponseFactory = () => {
+	const answer: FauxResponseFactory = (context) => {
 		faux.appendResponses([answer]);
-		return fauxAssistantMessage("Hello from the Iris Lite stub model.");
+		// "echo: <text>" is answered with <text>, so a test can make the model repeat a value (a secret) back.
+		const last = context.messages.filter((m) => m.role === "user").at(-1)?.content;
+		const asked = typeof last === "string" ? last : last?.find((c) => c.type === "text")?.text;
+		return fauxAssistantMessage(asked?.startsWith("echo: ") ? asked.slice(6) : "Hello from the Iris Lite stub model.");
 	};
 	faux.setResponses([answer]);
 

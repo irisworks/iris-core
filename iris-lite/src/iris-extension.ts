@@ -7,6 +7,8 @@ import { commandApprovalHook, type ApprovalBackend } from "./approval";
 import { CONSTITUTION } from "./constitution";
 import { fitToCap, MEMORY_CAP_BYTES, type MemoryBackend, type MemoryScope } from "./memory";
 import type { ScheduleRow } from "./schedules";
+import { redactTool, secretsTool, serviceFetchTool, type SecretListing } from "./secret-tools";
+import type { SecretReader } from "./service-fetch";
 
 export interface IrisExtensionOptions {
 	/** The conversation's transport; "api" when it has none. */
@@ -24,11 +26,22 @@ export interface IrisExtensionOptions {
 		list(): Promise<ScheduleRow[]>;
 		cancel(id: string): Promise<boolean>;
 	};
+	/** The workspace's secrets: names/flags to list, values only for `service_fetch` to inject. Absent: no secret tools. */
+	secrets?: SecretListing & SecretReader;
 	/** Called with a finished turn's messages, oldest first (for tracing). Absent when nothing wants them. */
 	onTurn?: (messages: readonly unknown[]) => void | Promise<void>;
+	/** True when this conversation is running on the no-key-needed Workers AI path - the limited option. */
+	limitedModel?: boolean;
+	/** Called with a run's final answer (the entry id and its messages) once it is committed; it must not throw. Pi asks again after a crash. */
+	onAnswer?: (entryId: number, messages: readonly unknown[]) => void | Promise<void>;
+	/** Called before each model request (the start of a run and after each tool round); for the typing indicator. Must not throw. */
+	onRequest?: () => void;
 }
 
 const API_CHANNEL = "You are talking through the Iris Lite API. Reply in plain Markdown.";
+
+const LIMITED_MODEL_NOTE =
+	"You are running on Workers AI, the no-API-key-needed option - a smaller, more limited model than Iris normally uses. Mention this plainly once, early in the conversation, then don't repeat it. PUT /config/model switches to a bring-your-own-key provider for full capability.";
 
 const SCOPES: readonly MemoryScope[] = ["global", "chat", "user"];
 const LAYER_TITLE = { global: "Global (all conversations)", chat: "Chat (this conversation)", user: "User (this user)" };
@@ -63,11 +76,22 @@ export function irisExtension(options: IrisExtensionOptions) {
 
 	return defineExtension({
 		name: "iris",
-		tools: [memoryTool, ...(options.schedules ? [scheduleTool(options.schedules)] : []), ...(options.fileTools ?? [])],
-		hooks: [...(options.approval ? [commandApprovalHook(options.approval)] : []), ...(options.onTurn ? [turnHook(options.onTurn)] : [])],
+		// Every tool result is masked for known secret values before it enters the transcript.
+		tools: [
+			memoryTool,
+			...(options.schedules ? [scheduleTool(options.schedules)] : []),
+			...(options.secrets ? [secretsTool(options.secrets), serviceFetchTool(options.secrets)] : []),
+			...(options.fileTools ?? []),
+		].map((tool) => redactTool(tool)),
+		hooks: [
+			...(options.approval ? [commandApprovalHook(options.approval)] : []),
+			...(options.onTurn ? [turnHook(options.onTurn)] : []),
+			...(options.onAnswer || options.onRequest ? [replyHook(options)] : []),
+		],
 		sections: [
 			section("constitution", async () => (await options.constitutionOverride())?.trim() || CONSTITUTION),
 			section("channel", () => getPromptProfile(options.transportId())?.formattingSection ?? API_CHANNEL),
+			section("model", () => (options.limitedModel ? LIMITED_MODEL_NOTE : undefined)),
 			section("memory", async () => {
 				const layers = await Promise.all(SCOPES.map((scope) => options.memory.read(scope)));
 				const parts = SCOPES.flatMap((scope, i) => {
@@ -97,6 +121,22 @@ function turnHook(onTurn: NonNullable<IrisExtensionOptions["onTurn"]>) {
 			} catch (error) {
 				console.warn("could not read the turn for tracing", error);
 			}
+			return undefined;
+		},
+	});
+}
+
+// Hands the answer to the transport from inside the object, so a crash before the send is retried by Pi (afterRun asks again).
+function replyHook(options: Pick<IrisExtensionOptions, "onAnswer" | "onRequest">) {
+	return hook(GenerationTask, {
+		beforeRequest: () => {
+			options.onRequest?.();
+			return undefined;
+		},
+		afterRun: async (run, api, context) => {
+			if (!options.onAnswer) return undefined;
+			const page = await api.entries({ minEntryId: run.answer, maxEntryId: run.answer, order: "ascending" }, 1, undefined, context);
+			await options.onAnswer(run.answer, page.items.flatMap((entry) => entry.model ?? []));
 			return undefined;
 		},
 	});
