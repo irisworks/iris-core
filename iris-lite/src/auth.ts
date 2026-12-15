@@ -2,8 +2,8 @@ import type { Env } from "./env";
 import { errorResponse, requestId } from "./errors";
 import { secretMatches } from "./secret-matches";
 
-// Open regardless of auth state. /telegram/webhook gets its own secret-header
-// check in M2.5 - carved out here so that ticket doesn't have to touch this gate.
+// Open regardless of auth state. /telegram/webhook is checked by its own handler: Telegram cannot send a
+// bearer token, so the handler requires the webhook secret header (and answers only POST).
 const OPEN_PATHS = new Set(["/health", "/telegram/webhook"]);
 
 const BEARER_RE = /^Bearer\s+(.+)$/i;

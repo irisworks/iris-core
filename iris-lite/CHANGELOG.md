@@ -73,6 +73,15 @@
   list, cancel), limited to its own conversation and to events that repeat at most every 5 minutes; because the prompt has no clock, `list` and
   `create` report the current time. `POST /event` (bearer token) adds an event written like
   core's event files, `immediate` included.
+- Telegram webhook ingress (M2.5): `POST /telegram/webhook`, open to the internet and checked by
+  the `X-Telegram-Bot-Api-Secret-Token` header against the webhook secret (the encrypted secret
+  `TELEGRAM-WEBHOOK-SECRET`; with none stored, everything is rejected). A message from the claimed
+  owner (the `telegram_owner` setting) goes to its own conversation, named from the message alone:
+  `tg-<chatId>`, `tg-n<abs>` for a negative group id, and `-<topic>` for a forum topic. Telegram's
+  `update_id` is the operation id, so a Telegram retry is stored once. The route answers 200 at once;
+  anyone but the owner, other update types and messages with no text or caption are ignored with a
+  200, silently. The chat is registered as a session, so it is listed and can be deleted. Replies,
+  claiming, and files and photos come in later changes.
 
 ### Changed
 

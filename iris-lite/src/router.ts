@@ -1,8 +1,10 @@
 import { DEFAULT_MAX_UPLOAD_BYTES } from "@irisworks/iris-runtime/api-helpers";
 import { parseEvent } from "@irisworks/iris-runtime/event-format";
 import { authorize } from "./auth";
+import { readCapped } from "./body";
 import type { Env } from "./env";
 import { errorResponse, requestId, withRequestId } from "./errors";
+import { telegramWebhook } from "./telegram";
 import { sessionItem, SESSION_ID_PATH, sessionsCollection, SESSIONS_PATH } from "./sessions-routes";
 
 // Kept separate from index.ts so it can be tested in plain Node/vitest,
@@ -35,6 +37,8 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	switch (pathname) {
 		case "/event":
 			return addEvent(request, env, id);
+		case "/telegram/webhook":
+			return telegramWebhook(request, env, id);
 		case "/health":
 			return Response.json({ ok: true, configured: Boolean(env.IRIS_API_TOKEN) });
 		// Routes get added by later tickets (M1.8 sessions, M2.5 Telegram, ...).
@@ -65,28 +69,6 @@ function decodeName(sent: string): string {
 	} catch {
 		return sent;
 	}
-}
-
-/** The body, or `null` once it passes `cap` bytes. Counts as it reads, so a chunked body with no Content-Length is stopped early too. */
-async function readCapped(request: Request, cap: number): Promise<Uint8Array | null> {
-	if (!request.body) return new Uint8Array();
-	const chunks: Uint8Array[] = [];
-	let size = 0;
-	const reader = request.body.getReader();
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		size += value.length;
-		if (size > cap) {
-			await reader.cancel();
-			return null;
-		}
-		chunks.push(value);
-	}
-	const bytes = new Uint8Array(size);
-	let offset = 0;
-	for (const chunk of chunks) (bytes.set(chunk, offset), (offset += chunk.length));
-	return bytes;
 }
 
 const MAX_EVENT_BODY_BYTES = 16_000;
