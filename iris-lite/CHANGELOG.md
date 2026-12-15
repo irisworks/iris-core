@@ -119,6 +119,13 @@
   anyone but the owner, other update types and messages with no text or caption are ignored with a
   200, silently. The chat is registered as a session, so it is listed and can be deleted. Replies,
   claiming, and files and photos come in later changes.
+- Secrets API (M2.9), bearer token: `GET /secrets` (metadata only), `GET /secrets/:name` (metadata,
+  plus `value` only when the row is `agentReadable` and not `proxyOnly`), `PUT /secrets/:name`
+  (`{ value, proxyOnly?, agentReadable? }`; `proxyOnly` implies not `agentReadable`) and
+  `DELETE /secrets/:name`. The agent gets a `secrets` tool (names and flags, never values) and a
+  `service_fetch` tool that calls a bundled service (`github`, `resend`, ...) with its stored
+  credential injected, only at that service's own upstream. Injected values are registered with
+  core's `redactKnownSecrets` and masked in every tool result as `[REDACTED-SECRET]`.
 
 ### Changed
 

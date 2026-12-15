@@ -112,6 +112,10 @@ export class IrisChannel extends DurableObject<Env> {
 		schedules: this.ctx.id.name ? this.#schedulesFor(this.ctx.id.name) : undefined,
 		fileTools: fileTools(this.#workspace),
 		limitedModel: this.#models.selectedProvider === "workers-ai",
+		secrets: {
+			list: () => this.env.IRIS_WORKSPACE.getByName("workspace").listSecrets(),
+			get: (name) => this.env.IRIS_WORKSPACE.getByName("workspace").getSecret(name),
+		},
 		// Always touches the registry so the session list stays fresh; also traces to Langfuse when configured.
 		// Fire-and-forget: a registry hiccup must not stop the turn from answering.
 		onTurn: (messages) => {

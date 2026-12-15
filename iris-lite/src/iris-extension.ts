@@ -6,6 +6,8 @@ import { getPromptProfile } from "@irisworks/iris-runtime/transport-types";
 import { CONSTITUTION } from "./constitution";
 import { fitToCap, MEMORY_CAP_BYTES, type MemoryBackend, type MemoryScope } from "./memory";
 import type { ScheduleRow } from "./schedules";
+import { redactTool, secretsTool, serviceFetchTool, type SecretListing } from "./secret-tools";
+import type { SecretReader } from "./service-fetch";
 
 export interface IrisExtensionOptions {
 	/** The conversation's transport; "api" when it has none. */
@@ -21,6 +23,8 @@ export interface IrisExtensionOptions {
 		list(): Promise<ScheduleRow[]>;
 		cancel(id: string): Promise<boolean>;
 	};
+	/** The workspace's secrets: names/flags to list, values only for `service_fetch` to inject. Absent: no secret tools. */
+	secrets?: SecretListing & SecretReader;
 	/** Called with a finished turn's messages, oldest first (for tracing). Absent when nothing wants them. */
 	onTurn?: (messages: readonly unknown[]) => void | Promise<void>;
 	/** True when this conversation is running on the no-key-needed Workers AI path - the limited option. */
@@ -65,7 +69,13 @@ export function irisExtension(options: IrisExtensionOptions) {
 
 	return defineExtension({
 		name: "iris",
-		tools: [memoryTool, ...(options.schedules ? [scheduleTool(options.schedules)] : []), ...(options.fileTools ?? [])],
+		// Every tool result is masked for known secret values before it enters the transcript.
+		tools: [
+			memoryTool,
+			...(options.schedules ? [scheduleTool(options.schedules)] : []),
+			...(options.secrets ? [secretsTool(options.secrets), serviceFetchTool(options.secrets)] : []),
+			...(options.fileTools ?? []),
+		].map((tool) => redactTool(tool)),
 		hooks: options.onTurn ? [turnHook(options.onTurn)] : [],
 		sections: [
 			section("constitution", async () => (await options.constitutionOverride())?.trim() || CONSTITUTION),
