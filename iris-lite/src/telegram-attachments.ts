@@ -33,7 +33,8 @@ export function attachmentOf(message: TgMessage): TgAttachment | undefined {
 	);
 }
 
-const mb = (bytes: number) => (bytes / MB).toFixed(1);
+const size = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < MB ? `${Math.round(bytes / 1024)} KB` : `${(bytes / MB).toFixed(1)} MB`);
+const TIMEOUT_MS = 30_000; // a hung Telegram fetch must not hold the conversation
 const tooBig = `That file is over Telegram's ${TELEGRAM_FILE_LIMIT / MB} MB limit for bots, so I can't download it. Send a smaller one.`;
 
 /**
@@ -51,18 +52,18 @@ export async function receiveAttachment(
 	const failed = { reply: "I couldn't download that file from Telegram. Please try sending it again." };
 	if (att.size !== undefined && att.size > TELEGRAM_FILE_LIMIT) return { reply: tooBig };
 	try {
-		const info = await fetchFn(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(att.fileId)}`);
+		const info = await fetchFn(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(att.fileId)}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
 		const body = (await info.json().catch(() => undefined)) as { ok?: boolean; description?: string; result?: { file_path?: string } } | undefined;
 		if (!body?.ok || !body.result?.file_path) {
 			// Telegram answers "file is too big" for anything over its limit when it did not tell us the size up front.
 			return /too big/i.test(body?.description ?? "") ? { reply: tooBig } : failed;
 		}
-		const file = await fetchFn(`https://api.telegram.org/file/bot${token}/${body.result.file_path}`);
+		const file = await fetchFn(`https://api.telegram.org/file/bot${token}/${body.result.file_path}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
 		if (!file.ok) return failed;
 		const bytes = new Uint8Array(await file.arrayBuffer());
 		const stored = await store(att.name, bytes);
 		if ("error" in stored) return { reply: `I couldn't keep that file. ${stored.error}` };
-		const note = `[Telegram ${att.kind} received: ${att.name}, ${att.mime ?? "unknown type"}, ${mb(bytes.length)} MB, saved at ${stored.path}]`;
+		const note = `[Telegram ${att.kind} received: ${stored.path.split("/").pop()}, ${att.mime ?? "unknown type"}, ${size(bytes.length)}, saved at ${stored.path}]`;
 		return { text: caption ? `${note}\n${caption}` : note };
 	} catch (error) {
 		console.error("telegram attachment failed", (error as Error)?.name); // not the message: it could carry the file URL, which holds the token

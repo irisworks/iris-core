@@ -44,7 +44,7 @@ describe("receiveAttachment", () => {
 		const t = fakeTelegram({ d: new TextEncoder().encode("hello file") });
 		const att = attachmentOf(msg({ document: { file_id: "d", file_name: "../notes.txt", mime_type: "text/plain" } }) as never)!;
 		const result = await receiveAttachment(att, "please summarise", "TOKEN", store(workspace), t.fetchFn);
-		expect(result).toEqual({ text: "[Telegram document received: ../notes.txt, text/plain, 0.0 MB, saved at /workspace/attachments/notes.txt]\nplease summarise" });
+		expect(result).toEqual({ text: "[Telegram document received: notes.txt, text/plain, 10 B, saved at /workspace/attachments/notes.txt]\nplease summarise" });
 		expect(await workspace.fs.readFile("/workspace/attachments/notes.txt", { encoding: "utf8" })).toBe("hello file");
 		expect(t.urls[1]).toBe("https://api.telegram.org/file/botTOKEN/docs/d");
 	});
