@@ -34,7 +34,7 @@ export interface ModelOverride {
 const DEFAULT_MODEL: Record<string, string> = {
 	anthropic: "claude-sonnet-5-5",
 	openai: "gpt-5",
-	"workers-ai": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+	"workers-ai": "@cf/openai/gpt-oss-120b",
 };
 
 /** A provider every request fails against, with a clear reason - never a throw at construction time. */

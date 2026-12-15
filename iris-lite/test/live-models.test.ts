@@ -56,7 +56,7 @@ describe("liveModels - provider/source selection", () => {
 	it("workers-ai needs no key at all, and resolves to the default tool-calling model", () => {
 		const { model, source } = liveModels(env({ IRIS_MODEL_PROVIDER: "workers-ai" }));
 		expect(source).toBe("env");
-		expect(model.id).toBe("@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+		expect(model.id).toBe("@cf/openai/gpt-oss-120b");
 	});
 
 	it("the override's provider switches the provider even when env is set to something else", () => {
