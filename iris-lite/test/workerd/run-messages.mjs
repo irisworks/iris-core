@@ -72,6 +72,25 @@ try {
 	assert.ok(new Date(lastActiveAt).getTime() >= new Date(createdAt).getTime(), "touchSession should have moved last_active_at");
 
 	console.log("ok: sync message answers, and a retried request id does not run twice");
+
+	// Async: 202 with the operation id, then poll until it's done.
+	const asyncResponse = await mf.dispatchFetch(...req(`/sessions/${id}/message`, json({ text: "hello again", wait: false })));
+	assert.equal(asyncResponse.status, 202);
+	const { operationId } = await asyncResponse.json();
+	assert.ok(operationId);
+
+	let op;
+	for (let attempt = 0; attempt < 20; attempt++) {
+		const poll = await mf.dispatchFetch(...req(`/sessions/${id}/operations/${operationId}`));
+		assert.equal(poll.status, 200);
+		op = await poll.json();
+		if (op.status !== "pending") break;
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+	assert.equal(op.status, "done");
+	assert.equal(op.text, "Hello from the Iris Lite stub model.");
+
+	console.log("ok: async message answers 202, then the operation settles to done when polled");
 } finally {
 	await mf.dispose();
 }

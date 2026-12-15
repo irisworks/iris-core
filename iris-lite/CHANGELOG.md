@@ -63,7 +63,9 @@
 - `POST /sessions/:id/message` (M1.8): sends a message to the conversation.
   `X-Iris-Request-Id` is Pi's own idempotency key, so a retried request never
   runs the turn twice. Sync (default) waits for the answer and answers `504`
-  on timeout - the run itself keeps going in the background either way. A
+  on timeout - the run itself keeps going in the background either way.
+  `{ wait: false }` answers `202` with the operation id immediately instead;
+  `GET /sessions/:id/operations/:opId` reads its result once it settles. A
   turn's end always touches the session's registry row (`last_active_at`),
   and traces to Langfuse too when configured.
 

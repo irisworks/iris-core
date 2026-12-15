@@ -3,6 +3,7 @@ import { errorResponse } from "./errors";
 import { DEFAULT_MESSAGE_TIMEOUT_MS } from "./messages";
 
 export const MESSAGE_PATH = /^\/sessions\/([\w-]{1,128})\/message$/;
+export const OPERATION_PATH = /^\/sessions\/([\w-]{1,128})\/operations\/([\w-]{1,128})$/;
 
 /**
  * POST /sessions/:id/message. `operationId` is `requestId` (the caller's
@@ -36,4 +37,11 @@ export async function postMessage(request: Request, env: Env, requestId: string,
 		// The wait's AbortSignal fired - the run is still going, not failed.
 		return errorResponse(504, "timeout", "session message timed out", requestId);
 	}
+}
+
+/** GET /sessions/:id/operations/:opId - a non-blocking peek, for async mode's result. */
+export async function getOperation(request: Request, env: Env, requestId: string, sessionId: string, operationId: string): Promise<Response> {
+	if (request.method !== "GET") return errorResponse(405, "method_not_allowed", "use GET", requestId);
+	const status = await env.IRIS_CHANNEL.getByName(sessionId).getOperation(operationId);
+	return Response.json(status);
 }

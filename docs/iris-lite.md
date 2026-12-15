@@ -77,8 +77,10 @@ look up and update them without reading each conversation's own object.
   is the idempotency key, so retrying the same request never runs the turn
   twice. By default it waits for the answer and answers `504` if that takes
   too long - the turn keeps running regardless, so a timed-out wait doesn't
-  mean a lost answer. Every answered turn updates the session's place in the
-  list, whether or not Langfuse tracing is on.
+  mean a lost answer. `{ wait: false }` answers right away with the operation
+  id instead; `GET /sessions/:id/operations/:opId` reads the result once it's
+  ready. Every answered turn updates the session's place in the list, whether
+  or not Langfuse tracing is on.
 
 ## Tracing (Langfuse)
 
