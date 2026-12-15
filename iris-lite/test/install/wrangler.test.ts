@@ -38,9 +38,15 @@ describe("bulkSecrets", () => {
 });
 
 describe("deploy", () => {
-	it("returns wrangler's stdout on success", async () => {
-		const { runner } = fakeRunner([{ code: 0, stdout: "Deployed iris-lite-dev", stderr: "" }]);
-		await expect(deploy(runner)).resolves.toBe("Deployed iris-lite-dev");
+	it("parses the deployed *.workers.dev URL out of wrangler's own output", async () => {
+		const stdout = "Deployed iris-lite-dev triggers (1.2 sec)\n  https://iris-lite-dev.example.workers.dev\n";
+		const { runner } = fakeRunner([{ code: 0, stdout, stderr: "" }]);
+		await expect(deploy(runner)).resolves.toEqual({ stdout, url: "https://iris-lite-dev.example.workers.dev" });
+	});
+
+	it("throws if the URL cannot be found in the output", async () => {
+		const { runner } = fakeRunner([{ code: 0, stdout: "Deployed, but no URL printed", stderr: "" }]);
+		await expect(deploy(runner)).rejects.toThrow(/could not find the deployed Worker's URL/);
 	});
 
 	it("throws on a non-zero exit", async () => {

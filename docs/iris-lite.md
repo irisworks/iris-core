@@ -261,6 +261,29 @@ A user secret (a GitHub token, an email key) is an encrypted row in
   empty again after the object wakes from hibernation. A secret split across two streamed
   `thinking` frames is not caught.
 
+## Installing
+
+`node scripts/install.mjs`, run from `iris-lite/`, is one command from a
+Cloudflare account to a claimed Telegram bot.
+
+- Sign in with a pasted Cloudflare API token (needs Workers Scripts Edit and
+  AI Gateway Edit) - `wrangler login` is not required.
+- Asks for the Telegram bot token and a model provider (`anthropic`,
+  `openai` or `workers-ai`) with its key, and optionally a model id.
+- Generates `IRIS_API_TOKEN` and `IRIS_ENCRYPTION_KEY` once; a re-run never
+  regenerates either (that would orphan every secret already encrypted
+  under the old key) - it checks `wrangler secret list` first and keeps
+  what is already there. The two generated keys are printed once, at the
+  end - save them, since Cloudflare never returns a secret's value again.
+- Creates the AI Gateway (checks first, so a re-run never tries to create
+  one that already exists), sets the Worker's secrets, and runs
+  `wrangler deploy` - which also creates the Durable Objects and runs their
+  migrations.
+- Claims the Telegram bot and prints the `t.me` link as a scannable
+  terminal QR code, then waits until it is claimed.
+- `--dry-run` reports what it would do, without doing any of it.
+- Safe to run again - that is also the upgrade path.
+
 ## Status
 
 The Worker and its conversation and workspace objects work end to end: the sessions

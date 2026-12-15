@@ -34,9 +34,11 @@ export async function bulkSecrets(secrets, runner = realRunner) {
 	if (result.code !== 0) throw new Error(`wrangler secret bulk failed: ${result.stderr || result.stdout}`);
 }
 
-/** Deploys the Worker - creates the Durable Objects and runs their migrations on first deploy. */
+/** Deploys the Worker - creates the Durable Objects and runs their migrations on first deploy. Returns the deployed `*.workers.dev` URL, parsed from wrangler's own output. */
 export async function deploy(runner = realRunner) {
 	const result = await runner(["deploy"]);
 	if (result.code !== 0) throw new Error(`wrangler deploy failed: ${result.stderr || result.stdout}`);
-	return result.stdout;
+	const match = result.stdout.match(/https:\/\/\S+\.workers\.dev/);
+	if (!match) throw new Error(`could not find the deployed Worker's URL in wrangler's output:\n${result.stdout}`);
+	return { stdout: result.stdout, url: match[0] };
 }

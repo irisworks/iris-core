@@ -4,10 +4,10 @@
 // iris-lite/. No dependencies beyond Node, wrangler, and qrcode-terminal
 // (see docs/plans/iris-lite-m3.1-plan.md for why that one is reused rather
 // than hand-rolled).
-import { createInterface } from "node:readline/promises";
 import * as cloudflareReal from "./install/cloudflare.mjs";
 import * as wranglerReal from "./install/wrangler.mjs";
 import { generateApiToken, generateEncryptionKey } from "./install/keys.mjs";
+import * as claimReal from "./install/claim.mjs";
 
 const MODEL_PROVIDERS = new Set(["anthropic", "openai", "workers-ai"]);
 
@@ -18,18 +18,18 @@ const MODEL_PROVIDERS = new Set(["anthropic", "openai", "workers-ai"]);
  * reports what would happen; the one read-only call, `wrangler.listSecrets`, still runs,
  * since knowing whether the keys would be generated is itself useful to print.
  */
-export async function runInstall({ prompt, cf, wrangler, log, dryRun = false }) {
+export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = false }) {
 	log("iris-lite installer");
 
 	const accountId = await prompt("Cloudflare account id: ");
-	const apiToken = await prompt("Cloudflare API token (Workers Scripts Edit, AI Gateway Edit): ", { secret: true });
-	const telegramBotToken = await prompt("Telegram bot token (from @BotFather): ", { secret: true });
+	const apiToken = await prompt("Cloudflare API token (Workers Scripts Edit, AI Gateway Edit): ");
+	const telegramBotToken = await prompt("Telegram bot token (from @BotFather): ");
 
 	let modelProvider = await prompt("Model provider (anthropic/openai/workers-ai) [anthropic]: ");
 	modelProvider = modelProvider || "anthropic";
 	if (!MODEL_PROVIDERS.has(modelProvider)) throw new Error(`unknown model provider "${modelProvider}" - must be anthropic, openai or workers-ai`);
 
-	const modelApiKey = modelProvider === "workers-ai" ? undefined : await prompt(`${modelProvider} API key: `, { secret: true });
+	const modelApiKey = modelProvider === "workers-ai" ? undefined : await prompt(`${modelProvider} API key: `);
 	const modelId = (await prompt("Model id (optional - press Enter for the default): ")) || undefined;
 
 	const existingSecrets = await wrangler.listSecrets();
@@ -64,78 +64,99 @@ export async function runInstall({ prompt, cf, wrangler, log, dryRun = false }) 
 	await wrangler.bulkSecrets(secretsToSet);
 	log(`set ${Object.keys(secretsToSet).length} secret(s)`);
 
-	await wrangler.deploy();
-	log("deployed");
+	const { url } = await wrangler.deploy();
+	log(`deployed: ${url}`);
 
-	// Claiming the bot (POST /telegram/claim, the QR code, polling GET /setup/status) is
-	// phase 4 - not wired in yet.
+	// Cloudflare secrets are write-only: if IRIS_API_TOKEN already existed, this script
+	// has no way to read its value back, so it cannot authenticate to call its own
+	// POST /telegram/claim or GET /setup/status. Only attempt the claim/status flow when
+	// a fresh token was just generated - the common case (a first run), and the only
+	// one where the token is actually known here.
+	let claimed = false;
+	if (newApiToken) {
+		const status = await claim.getSetupStatus(url, newApiToken);
+		if (status.telegram.owner === "claimed") {
+			log("the Telegram bot is already claimed");
+			claimed = true;
+		} else {
+			const { link } = await claim.claimBot(url, newApiToken);
+			log(`claim link: ${link}`);
+			await claim.printClaimQr(link, log);
+			await claim.pollUntilClaimed(url, newApiToken);
+			log("claimed - send a message to the bot on Telegram to try it");
+			claimed = true;
+		}
+	} else {
+		log("IRIS_API_TOKEN already existed from a previous run - cannot read its value back to check claim status. If the bot isn't answering, check GET /setup/status yourself with your saved token.");
+	}
 
 	if (newApiToken) log(`IRIS_API_TOKEN (save this - it will not be shown again): ${newApiToken}`);
 	if (newEncryptionKey) log(`IRIS_ENCRYPTION_KEY (save this - it will not be shown again): ${newEncryptionKey}`);
 
-	return { gateway, created, secretsSet: Object.keys(secretsToSet), apiToken: newApiToken, encryptionKey: newEncryptionKey };
+	return { gateway, created, secretsSet: Object.keys(secretsToSet), apiToken: newApiToken, encryptionKey: newEncryptionKey, url, claimed };
 }
 
-async function realPrompt(question, { secret = false } = {}) {
-	if (!secret) {
-		const rl = createInterface({ input: process.stdin, output: process.stdout });
-		try {
-			return await rl.question(question);
-		} finally {
-			rl.close();
+/**
+ * A plain line reader over stdin, not `node:readline`: tried `readline`/`readline/promises`
+ * first, and confirmed (with a minimal reproduction, not assumed) that a second sequential
+ * `question()` call on piped/non-TTY stdin never resolves, even with more input already
+ * buffered - a real Node limitation, not something fixable by using the module differently.
+ * This never touches TTY-only APIs, so it behaves identically whether input is typed or piped
+ * (which `--dry-run` and this script's own tests both rely on), at the cost of not masking a
+ * secret's typed characters - the ticket's actual requirement (never print a secret to a log,
+ * never write one outside `.dev.vars`) holds either way; this is only about what the terminal
+ * echoes back while typing.
+ */
+export class LineReader {
+	#buffer = "";
+	#resolvers = [];
+	constructor(input = process.stdin, output = process.stdout) {
+		this.output = output;
+		input.setEncoding("utf8");
+		input.on("data", (chunk) => {
+			this.#buffer += chunk;
+			this.#drain();
+		});
+	}
+	#drain() {
+		let newline;
+		while ((newline = this.#buffer.indexOf("\n")) !== -1 && this.#resolvers.length) {
+			const line = this.#buffer.slice(0, newline).replace(/\r$/, "");
+			this.#buffer = this.#buffer.slice(newline + 1);
+			this.#resolvers.shift()(line);
 		}
 	}
-	// No readline support for masked input, and no dependency for it (the ticket's own
-	// "no dependencies beyond Node and wrangler" rule) - a small raw-mode reader that
-	// echoes "*" instead of the typed character.
-	return new Promise((resolve, reject) => {
-		process.stdout.write(question);
-		const stdin = process.stdin;
-		const wasRaw = stdin.isRaw;
-		stdin.setRawMode(true);
-		stdin.resume();
-		stdin.setEncoding("utf8");
-		let value = "";
-		const onData = (char) => {
-			if (char === "\u0003") {
-				cleanup();
-				reject(new Error("aborted"));
-				return;
-			}
-			if (char === "\r" || char === "\n") {
-				cleanup();
-				process.stdout.write("\n");
-				resolve(value);
-				return;
-			}
-			if (char === "\u007f" || char === "\b") {
-				if (value.length > 0) {
-					value = value.slice(0, -1);
-					process.stdout.write("\b \b");
-				}
-				return;
-			}
-			value += char;
-			process.stdout.write("*");
-		};
-		const cleanup = () => {
-			stdin.removeListener("data", onData);
-			stdin.setRawMode(wasRaw ?? false);
-			stdin.pause();
-		};
-		stdin.on("data", onData);
-	});
+	question(prompt) {
+		this.output.write(prompt);
+		return new Promise((resolve) => {
+			this.#resolvers.push(resolve);
+			this.#drain();
+		});
+	}
+}
+
+let sharedLineReader;
+async function realPrompt(question) {
+	sharedLineReader ??= new LineReader();
+	return sharedLineReader.question(question);
 }
 
 async function main() {
 	const dryRun = process.argv.includes("--dry-run");
-	await runInstall({
-		prompt: realPrompt,
-		cf: cloudflareReal,
-		wrangler: wranglerReal,
-		log: (message) => console.log(message),
-		dryRun,
-	});
+	try {
+		await runInstall({
+			prompt: realPrompt,
+			cf: cloudflareReal,
+			wrangler: wranglerReal,
+			claim: claimReal,
+			log: (message) => console.log(message),
+			dryRun,
+		});
+	} finally {
+		// stdin's own "data" listener (LineReader) otherwise keeps the event loop - and the
+		// process - alive forever once used.
+		process.stdin.pause();
+	}
 }
 
 // Only runs the real flow when executed directly (`node scripts/install.mjs`), not when

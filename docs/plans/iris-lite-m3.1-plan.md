@@ -101,6 +101,29 @@ paths. A hand-rolled terminal QR renderer would be a worse use of effort
 than reusing a four-line call to a library already vetted and shipping in
 this same repo for this exact purpose.
 
+### A genuine Node.js `readline` limitation, found while testing for real
+
+First built the prompts on `node:readline`/`readline/promises`. Confirmed
+with a minimal standalone reproduction (not assumed): a *second* sequential
+`question()` call on the same interface never resolves when stdin is piped
+rather than a real TTY - even with the next answer already sitting in the
+pipe's buffer. This is a real Node limitation (reproduced with both the
+promises and callback APIs, so it is not an artifact of how this script
+called it), not something fixable by using `readline` differently - and it
+would have broken `--dry-run` piped from a script, and this ticket's own
+unit tests, which both depend on non-interactive input working. Replaced it
+with a small hand-rolled line reader (`LineReader`, in `install.mjs`) that
+buffers `stdin` and splits on newlines directly - no TTY-only API, so it
+behaves identically whether input is typed or piped. The cost: a secret
+typed at a real prompt echoes in plain text rather than masked - an earlier,
+more elaborate attempt at raw-mode masking was tried and dropped for the
+same reason this script avoids `readline`: it needs a real TTY too, and
+mixing raw-mode `stdin` listening with other input handling on the same
+stream is exactly the kind of fragile terminal-control code not worth
+carrying for a cosmetic nicety. The ticket's actual requirement - never
+print a secret to a log, never write one outside `.dev.vars` - holds
+either way.
+
 ### Re-run safety
 
 `IRIS_API_TOKEN`/`IRIS_ENCRYPTION_KEY` are generated once. On every run,
