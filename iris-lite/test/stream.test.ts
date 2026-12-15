@@ -1,0 +1,83 @@
+import { describe, expect, it } from "vitest";
+import { diffView, formatSse, SSE_PING } from "../src/stream";
+import type { ConversationView, EntryRecord } from "@earendil-works/pi-durable";
+
+function view(overrides: Partial<ConversationView>): ConversationView {
+	return { conversation: {} as never, entries: [], docs: {}, ...overrides };
+}
+
+describe("diffView", () => {
+	it("emits a status event when a run starts", () => {
+		const before = view({});
+		const after = view({ docs: { "pi.live": { run: { taskId: 1 } } } });
+		expect(diffView(before, after)).toContainEqual({ kind: "status", data: { status: "running" } });
+	});
+
+	it("emits a status event when a run ends, with the failure reason if it failed", () => {
+		const before = view({ docs: { "pi.live": { run: { taskId: 1 } } } });
+		const ended = view({ docs: {} });
+		expect(diffView(before, ended)).toContainEqual({ kind: "status", data: { status: "idle" } });
+
+		const failed = view({ docs: { "pi.live": { runFailure: { reason: "model_error" } } } });
+		expect(diffView(before, failed)).toContainEqual({ kind: "status", data: { status: "failed", reason: "model_error" } });
+	});
+
+	it("emits a thinking delta as the content grows", () => {
+		const before = view({ docs: { "pi.live": { generation: { message: { content: [{ type: "thinking", thinking: "Hmm" }] } } } } });
+		const after = view({ docs: { "pi.live": { generation: { message: { content: [{ type: "thinking", thinking: "Hmm, let me" }] } } } } });
+		expect(diffView(before, after)).toContainEqual({ kind: "thinking", data: { delta: ", let me" } });
+	});
+
+	it("emits a tool event for a changed tool slot, and a file event for a file tool", () => {
+		const before = view({ docs: { "pi.live": { tools: [{ callId: "c1", name: "bash", status: "pending" }] } } });
+		const running = view({ docs: { "pi.live": { tools: [{ callId: "c1", name: "bash", status: "running" }] } } });
+		expect(diffView(before, running)).toContainEqual({ kind: "tool", data: { name: "bash", status: "running", output: undefined } });
+
+		const fileAfter = view({ docs: { "pi.live": { tools: [{ callId: "c2", name: "write", status: "done" }] } } });
+		expect(diffView(view({}), fileAfter)).toContainEqual({ kind: "file", data: { name: "write", status: "done", output: undefined } });
+	});
+
+	it("does not re-emit a tool event for an unchanged slot", () => {
+		const slot = { callId: "c1", name: "bash", status: "running", output: "x" };
+		const before = view({ docs: { "pi.live": { tools: [slot] } } });
+		const after = view({ docs: { "pi.live": { tools: [{ ...slot }] } } });
+		expect(diffView(before, after)).toEqual([]);
+	});
+
+	it("emits a final event for a newly appended assistant entry, not for entries already seen", () => {
+		const assistantEntry = {
+			id: 2,
+			conversationId: 1,
+			kind: "pi.assistant",
+			model: [{ role: "assistant" as const, content: [{ type: "text" as const, text: "hi there" }] }],
+		} as unknown as EntryRecord;
+		const before = view({ entries: [] });
+		const after = view({ entries: [assistantEntry] });
+		expect(diffView(before, after)).toContainEqual({ kind: "final", data: { text: "hi there" } });
+
+		// Seen already - no duplicate event on the next diff.
+		expect(diffView(after, after)).toEqual([]);
+	});
+
+	it("ignores a new entry with no assistant-role model content", () => {
+		const userEntry = {
+			id: 2,
+			conversationId: 1,
+			kind: "pi.user",
+			model: [{ role: "user" as const, content: "hi", timestamp: 0 }],
+		} as unknown as EntryRecord;
+		expect(diffView(view({}), view({ entries: [userEntry] }))).toEqual([]);
+	});
+});
+
+describe("formatSse", () => {
+	it("encodes an event as the SSE event/data pair", () => {
+		expect(formatSse({ kind: "final", data: { text: "hi" } })).toBe('event: final\ndata: {"text":"hi"}\n\n');
+	});
+});
+
+describe("SSE_PING", () => {
+	it("is a comment line, not a named event", () => {
+		expect(SSE_PING).toBe(":ping\n\n");
+	});
+});
