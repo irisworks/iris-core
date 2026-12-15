@@ -5,10 +5,10 @@ import { errorResponse } from "./errors";
 import { callTelegram } from "./telegram-api";
 import { TELEGRAM_OWNER_SETTING } from "./telegram-claim";
 import { TELEGRAM_WEBHOOK_SECRET } from "./telegram";
+import { MODEL_API_KEY_SECRET, MODEL_PROVIDER_SETTING } from "./live-models";
 
 const BOT_SETTING = "telegram_bot";
 const WEBHOOK_URL_SETTING = "telegram_webhook_url";
-const MODEL_KEY_SECRET = "IRIS_MODEL_API_KEY";
 
 const workspace = (env: Env) => env.IRIS_WORKSPACE.getByName("workspace");
 
@@ -62,10 +62,15 @@ export async function telegramClaim(request: Request, env: Env, id: string): Pro
 export async function setupStatus(request: Request, env: Env, id: string): Promise<Response> {
 	if (request.method !== "GET") return errorResponse(405, "method_not_allowed", "use GET", id);
 	const ws = workspace(env);
-	const provider = env.IRIS_MODEL_PROVIDER ?? null;
-	// shortcut: the model wiring (M1.9) does not read the key yet; this mirrors the settings it will use. workers-ai needs no key.
-	const keySource = env.IRIS_MODEL_API_KEY || provider === "workers-ai" ? "env" : (await ws.hasSecret(MODEL_KEY_SECRET)) ? "api" : "missing";
-	const [owner, webhook, secrets] = await Promise.all([ws.getSetting(TELEGRAM_OWNER_SETTING), ws.getSetting(WEBHOOK_URL_SETTING), ws.listSecrets()]);
+	const [modelProvider, apiKey, owner, webhook, secrets] = await Promise.all([
+		ws.getSetting(MODEL_PROVIDER_SETTING) as Promise<string | undefined>,
+		ws.getSecret(MODEL_API_KEY_SECRET),
+		ws.getSetting(TELEGRAM_OWNER_SETTING),
+		ws.getSetting(WEBHOOK_URL_SETTING),
+		ws.listSecrets(),
+	]);
+	const provider = modelProvider ?? env.IRIS_MODEL_PROVIDER ?? null;
+	const keySource = provider === "workers-ai" ? "env" : apiKey !== undefined ? (apiKey ? "api" : "missing") : env.IRIS_MODEL_API_KEY ? "env" : "missing";
 	return Response.json({
 		version: pkg.version,
 		latestVersion: null, // until the publish ticket

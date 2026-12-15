@@ -1,16 +1,23 @@
 import type { Env } from "./env";
 import { errorResponse } from "./errors";
 import { readJsonBody } from "./sessions-routes";
-import { liveModels, MODEL_API_KEY_SECRET, MODEL_PROVIDER_SETTING, MODEL_SETTING } from "./live-models";
+import {
+	isDirectBaseUrl,
+	liveModels,
+	MODEL_API_KEY_SECRET,
+	MODEL_BASE_URL_SETTING,
+	MODEL_PROVIDER_SETTING,
+	MODEL_SETTING,
+} from "./live-models";
 
 export const CONFIG_MODEL_PATH = "/config/model";
 
-const REAL_PROVIDERS = new Set(["anthropic", "openai", "workers-ai"]);
+const REAL_PROVIDERS = new Set(["anthropic", "openai", "workers-ai", "azure-foundry", "custom"]);
 
 export async function configModel(request: Request, env: Env, id: string): Promise<Response> {
 	if (request.method !== "PUT") return errorResponse(405, "method_not_allowed", "use PUT", id);
 
-	let body: { provider?: string; apiKey?: string; model?: string };
+	let body: { provider?: string; apiKey?: string; model?: string; baseUrl?: string };
 	try {
 		body = (await readJsonBody(request)) as typeof body;
 	} catch {
@@ -19,18 +26,29 @@ export async function configModel(request: Request, env: Env, id: string): Promi
 	if (body.provider !== undefined && !REAL_PROVIDERS.has(body.provider)) {
 		return errorResponse(400, "bad_request", `provider must be one of ${[...REAL_PROVIDERS].join(", ")}`, id);
 	}
+	if (body.baseUrl !== undefined && typeof body.baseUrl !== "string") {
+		return errorResponse(400, "bad_request", "baseUrl must be a string", id);
+	}
 
 	const workspace = env.IRIS_WORKSPACE.getByName("workspace");
+	const configuredProvider = (await workspace.getSetting(MODEL_PROVIDER_SETTING)) as string | undefined;
+	const provider = body.provider ?? configuredProvider ?? env.IRIS_MODEL_PROVIDER ?? "anthropic";
+	if (body.baseUrl !== undefined && !isDirectBaseUrl(provider, body.baseUrl)) {
+		const requirement = provider === "azure-foundry" ? "a valid HTTPS Azure AI Foundry endpoint" : "a valid HTTPS endpoint for a direct provider";
+		return errorResponse(400, "bad_request", `baseUrl must be ${requirement}`, id);
+	}
 	if (body.provider !== undefined) await workspace.setSetting(MODEL_PROVIDER_SETTING, body.provider);
 	if (body.model !== undefined) await workspace.setSetting(MODEL_SETTING, body.model);
+	if (body.baseUrl !== undefined) await workspace.setSetting(MODEL_BASE_URL_SETTING, body.baseUrl);
 	// A key never lands in the plain settings table - only the encrypted secret.
 	if (body.apiKey !== undefined) await workspace.setSecret(MODEL_API_KEY_SECRET, body.apiKey, { source: "api" });
 
-	const [provider, model, apiKey] = await Promise.all([
+	const [storedProvider, model, baseUrl, apiKey] = await Promise.all([
 		workspace.getSetting(MODEL_PROVIDER_SETTING) as Promise<string | undefined>,
 		workspace.getSetting(MODEL_SETTING) as Promise<string | undefined>,
+		workspace.getSetting(MODEL_BASE_URL_SETTING) as Promise<string | undefined>,
 		workspace.getSecret(MODEL_API_KEY_SECRET),
 	]);
-	const { source } = liveModels(env, { provider, model, apiKey });
-	return Response.json({ provider: provider ?? env.IRIS_MODEL_PROVIDER ?? "anthropic", model, source });
+	const { source } = liveModels(env, { provider: storedProvider, model, baseUrl, apiKey });
+	return Response.json({ provider: storedProvider ?? env.IRIS_MODEL_PROVIDER ?? "anthropic", model, baseUrl, source });
 }

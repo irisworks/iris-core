@@ -17,7 +17,7 @@ import type { IrisExtensionOptions } from "./iris-extension";
 import { applyWrite, memoryUserId, type MemoryScope } from "./memory";
 import { traceTurn } from "./turn-trace";
 import { irisRegistry } from "./iris-registry";
-import { liveModels, MODEL_API_KEY_SECRET, MODEL_PROVIDER_SETTING, MODEL_SETTING } from "./live-models";
+import { liveModels, MODEL_API_KEY_SECRET, MODEL_BASE_URL_SETTING, MODEL_PROVIDER_SETTING, MODEL_SETTING } from "./live-models";
 import { OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
 import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
 import { answerText, chatTarget, commandOf, runCommand, TelegramReplies } from "./telegram-reply";
@@ -55,13 +55,14 @@ export class IrisChannel extends DurableObject<Env> {
 	 */
 	async #applyModelOverride(): Promise<void> {
 		const workspace = this.env.IRIS_WORKSPACE.getByName("workspace");
-		const [provider, model, apiKey] = await Promise.all([
+		const [provider, model, baseUrl, apiKey] = await Promise.all([
 			workspace.getSetting(MODEL_PROVIDER_SETTING) as Promise<string | undefined>,
 			workspace.getSetting(MODEL_SETTING) as Promise<string | undefined>,
+			workspace.getSetting(MODEL_BASE_URL_SETTING) as Promise<string | undefined>,
 			workspace.getSecret(MODEL_API_KEY_SECRET),
 		]);
-		if (provider === undefined && model === undefined && apiKey === undefined) return;
-		const override = liveModels(this.env, { provider, model, apiKey });
+		if (provider === undefined && model === undefined && baseUrl === undefined && apiKey === undefined) return;
+		const override = liveModels(this.env, { provider, model, baseUrl, apiKey });
 		for (const p of override.models.getProviders()) this.#models.models.setProvider(p);
 		await this.harness.root({ agent: { model: { provider: override.model.provider, modelId: override.model.id } } });
 	}

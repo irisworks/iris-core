@@ -4,6 +4,9 @@
 
 ### Added
 
+- Direct model lane for Azure AI Foundry and custom OpenAI-compatible endpoints.
+  The configured `baseUrl` is used directly rather than routed through AI
+  Gateway; API keys continue to live in the encrypted secrets store.
 - Stored secrets are masked in the conversation routes (`/message`, `/operations/:id`, `/history`, `/stream`):
   a value the model repeats, or a tool prints, comes back as `[REDACTED-SECRET]`. The masking list is reloaded
   from the encrypted secrets when a conversation wakes, and before a Telegram reply.
