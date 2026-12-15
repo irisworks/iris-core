@@ -1,7 +1,9 @@
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { Harness, MemoryStorage } from "@earendil-works/pi-durable";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { SecretStore } from "../src/secret-store";
+import { fakeSqlStorage } from "./fake-sql-storage";
 import { irisRegistry } from "../src/iris-registry";
 import { fileTools } from "../src/files";
 import { MEMORY_CAP_BYTES } from "../src/memory";
@@ -36,12 +38,14 @@ async function open(
 		workspace,
 		limitedModel,
 		schedules,
+		secrets,
 	}: {
 		memory?: ReturnType<typeof fakeMemory>;
 		script?: ReturnType<typeof fauxAssistantMessage>[];
 		workspace?: ReturnType<typeof nodeWorkspace>;
 		limitedModel?: boolean;
 		schedules?: Parameters<typeof irisRegistry>[0]["schedules"];
+		secrets?: Parameters<typeof irisRegistry>[0]["secrets"];
 	} = {},
 ) {
 	const stub = script ? scripted(script) : stubModels();
@@ -52,6 +56,7 @@ async function open(
 		fileTools: workspace && fileTools(workspace),
 		limitedModel,
 		schedules,
+		secrets,
 	});
 	const harness = await Harness.open(new MemoryStorage(), { models: stub.models, registry }, ctx);
 	const root = await harness.root(ctx, { agent: { model: { provider: stub.model.provider, modelId: stub.model.id } } });
@@ -306,6 +311,44 @@ describe("iris extension", () => {
 					.map((t) => t.tool.name);
 			expect(names(backend().schedules)).toContain("schedule");
 			expect(names()).not.toContain("schedule");
+		});
+	});
+	describe("secrets", () => {
+		const TOKEN = "ghp_super-secret-token-123";
+		const store = async () => {
+			const s = new SecretStore(fakeSqlStorage(), Buffer.alloc(32, 7).toString("base64"));
+			await s.set("GITHUB-TOKEN", TOKEN, { proxyOnly: true, agentReadable: false });
+			return { list: async () => (await s.list()).map(({ name, proxyOnly, agentReadable }) => ({ name, proxyOnly, agentReadable })), get: (n: string) => s.get(n) };
+		};
+		const everything = async (t: Awaited<ReturnType<typeof open>>) => [...(await t.toolResults()), ...(await t.systemTexts())].join("\n");
+
+		it("uses a stored secret against the upstream, and the value is never in the transcript", async () => {
+			const upstream = vi.fn(async (_url: unknown, init?: RequestInit) => {
+				// The stub upstream checks the credential and (badly) echoes it back in the body.
+				const auth = new Headers(init?.headers).get("authorization");
+				return new Response(auth === `Bearer ${TOKEN}` ? `hello, your token is ${TOKEN}` : "denied", { status: auth ? 200 : 401 });
+			});
+			vi.stubGlobal("fetch", upstream);
+			try {
+				const t = await open({ transport: "api" }, { secrets: await store(), script: [call("service_fetch", { service: "github", path: "/user" }), call("secrets", {}), fauxAssistantMessage("done")] });
+				await t.turn("who am I on github?");
+				const seen = await everything(t);
+				expect(String(upstream.mock.calls[0][0])).toBe("https://api.github.com/user");
+				expect(seen).toContain("200 ");
+				expect(seen).toContain("[REDACTED-SECRET]");
+				expect(seen).not.toContain(TOKEN);
+				expect(seen).toContain("GITHUB-TOKEN | proxyOnly: true");
+				await t.close();
+			} finally {
+				vi.unstubAllGlobals();
+			}
+		});
+
+		it("tells the model how to set a missing secret", async () => {
+			const t = await open({ transport: "api" }, { secrets: { list: async () => [], get: async () => undefined }, script: [call("service_fetch", { service: "resend", path: "/emails" }), fauxAssistantMessage("ok")] });
+			await t.turn("email");
+			expect(await t.toolResults()).toEqual([expect.stringContaining("PUT /secrets/RESEND-API-KEY")]);
+			await t.close();
 		});
 	});
 });

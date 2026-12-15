@@ -21,6 +21,7 @@ import {
 } from "./conversation-routes";
 import type { Env } from "./env";
 import { errorResponse, requestId, withRequestId } from "./errors";
+import { SECRET_ITEM_PATH, secretItem, SECRETS_PATH, secretsCollection } from "./secrets-routes";
 import { telegramWebhook } from "./telegram";
 import { sessionItem, SESSION_ID_PATH, sessionsCollection, SESSIONS_PATH } from "./sessions-routes";
 
@@ -66,6 +67,9 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	const sessionId = SESSION_ID_PATH.exec(pathname);
 	if (sessionId) return sessionItem(request, env, id, sessionId[1]);
 	if (pathname === CONFIG_MODEL_PATH) return configModel(request, env, id);
+	if (pathname === SECRETS_PATH) return secretsCollection(request, env, id);
+	const secretName = SECRET_ITEM_PATH.exec(pathname);
+	if (secretName) return secretItem(request, env, id, decodeName(secretName[1]));
 	switch (pathname) {
 		case "/event":
 			return addEvent(request, env, id);
