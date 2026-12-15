@@ -39,6 +39,18 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	const newApiToken = existingSecrets.has("IRIS_API_TOKEN") ? undefined : generateApiToken();
 	const newEncryptionKey = existingSecrets.has("IRIS_ENCRYPTION_KEY") ? undefined : generateEncryptionKey();
 
+	// Printed immediately, not "at the end": Cloudflare secrets are write-only, so once
+	// wrangler.bulkSecrets below sets one, there is no way to ever read it back. A real
+	// live run found that any later step (gateway creation, the bulk call, deploy, the
+	// claim flow - a flaky network, a Telegram API hiccup, a transient Cloudflare error)
+	// can still fail, which would otherwise strand a successfully-generated-and-set key
+	// with no record of it anywhere. Printing here means a later failure still leaves it
+	// in the user's terminal scrollback; a later success changes nothing about this output.
+	if (!dryRun) {
+		if (newApiToken) log(`IRIS_API_TOKEN (save this - it will not be shown again): ${newApiToken}`);
+		if (newEncryptionKey) log(`IRIS_ENCRYPTION_KEY (save this - it will not be shown again): ${newEncryptionKey}`);
+	}
+
 	// wrangler secret bulk only touches the keys given here - a key left out (because it
 	// already exists, like IRIS_API_TOKEN above, or because it genuinely has no value, like
 	// an omitted modelApiKey for workers-ai) keeps whatever is already set for it, untouched.
@@ -89,9 +101,6 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	} else {
 		log("IRIS_API_TOKEN already existed from a previous run - cannot read its value back to check claim status. If the bot isn't answering, check GET /setup/status yourself with your saved token.");
 	}
-
-	if (newApiToken) log(`IRIS_API_TOKEN (save this - it will not be shown again): ${newApiToken}`);
-	if (newEncryptionKey) log(`IRIS_ENCRYPTION_KEY (save this - it will not be shown again): ${newEncryptionKey}`);
 
 	return { gateway, created, secretsSet: Object.keys(secretsToSet), apiToken: newApiToken, encryptionKey: newEncryptionKey, url, claimed };
 }

@@ -143,12 +143,18 @@ bot token, the model API key, the generated `IRIS_API_TOKEN`/
 `IRIS_ENCRYPTION_KEY` - goes straight from a prompt (or the environment) into
 a `wrangler secret bulk` payload over stdin, never written to a file, never
 logged. The one exception, by design: the two generated keys are printed
-once, at the end, exactly as the ticket asks ("Print the generated keys
-once, at the end") - the user's own copy, since Cloudflare's secret store
-never returns a value once set. `.gitignore` had no `.dev.vars` coverage at
+as their own copy for the user, since Cloudflare's secret store never
+returns a value once set. `.gitignore` had no `.dev.vars` coverage at
 all anywhere in the repo (checked directly) - added it, scoped to
 `iris-lite/`, matching `wrangler`'s own naming convention
 (`.dev.vars`, `.dev.vars.*`).
+
+**Revised in phase 7** (see below): originally printed once, at the end,
+exactly as the ticket's own wording asks ("Print the generated keys once,
+at the end"). A real live run proved that wording only makes sense if
+nothing between generation and the end can fail - it can, and the keys
+are now printed immediately after generation instead, before any step
+that could still strand them unrecoverably.
 
 ## Phases
 
@@ -232,3 +238,47 @@ all anywhere in the repo (checked directly) - added it, scoped to
    Confirmed the first test actually catches the bug: reverted the fix
    locally, watched it fail with the original "wrangler secret list
    failed" error, restored it and watched it pass.
+
+7. Two more real findings, from the coordinator's completed live run (the
+   claim link was generated, a real Telegram client claimed it, the bot
+   replied, `GET /setup/status` confirmed `telegram.owner` flipped to
+   `"claimed"` - the ticket's core acceptance criteria genuinely met, but
+   two things still needed fixing before this is truly done):
+
+   **A transient post-deploy propagation delay crashed the install.**
+   Right after a brand-new Worker's first `wrangler deploy`, the very next
+   request to it can transiently hit Cloudflare's edge before the deploy
+   has fully propagated, getting back an HTML error page instead of
+   routing to the Worker - reproduced for real as a `<!DOCTYPE ...>` body,
+   crashing `response.json()` with "Unexpected token '<' ... is not valid
+   JSON". A second attempt moments later succeeded once the Worker was
+   warm. Searched for an official propagation-time number to size a retry
+   budget against (no documented figure exists for this); `claimBot`/
+   `getSetupStatus` now both retry up to 5 times, a second apart, past a
+   response that fails to parse as JSON at all - a deliberate,
+   generous-but-not-indefinite margin around the real observed delay, not
+   an arbitrary number. Never retries a well-formed JSON error response (a
+   real auth failure, a real 4xx from the Worker itself) - retrying could
+   never fix that, and doing so anyway would just mask it behind a longer
+   wait. Regression test reproduces the exact `<!DOCTYPE` failure shape via
+   a fake `fetch` whose `.json()` rejects with the same `SyntaxError`,
+   confirmed to fail before this fix and pass after.
+
+   **The generated keys printed too late to survive a later failure.** The
+   coordinator's first live run generated a real `IRIS_API_TOKEN`,
+   successfully set it as a Cloudflare secret, deployed - then hit the
+   propagation-delay bug above before ever reaching the "print the keys"
+   step at the end. Cloudflare secrets are write-only (confirmed again:
+   `wrangler secret list` never returns values), so that token became
+   permanently unrecoverable - the coordinator had to manually
+   `wrangler secret put` a replacement just to keep testing. Moved both
+   `log()` calls for the generated keys from the end of `runInstall` to
+   immediately after they're generated (still gated on `!dryRun`, since
+   nothing is actually persisted in a dry run) - before gateway creation,
+   the secrets bulk call, deploy, or the claim flow, any of which can still
+   fail. A later failure now leaves the key in the user's terminal
+   scrollback; a later success changes nothing about the final output.
+   Regression test simulates a failure in the very next step after
+   generation (`cf.ensureGateway` rejecting) and confirms the key still
+   reached `log` before the rejection propagated - confirmed to fail
+   against the old "print at the end" code and pass against the fix.

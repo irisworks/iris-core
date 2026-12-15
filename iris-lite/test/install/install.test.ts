@@ -72,8 +72,29 @@ describe("runInstall", () => {
 		expect(claim.printClaimQr).toHaveBeenCalledWith("https://t.me/my_bot?start=abc123", log);
 		expect(claim.pollUntilClaimed).toHaveBeenCalledTimes(1);
 		expect(result.claimed).toBe(true);
-		// printed once, at the end
+		// printed once, immediately after generation
 		expect(log.mock.calls.some((call) => String(call[0]).includes(result.apiToken as string))).toBe(true);
+	});
+
+	/**
+	 * The actual regression test: a real live run found that a later step (the coordinator hit
+	 * a transient post-deploy propagation delay, but a flaky network or a Telegram API hiccup
+	 * are just as capable of it) can fail after a key is generated and set as a secret but
+	 * before the old "print at the end" step ever ran - and Cloudflare secrets are write-only,
+	 * so that key becomes permanently unrecoverable. Simulates a failure in the very next step
+	 * after key generation (gateway creation) and confirms the key still reached the terminal.
+	 */
+	it("prints a freshly generated key immediately, before any step that could still fail and strand it", async () => {
+		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
+		const cf = { ensureGateway: vi.fn().mockRejectedValue(new Error("simulated failure right after key generation")) };
+		const wrangler = fakeWrangler([]);
+		const claim = fakeClaim();
+		const log = vi.fn();
+
+		await expect(runInstall({ prompt, cf, wrangler, claim, log })).rejects.toThrow(/simulated failure/);
+
+		expect(log.mock.calls.some((call) => String(call[0]).includes("IRIS_API_TOKEN (save this"))).toBe(true);
+		expect(log.mock.calls.some((call) => String(call[0]).includes("IRIS_ENCRYPTION_KEY (save this"))).toBe(true);
 	});
 
 	it("skips claiming (already claimed) without calling claimBot again", async () => {
