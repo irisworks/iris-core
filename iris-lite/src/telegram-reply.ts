@@ -1,0 +1,136 @@
+import { redactKnownSecrets } from "@irisworks/iris-runtime/redact";
+import { TG_MAX_CHARS, toTelegramHtmlChunks } from "@irisworks/iris-runtime/telegram-format";
+
+/** A reply longer than this many Telegram messages is cut: the model should not flood a chat. */
+const MAX_CHUNKS = 8;
+const MAX_ATTEMPTS = 5;
+const BACKOFF_BASE_MS = 500;
+const MAX_WAIT_MS = 30_000;
+
+export interface ChatTarget {
+	chatId: number;
+	threadId?: number;
+}
+
+/** The inverse of `conversationName` (telegram.ts): `tg-<chat>`, `tg-n<abs>` (negative id), `-<topic>` suffix. */
+export function chatTarget(name: string | undefined): ChatTarget | undefined {
+	const m = /^tg-(n?)(\d+)(?:-(\d+))?$/.exec(name ?? "");
+	if (!m) return undefined;
+	return { chatId: (m[1] ? -1 : 1) * Number(m[2]), ...(m[3] === undefined ? {} : { threadId: Number(m[3]) }) };
+}
+
+/** The command in a message, if it is one of ours: `/reset`, `/stop@my_bot` (group form) or `/compact`. */
+export function commandOf(text: string): "reset" | "stop" | "compact" | undefined {
+	const m = /^\/(reset|stop|compact)(?:@\w+)?(?:\s|$)/i.exec(text.trim());
+	return m?.[1].toLowerCase() as "reset" | "stop" | "compact" | undefined;
+}
+
+/** The text parts of a pi-ai assistant message, joined. Empty for a tool-calling message with no text. */
+export function answerText(messages: readonly unknown[] | undefined): string {
+	return (messages ?? [])
+		.flatMap((m: any) => (m?.role === "assistant" && Array.isArray(m.content) ? m.content : []))
+		.filter((part: any) => part?.type === "text" && typeof part.text === "string")
+		.map((part: any) => part.text as string)
+		.join("")
+		.trim();
+}
+
+export interface TelegramApiOptions {
+	token: string;
+	fetch?: typeof fetch;
+	sleep?: (ms: number) => Promise<void>;
+}
+
+/**
+ * One Bot API call. Retries 429 (waiting what Telegram asks) and 5xx or a network error, with backoff; any other
+ * error is permanent. Never throws: a Telegram problem must not fail the agent run. Returns whether it was sent.
+ */
+export async function callTelegram(options: TelegramApiOptions, method: string, body: Record<string, unknown>): Promise<boolean> {
+	const { token, fetch: doFetch = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = options;
+	for (let attempt = 1; ; attempt++) {
+		let wait = Math.min(BACKOFF_BASE_MS * 2 ** (attempt - 1), MAX_WAIT_MS);
+		let retryable = true;
+		try {
+			const res = await doFetch(`https://api.telegram.org/bot${token}/${method}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(body),
+			});
+			if (res.ok) return true;
+			const detail = await res.text().catch(() => "");
+			if (res.status === 429) {
+				const after = Number((JSON.parse(detail || "{}") as any)?.parameters?.retry_after);
+				if (Number.isFinite(after)) wait = Math.min(after * 1000, MAX_WAIT_MS);
+			} else if (res.status < 500) {
+				retryable = false;
+			}
+			if (!retryable || attempt >= MAX_ATTEMPTS) {
+				// The URL holds the bot token: log the method, never the URL.
+				console.error(`telegram ${method} failed (${res.status}, try ${attempt})`, detail.slice(0, 300));
+				return false;
+			}
+		} catch (error) {
+			if (attempt >= MAX_ATTEMPTS) {
+				console.error(`telegram ${method} failed after ${attempt} tries`, error instanceof Error ? error.message : error);
+				return false;
+			}
+		}
+		await sleep(wait);
+	}
+}
+
+export interface ReplyStore {
+	get(): number | undefined;
+	set(entryId: number): void;
+}
+
+/**
+ * Sends a conversation's answers. At-least-once: the id of the last delivered answer is stored only after every
+ * chunk went out, so an answer interrupted midway is sent again (a rare duplicate) and one already delivered is not.
+ */
+export class TelegramReplies {
+	constructor(
+		private readonly api: TelegramApiOptions,
+		private readonly target: ChatTarget,
+		private readonly store: ReplyStore,
+	) {}
+
+	#to(): Record<string, unknown> {
+		return { chat_id: this.target.chatId, ...(this.target.threadId === undefined ? {} : { message_thread_id: this.target.threadId }) };
+	}
+
+	/** Best effort: Telegram shows "typing…" for about 5 seconds. */
+	typing(): Promise<boolean> {
+		return callTelegram(this.api, "sendChatAction", { ...this.#to(), action: "typing" });
+	}
+
+	/** A short plain-text notice (command acknowledgements). */
+	notice(text: string): Promise<boolean> {
+		return callTelegram(this.api, "sendMessage", { ...this.#to(), text: redactKnownSecrets(text) });
+	}
+
+	/** Sends the answer in order, then records `entryId` (ids grow). Nothing is sent if that entry, or a later one, was delivered. */
+	async deliver(entryId: number, text: string): Promise<void> {
+		if (!text || (this.store.get() ?? -1) >= entryId) return;
+		// Redact before formatting, so a secret cannot be split across chunks or hidden by markup.
+		for (const chunk of toTelegramHtmlChunks(redactKnownSecrets(text), TG_MAX_CHARS, MAX_CHUNKS)) {
+			// A permanent failure of one chunk ends the answer: later chunks without it would read wrong, and the marker stays behind.
+			if (!(await callTelegram(this.api, "sendMessage", { ...this.#to(), text: chunk, parse_mode: "HTML" }))) return;
+		}
+		this.store.set(entryId);
+	}
+}
+
+export type Command = NonNullable<ReturnType<typeof commandOf>>;
+
+const ACK: Record<Command, string> = { reset: "Started a new conversation.", stop: "Stopped.", compact: "Compacting the conversation." };
+
+/** Runs a command and says so in the chat. The acknowledgement is best effort and never fails the command. */
+export async function runCommand(
+	command: Command,
+	ops: Record<Command, () => Promise<unknown>>,
+	notice: ((text: string) => Promise<unknown>) | undefined,
+): Promise<void> {
+	await ops[command]();
+	await notice?.(ACK[command]);
+}

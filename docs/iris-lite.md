@@ -165,8 +165,8 @@ Two ways to add an event:
 
 Telegram pushes each message to `POST /telegram/webhook`. Cloudflare starts the Worker for it,
 and an idle chat's conversation object sleeps until its next message, so the first message after
-a long quiet may take a moment longer. This page covers receiving messages; sending the reply,
-files come in later changes.
+a long quiet may take a moment longer. The conversation sends its own reply, so it still goes out after a restart.
+Files come in a later change.
 
 - **Only Telegram can post.** The route needs the `X-Telegram-Bot-Api-Secret-Token` header to match
   the webhook secret, stored as the encrypted secret `TELEGRAM-WEBHOOK-SECRET` (the setup call
@@ -191,6 +191,14 @@ files come in later changes.
 - **Retries are safe.** Telegram's `update_id` is the operation id, so the same update sent twice
   is stored once. If the conversation cannot be reached, the route answers 500 and Telegram
   sends the update again.
+- **Replies.** The answer is sent with the bot token (`TELEGRAM_BOT_TOKEN`) as formatted HTML, split into
+  several messages if it is long, in order. The chat shows "typing" while the agent works. Known
+  secrets are masked in every message sent. A send that fails with 429 or a server error is retried
+  with a delay; any other error is logged and dropped. Delivery is at-least-once: after a crash an answer
+  can arrive twice, but is not lost.
+- **Commands.** `/reset` starts a new conversation, `/stop` stops the running work and `/compact`
+  summarises the history. The model never sees them. A message sent while the agent is working joins
+  that work after its current tool step.
 - **For now** only the text (or a photo's caption) is used, and a reply to an earlier message
   carries that message along. Files and photos without a caption are ignored.
 
