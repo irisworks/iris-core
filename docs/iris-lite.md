@@ -57,6 +57,23 @@ The agent works on it with `read`, `write`, `edit`, `ls`, `grep` and `delete`.
 - Files stay in SQLite for now. Cloudflare's R2 mount is read-only, so files
   larger than the caps are not supported yet.
 
+## Sessions
+
+Every conversation has a row in a shared registry, so the Worker can list,
+look up and update them without reading each conversation's own object.
+
+- `POST /sessions` (optional `userId`, `title`, `metadata`) creates one and
+  returns `{ id }`. `GET /sessions` lists them newest-active-first, paged with
+  a cursor (`?limit=&cursor=`). `GET /sessions/:id` reads one; `PATCH
+  /sessions/:id` changes `title` and/or `metadata` - a field left out of the
+  request body is left untouched, and `metadata` merges onto the existing
+  value rather than replacing it.
+- `DELETE /sessions/:id` wipes the conversation's whole object - its
+  transcript, chat memory and files all go with it - then removes the
+  registry row. A delete that is interrupted partway (a crash, a redeploy)
+  leaves the row marked `deleting`; the next time anyone lists sessions, it
+  is finished automatically before the page is returned.
+
 ## Schedules
 
 Reminders and recurring events live in the workspace object, fired by one alarm that
@@ -78,9 +95,9 @@ periodic event fires once, then waits for its next future tick.
   on to its next tick.
 - A conversation holds at most 100 events, and an event's text is at most 4000 characters.
 - Core's `runAsTask` flag is not supported and is ignored.
-- Removing a conversation's events when it is deleted is available to the delete flow but is
-  not wired yet, so for now a deleted conversation's events keep firing. Adding events (the
-  agent's `schedule` tool and `POST /event`) is the next change.
+- Deleting a conversation (`DELETE /sessions/:id`) removes its events too, so a deleted
+  conversation is not revived by a later one. Adding events (the agent's `schedule` tool
+  and `POST /event`) is the next change.
 
 ## Tracing (Langfuse)
 
@@ -101,6 +118,25 @@ runtime's, so existing dashboards keep working.
   next message waits for the export for at most 2 seconds. A Langfuse outage never
   changes a reply.
 - A turn that ends in a model error is not traced yet.
+
+## Secrets
+
+A user secret (a GitHub token, an email key) is an encrypted row in
+`IrisWorkspace`, never a plain value in the `settings` table.
+
+- Encrypted with WebCrypto AES-GCM, keyed from `IRIS_ENCRYPTION_KEY` - a
+  base64 string of exactly 32 random bytes, set once at deploy. A fresh
+  random IV per write, and the secret's own name as additional authenticated
+  data, so a stored ciphertext cannot be moved to another name.
+- Losing or changing `IRIS_ENCRYPTION_KEY` makes every stored secret
+  unreadable. There is no rotation yet: keep a copy of the key, and re-enter
+  secrets after a loss.
+- `list()` never returns a value, an iv, or a ciphertext - metadata only. A
+  row that no longer decrypts under the current key is flagged
+  `decryptable: false` there, not treated as an error.
+- Entry is only through the authenticated API (a later milestone adds the
+  actual `/secrets/:name` routes) - there is no drop-link page, since there
+  is no web UI.
 
 ## Status
 

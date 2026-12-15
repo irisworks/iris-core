@@ -43,6 +43,23 @@
   ends and sent right after the answer is delivered (the next message waits for it at most
   2 seconds); a Langfuse outage never changes a reply. `LANGFUSE_CAPTURE_IO=false` leaves out every prompt, reply and tool payload. A turn
   that ends in a model error is not traced yet.
+- Encrypted secrets (M1.6): `IrisWorkspace` gets a `secrets` table, keyed from
+  `IRIS_ENCRYPTION_KEY` (a base64 string of exactly 32 random bytes) with
+  WebCrypto AES-GCM, a fresh random IV per write, and the secret's own name as
+  additional authenticated data. `set`/`get`/`delete`/`list`; `list()` is
+  metadata only (never a value, an iv, or a ciphertext) and flags a row that
+  no longer decrypts under the current key as `decryptable: false`, rather
+  than failing. Nothing in the plain `settings` table ever holds a key or a
+  value.
+- Sessions (M1.7): a `sessions` table in `IrisWorkspace`, a derived index of the
+  conversation objects - `POST /sessions` (optional `userId`, `title`, `metadata`;
+  returns `{ id }`), `GET /sessions` (paged by activity, newest first), `GET
+  /sessions/:id` and `PATCH /sessions/:id` (title and/or metadata; an omitted field
+  is left untouched, metadata merges onto the existing value), and `DELETE
+  /sessions/:id` (wipes the conversation's whole object - transcript, chat
+  memory, files - then removes the registry row; a crash mid-delete leaves
+  the row `deleting`, finished automatically the next time sessions are
+  listed).
 - Schedules, part 1 of 2 (M2.10): a `schedules` table in the workspace object and its one
   alarm. Events are core's three types: `immediate`, `one-shot` (an ISO 8601 time with an
   offset) and `periodic` (a cron and an IANA timezone, with `croner`, which follows clock
@@ -51,9 +68,8 @@
   one-shot fires late, and a periodic event fires once (not once per missed tick) and moves to
   its next future tick. A failed delivery is tried again after 30 s, 60 s, 2 min and so on (up
   to an hour) and given up on after 8 tries. A conversation holds at most 100 events, and
-  an event's text is at most 4000 characters. `cancelChannelSchedules` removes a conversation's
-  events, for the delete flow (M1.7) to call; nothing calls it yet. Core's `runAsTask` flag is
-  ignored. The agent's `schedule` tool and `POST /event` follow.
+  an event's text is at most 4000 characters. Deleting a conversation (`DELETE /sessions/:id`)
+  removes its events. Core's `runAsTask` flag is ignored. The agent's `schedule` tool and `POST /event` follow.
 ### Changed
 
 - Every response now carries `X-Iris-Request-Id` (the caller's if it is up to 64

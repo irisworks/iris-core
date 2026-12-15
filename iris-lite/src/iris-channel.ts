@@ -118,4 +118,9 @@ export class IrisChannel extends DurableObject<Env> {
 		defaults: { model: this.#stub.model },
 	});
 	readonly lifecycle = Lifecycle.install(this).use(this.harness);
+
+	/** Wipes every table in this object - pi's own, iris_memory, the workspace files. Called by IrisWorkspace.deleteSession(); idempotent, since wiping an already-empty object is a no-op. */
+	deleteConversation(): void {
+		this.ctx.storage.deleteAll();
+	}
 }

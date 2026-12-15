@@ -2,16 +2,53 @@ import { DurableObject } from "cloudflare:workers";
 import { SESSION_USER_ID_RE } from "@irisworks/iris-runtime/transport-types";
 import type { Env } from "./env";
 import { applyWrite, GLOBAL_MEMORY_SEED, type MemoryWriteMode } from "./memory";
+import { deleteSession as runDeleteSession, finishStaleDeletes, type SessionDeleter } from "./session-delete";
+import { SessionRegistry, type SessionRow, type SessionStatus, type SessionTransport } from "./session-registry";
+import { SecretStore, type SetSecretOptions } from "./secret-store";
 import { Schedules, type ScheduleRow } from "./schedules";
 import type { IrisEvent } from "@irisworks/iris-runtime/event-format";
 
 /**
+ * A session row, for the RPC boundary: metadata/integrations as JSON text,
+ * not parsed objects. An RPC stub's return type collapses to `never` if it
+ * isn't provably structured-cloneable, and `Record<string, unknown>` (which
+ * `SessionRow` uses internally, to hold arbitrary caller-supplied metadata)
+ * fails that check. The caller parses the text back into an object itself.
+ */
+export interface SessionWire {
+	id: string;
+	transport: SessionTransport;
+	externalKey: string | null;
+	title: string | null;
+	userId: string | null;
+	createdAt: number;
+	lastActiveAt: number;
+	status: SessionStatus;
+	integrations: string;
+	metadata: string;
+}
+
+function toWire(row: SessionRow): SessionWire {
+	return { ...row, integrations: JSON.stringify(row.integrations), metadata: JSON.stringify(row.metadata) };
+}
+
+/**
  * Exactly one per app, addressed as `env.IRIS_WORKSPACE.getByName("workspace")`.
- * RPC surface so far: settings, the global and user memory layers, and schedules (with the
- * one alarm). The session registry (M1.7) and secrets (M1.6) fill in the rest.
+ * RPC surface so far: settings, the global and user memory layers, the
+ * session registry, secrets, and schedules (with the one alarm).
  */
 export class IrisWorkspace extends DurableObject<Env> {
+	readonly #sessions: SessionRegistry;
 	readonly #schedules: Schedules;
+	readonly #deleter: SessionDeleter = {
+		wipeConversation: (id) => this.env.IRIS_CHANNEL.getByName(id).deleteConversation(),
+		// A deleted conversation's events must not revive it. The alarm may now be stale; it fires, finds nothing due and re-arms.
+		cancelSchedules: (id) => {
+			this.#schedules.cancelChannel(id);
+			void this.#arm();
+		},
+	};
+	readonly #secrets: SecretStore;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -24,6 +61,62 @@ export class IrisWorkspace extends DurableObject<Env> {
 		);
 		// Seeds once: after this the row exists, even if the agent later empties it.
 		ctx.storage.sql.exec("INSERT OR IGNORE INTO memory VALUES ('global', '', ?, ?)", GLOBAL_MEMORY_SEED, Date.now());
+		this.#sessions = new SessionRegistry(ctx.storage.sql);
+		this.#secrets = new SecretStore(ctx.storage.sql, env.IRIS_ENCRYPTION_KEY);
+	}
+
+	createSession(input: { id: string; transport: SessionTransport; externalKey?: string; userId?: string; title?: string; metadata?: string }): SessionWire {
+		return toWire(this.#sessions.upsert({ ...input, metadata: input.metadata !== undefined ? JSON.parse(input.metadata) : undefined }));
+	}
+
+	touchSession(id: string): void {
+		this.#sessions.touch(id);
+	}
+
+	/** Finishes any row a crash left `deleting` before paging - the "next wake" the delete state machine promises. */
+	async listSessions(options: { limit?: number; cursor?: string }): Promise<{ sessions: SessionWire[]; nextCursor?: string }> {
+		await finishStaleDeletes(this.#sessions, this.#deleter);
+		const page = this.#sessions.list(options);
+		return { sessions: page.sessions.map(toWire), nextCursor: page.nextCursor };
+	}
+
+	getSession(id: string): SessionWire | undefined {
+		const row = this.#sessions.get(id);
+		return row && toWire(row);
+	}
+
+	patchSession(id: string, patch: { title?: string; metadata?: string }): SessionWire | undefined {
+		const row = this.#sessions.patch(id, { title: patch.title, metadata: patch.metadata !== undefined ? JSON.parse(patch.metadata) : undefined });
+		return row && toWire(row);
+	}
+
+	/**
+	 * `false` when there is no such row at all. Safe to call again on a row
+	 * already `deleting` - wiping an already-empty IrisChannel is a no-op, so
+	 * a crash between markDeleting and remove is harmless to retry.
+	 */
+	deleteSession(id: string): Promise<boolean> {
+		return runDeleteSession(this.#sessions, this.#deleter, id);
+	}
+
+	hasSecret(name: string): boolean {
+		return this.#secrets.has(name);
+	}
+
+	getSecret(name: string): Promise<string | undefined> {
+		return this.#secrets.get(name);
+	}
+
+	setSecret(name: string, value: string, options?: SetSecretOptions): Promise<void> {
+		return this.#secrets.set(name, value, options);
+	}
+
+	deleteSecret(name: string): boolean {
+		return this.#secrets.delete(name);
+	}
+
+	listSecrets() {
+		return this.#secrets.list();
 	}
 
 	getSetting(key: string): unknown {
