@@ -62,6 +62,12 @@ describe("conversation names", () => {
 });
 
 describe("POST /telegram/webhook", () => {
+	it("never hands a /start <token> message to the agent, even from the owner", async () => {
+		const t = setup();
+		expect((await t.post(message({ text: "/start abc123" }))).status).toBe(200);
+		expect(t.delivered).toEqual([]);
+	});
+
 	it("hands the owner's message to its conversation with the update id as the operation id", async () => {
 		const t = setup();
 		const response = await t.post(message());

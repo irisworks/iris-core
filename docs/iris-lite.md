@@ -180,7 +180,7 @@ files come in later changes.
   answers `{ "link": "https://t.me/<bot>?start=<token>" }`. Open the link and press Start: the first
   private chat to send a valid, unused token within 10 minutes becomes the owner and gets a short
   confirmation. A used or expired token does nothing, silently. The call answers 409 while the bot is
-  claimed. `DELETE /telegram/claim` unclaims it so a new link can claim again.
+  claimed. `DELETE /telegram/claim` unclaims it so a new link can claim again; the webhook stays registered with Telegram. If you swap `TELEGRAM_BOT_TOKEN` for another bot's, the next claim call forgets the old owner.
 - **Checking setup.** `GET /setup/status` (bearer token) answers
   `{ version, latestVersion, model: { provider, keySource }, telegram: { tokenSet, webhookSet, owner }, secrets: { undecryptable } }`.
   `keySource` is `env`, `api` (a stored `IRIS_MODEL_API_KEY` secret) or `missing`; `owner` is `claimed` or

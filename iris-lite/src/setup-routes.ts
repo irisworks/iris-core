@@ -6,7 +6,7 @@ import { callTelegram } from "./telegram-api";
 import { TELEGRAM_OWNER_SETTING } from "./telegram-claim";
 import { TELEGRAM_WEBHOOK_SECRET } from "./telegram";
 
-const BOT_USERNAME_SETTING = "telegram_bot_username";
+const BOT_SETTING = "telegram_bot";
 const WEBHOOK_URL_SETTING = "telegram_webhook_url";
 const MODEL_KEY_SECRET = "IRIS_MODEL_API_KEY";
 
@@ -27,12 +27,19 @@ export async function telegramClaim(request: Request, env: Env, id: string): Pro
 	if (!botToken) return errorResponse(409, "not_configured", "TELEGRAM_BOT_TOKEN is not set", id);
 
 	try {
-		// The bot's name never changes for a token, so ask Telegram once.
-		let username = (await ws.getSetting(BOT_USERNAME_SETTING)) as string | undefined;
-		if (!username) {
-			username = (await callTelegram<{ username: string }>(botToken, "getMe")).username;
-			await ws.setSetting(BOT_USERNAME_SETTING, username);
+		// Not a second getMe round trip to tell which bot this is: a token is "<bot id>:<secret>". The name is asked once per bot.
+		const botId = botToken.split(":")[0];
+		let bot = (await ws.getSetting(BOT_SETTING)) as { botId: string; username: string } | undefined;
+		if (bot?.botId !== botId) {
+			// A swapped TELEGRAM_BOT_TOKEN is a different bot: the old owner means nothing to it.
+			if (bot) await ws.resetTelegramClaim();
+			bot = { botId, username: (await callTelegram<{ username: string }>(botToken, "getMe")).username };
+			await ws.setSetting(BOT_SETTING, bot);
 		}
+		// Before the webhook is touched: a claimed bot is left alone. beginTelegramClaim below is the atomic guard.
+		const alreadyClaimed = () => errorResponse(409, "already_claimed", "the bot is already claimed; DELETE /telegram/claim to reset it", id);
+		if (await ws.getSetting(TELEGRAM_OWNER_SETTING)) return alreadyClaimed();
+
 		// Re-registering keeps the same secret, so an update already in flight is still accepted.
 		let secret: string | undefined = await ws.getSecret(TELEGRAM_WEBHOOK_SECRET);
 		if (!secret) {
@@ -44,8 +51,8 @@ export async function telegramClaim(request: Request, env: Env, id: string): Pro
 		await ws.setSetting(WEBHOOK_URL_SETTING, url);
 
 		const token = await ws.beginTelegramClaim();
-		if (!token) return errorResponse(409, "already_claimed", "the bot is already claimed; DELETE /telegram/claim to reset it", id);
-		return Response.json({ link: `https://t.me/${username}?start=${token}` });
+		if (!token) return alreadyClaimed();
+		return Response.json({ link: `https://t.me/${bot.username}?start=${token}` });
 	} catch (error) {
 		return errorResponse(502, "telegram_error", error instanceof Error ? error.message : "Telegram call failed", id);
 	}

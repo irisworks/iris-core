@@ -69,6 +69,9 @@ export class TelegramClaim {
 
 const START_RE = /^\/start(?:@\w+)?\s+([\w-]{1,128})\s*$/;
 
+/** A `/start <token>` message: never an agent turn, even if Telegram redelivers the claiming update after the claim. */
+export const isClaimStart = (text: string | undefined) => START_RE.test(text ?? "");
+
 /**
  * The claim step of the webhook: a `/start <token>` from a private chat claims the bot if the token is good.
  * Anything else does nothing and says nothing, so a stranger learns nothing. Only the new owner gets a reply.

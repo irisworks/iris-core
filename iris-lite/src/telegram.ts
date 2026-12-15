@@ -3,7 +3,7 @@ import { readCapped } from "./body";
 import type { Env } from "./env";
 import { errorResponse } from "./errors";
 import { secretMatches } from "./secret-matches";
-import { claimFromMessage, TELEGRAM_OWNER_SETTING } from "./telegram-claim";
+import { claimFromMessage, isClaimStart, TELEGRAM_OWNER_SETTING } from "./telegram-claim";
 
 export { TELEGRAM_OWNER_SETTING };
 
@@ -61,7 +61,7 @@ export async function telegramWebhook(request: Request, env: Env, id: string): P
 	const name = conversationName(message);
 	const text = (message.text ?? message.caption)?.trim();
 	// shortcut: a photo, voice note or file with no caption is ignored here; M2.8 stores attachments.
-	if (!name || !text) return ack();
+	if (!name || !text || isClaimStart(text)) return ack();
 
 	// Register the chat (a repeat call only freshens it), so it is listed and DELETE /sessions/:id can wipe it.
 	await workspace.createSession({ id: name, transport: "telegram", externalKey: `${message.chat.id}${message.message_thread_id === undefined ? "" : `:${message.message_thread_id}`}` });

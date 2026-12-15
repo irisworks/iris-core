@@ -39,7 +39,7 @@ function setup(env: Partial<Env> = {}, options: { undecryptable?: number } = {})
 			}),
 			full,
 		);
-	return { api, hook, settings, secrets, calls };
+	return { api, hook, settings, secrets, calls, env: full };
 }
 
 const tokenOf = async (response: Response) => new URL(((await response.json()) as { link: string }).link).searchParams.get("start")!;
@@ -110,7 +110,9 @@ describe("claiming through the webhook", () => {
 		await t.hook(8, `/start ${token}`); // a second chat with the used token
 		expect(t.settings.get(TELEGRAM_OWNER_SETTING)).toMatchObject({ userId: 7 });
 		expect(t.calls).toHaveLength(1);
-		expect((await t.api("/telegram/claim")).status).toBe(409); // already claimed
+		t.calls.length = 0;
+		expect((await t.api("/telegram/claim")).status).toBe(409); // already claimed, and Telegram is not touched
+		expect(t.calls).toEqual([]);
 	});
 
 	it("stays silent for a wrong token, a group chat or plain text", async () => {
@@ -144,6 +146,18 @@ describe("claiming through the webhook", () => {
 		expect(t.settings.get(TELEGRAM_OWNER_SETTING)).toBeUndefined();
 		await t.hook(8, `/start ${await tokenOf(await t.api("/telegram/claim"))}`);
 		expect(t.settings.get(TELEGRAM_OWNER_SETTING)).toMatchObject({ userId: 8 });
+	});
+});
+
+describe("a swapped bot token", () => {
+	it("forgets the old owner and links to the new bot", async () => {
+		const t = setup();
+		await t.hook(7, `/start ${await tokenOf(await t.api("/telegram/claim"))}`);
+		t.env.TELEGRAM_BOT_TOKEN = "456:def";
+		vi.stubGlobal("fetch", async (url: string) => Response.json({ ok: true, result: url.endsWith("getMe") ? { username: "other_bot" } : true }));
+		const link = ((await (await t.api("/telegram/claim")).json()) as { link: string }).link;
+		expect(link).toMatch(/^https:\/\/t\.me\/other_bot\?start=/);
+		expect(t.settings.get(TELEGRAM_OWNER_SETTING)).toBeUndefined();
 	});
 });
 
