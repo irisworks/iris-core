@@ -32,7 +32,7 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	const modelApiKey = modelProvider === "workers-ai" ? undefined : await prompt(`${modelProvider} API key: `);
 	const modelId = (await prompt("Model id (optional - press Enter for the default): ")) || undefined;
 
-	const existingSecrets = await wrangler.listSecrets();
+	const existingSecrets = await wrangler.listSecrets(accountId, apiToken);
 	// IRIS_API_TOKEN/IRIS_ENCRYPTION_KEY are generated once and never again: regenerating
 	// either on a re-run would make every secret already encrypted under the old key
 	// unreadable, and would invalidate the bearer token every existing client holds.
@@ -61,10 +61,10 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	const { gateway, created } = await cf.ensureGateway(accountId, apiToken);
 	log(created ? `created the AI Gateway "${gateway.id}"` : `the AI Gateway "${gateway.id}" already exists`);
 
-	await wrangler.bulkSecrets(secretsToSet);
+	await wrangler.bulkSecrets(secretsToSet, accountId, apiToken);
 	log(`set ${Object.keys(secretsToSet).length} secret(s)`);
 
-	const { url } = await wrangler.deploy();
+	const { url } = await wrangler.deploy(accountId, apiToken);
 	log(`deployed: ${url}`);
 
 	// Cloudflare secrets are write-only: if IRIS_API_TOKEN already existed, this script
