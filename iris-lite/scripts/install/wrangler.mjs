@@ -1,14 +1,35 @@
 import { spawn } from "node:child_process";
 
 /**
+ * The public shape every exported function below calls `runner` with - deliberately not the
+ * same type as `realRunner`'s own signature, which also takes `spawnImpl` (test-only plumbing
+ * for `realRunner` itself, not part of what a caller-supplied runner needs to accept).
+ * @typedef {(args: string[], options?: { stdin?: string, env?: Record<string, string> }) => Promise<{ code: number, stdout: string, stderr: string }>} Runner
+ */
+
+/** `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID`, merged over the parent's own env - what every `wrangler`-backed call authenticates with. */
+function cloudflareEnv(accountId, apiToken) {
+	return { CLOUDFLARE_ACCOUNT_ID: accountId, CLOUDFLARE_API_TOKEN: apiToken };
+}
+
+/**
  * Runs `wrangler <args>`, optionally piping `stdin` to it, and resolves with its
  * stdout/stderr/exit code - never rejects on a non-zero exit, so callers can
  * decide what a given command's failure means. The real runner every exported
  * function below defaults to; tests inject a fake one instead.
+ *
+ * `env` is merged over `process.env`, not replacing it - `spawn` otherwise inherits
+ * only the parent's own environment, which does not contain the Cloudflare account
+ * id/token the user just typed into a prompt. Without this, every wrangler-backed
+ * call silently authenticates as whatever (if anything) already happened to be in
+ * the ambient shell - exactly the bug this merge is fixing, caught against a real
+ * account, not by the fakes-based tests, which never exercised env passing at all.
+ * @param {string[]} args
+ * @param {{ stdin?: string, env?: Record<string, string>, spawnImpl?: typeof spawn }} [options]
  */
-export function realRunner(args, { stdin } = {}) {
+export function realRunner(args, { stdin, env, spawnImpl = spawn } = {}) {
 	return new Promise((resolve, reject) => {
-		const child = spawn("npx", ["wrangler", ...args], { stdio: ["pipe", "pipe", "pipe"] });
+		const child = spawnImpl("npx", ["wrangler", ...args], { stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...env } });
 		let stdout = "";
 		let stderr = "";
 		child.stdout.on("data", (chunk) => (stdout += chunk));
@@ -20,23 +41,32 @@ export function realRunner(args, { stdin } = {}) {
 	});
 }
 
-/** Secret names already set on the Worker (never their values - wrangler never returns those). */
-export async function listSecrets(runner = realRunner) {
-	const result = await runner(["secret", "list"]);
+/**
+ * Secret names already set on the Worker (never their values - wrangler never returns those).
+ * @param {Runner} [runner]
+ */
+export async function listSecrets(accountId, apiToken, runner = realRunner) {
+	const result = await runner(["secret", "list"], { env: cloudflareEnv(accountId, apiToken) });
 	if (result.code !== 0) throw new Error(`wrangler secret list failed: ${result.stderr || result.stdout}`);
 	const parsed = JSON.parse(result.stdout);
 	return new Set(parsed.map((secret) => secret.name));
 }
 
-/** Sets every key in `secrets` in one call. Piped over stdin, so a secret value never touches disk or a command-line argument. */
-export async function bulkSecrets(secrets, runner = realRunner) {
-	const result = await runner(["secret", "bulk"], { stdin: JSON.stringify(secrets) });
+/**
+ * Sets every key in `secrets` in one call. Piped over stdin, so a secret value never touches disk or a command-line argument.
+ * @param {Runner} [runner]
+ */
+export async function bulkSecrets(secrets, accountId, apiToken, runner = realRunner) {
+	const result = await runner(["secret", "bulk"], { stdin: JSON.stringify(secrets), env: cloudflareEnv(accountId, apiToken) });
 	if (result.code !== 0) throw new Error(`wrangler secret bulk failed: ${result.stderr || result.stdout}`);
 }
 
-/** Deploys the Worker - creates the Durable Objects and runs their migrations on first deploy. Returns the deployed `*.workers.dev` URL, parsed from wrangler's own output. */
-export async function deploy(runner = realRunner) {
-	const result = await runner(["deploy"]);
+/**
+ * Deploys the Worker - creates the Durable Objects and runs their migrations on first deploy. Returns the deployed `*.workers.dev` URL, parsed from wrangler's own output.
+ * @param {Runner} [runner]
+ */
+export async function deploy(accountId, apiToken, runner = realRunner) {
+	const result = await runner(["deploy"], { env: cloudflareEnv(accountId, apiToken) });
 	if (result.code !== 0) throw new Error(`wrangler deploy failed: ${result.stderr || result.stdout}`);
 	const match = result.stdout.match(/https:\/\/\S+\.workers\.dev/);
 	if (!match) throw new Error(`could not find the deployed Worker's URL in wrangler's output:\n${result.stdout}`);

@@ -161,3 +161,36 @@ all anywhere in the repo (checked directly) - added it, scoped to
 4. `claim.mjs` (claim + poll + the QR code), wired into the orchestrator;
    the `.gitignore` fix; docs/CHANGELOG, since this is where the whole flow
    becomes real.
+5. A real bug, found by the coordinator running the installer against a
+   real Cloudflare test account (not by any fake-based test here): every
+   `wrangler`-backed call (`listSecrets`/`bulkSecrets`/`deploy`) spawned
+   `wrangler` with no `env` override at all, so the subprocess only ever
+   inherited the parent process's own environment - the account id/token
+   the user just typed into a prompt never reached it. Every call was
+   silently unauthenticated unless `CLOUDFLARE_API_TOKEN` already happened
+   to be set in the shell beforehand, defeating the entire point of
+   prompting for it. `cloudflare.mjs`'s own `fetch`-based calls were never
+   affected (they pass the token directly as a request header, not through
+   process env) - this was specific to the `wrangler` subprocess path.
+
+   Fixed by threading `accountId`/`apiToken` through `listSecrets`/
+   `bulkSecrets`/`deploy` as explicit parameters (matching `cloudflare.mjs`'s
+   existing style, not a global/ambient `process.env` mutation), merged into
+   `realRunner`'s own `spawn()` call as `CLOUDFLARE_ACCOUNT_ID`/
+   `CLOUDFLARE_API_TOKEN`, layered over (not replacing) `process.env`, so a
+   parent env var like `PATH` is not lost.
+
+   The regression test this needed couldn't be written against the existing
+   fakes at all - they fake the `runner` function itself, never touching
+   `realRunner`'s own `spawn()` call. Added a `spawnImpl` injection point to
+   `realRunner` specifically so this could be tested directly: a fake
+   `spawnImpl` capturing what `env` it was actually called with. Confirmed
+   the test genuinely catches this - reverted the fix locally, watched the
+   new test fail with exactly this bug, then restored it and watched it
+   pass. Confirmed again end to end with the real CLI (piped stdin,
+   `--dry-run`): before the fix, `wrangler secret list` failed with "it's
+   necessary to set a CLOUDFLARE_API_TOKEN environment variable"; after,
+   the same command fails differently - "could not route to
+   /accounts/acct-1/workers/scripts/.../secrets, perhaps your object
+   identifier is invalid" - proof the token now genuinely reaches wrangler,
+   which then correctly rejects the fake account id used in that test run.
