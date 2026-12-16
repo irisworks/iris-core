@@ -195,7 +195,9 @@ a long quiet may take a moment longer. The conversation sends its own reply, so 
 - **Checking setup.** `GET /setup/status` (bearer token) answers
   `{ version, latestVersion, model: { provider, keySource }, telegram: { tokenSet, webhookSet, owner }, secrets: { undecryptable } }`.
   `keySource` is `env`, `api` (a stored `IRIS_MODEL_API_KEY` secret) or `missing`; `owner` is `claimed` or
-  `unclaimed`; `latestVersion` is `null` until releases are published.
+  `unclaimed`. `latestVersion` is the newest `@irisworks/iris-lite` version on the public npm
+  registry (cached for a few hours), or `null` if the registry cannot be reached or nothing is
+  published yet.
 - **One conversation per chat.** A private chat is `tg-<chatId>`, a group or supergroup with a
   negative id is `tg-n<number>`, and each forum topic adds `-<topic>`. It is registered as a
   session, so it appears in `GET /sessions` and `DELETE /sessions/:id` removes it.
@@ -308,6 +310,10 @@ generated one); an unexpected error returns a generic message with that id and t
 to the Worker's logs. Still to come: the install and release work, skills and MCP, and the
 control-plane routes.
 
-The template is not deployable yet: it depends on `@irisworks/iris-lite`,
-which is not published to npm, and the package itself is marked private
-with no built output. Deploying it is a later milestone.
+The package builds (`npm run build`, shipping a `dist/` with type
+declarations) and is no longer private, and the template deploys correctly
+against a packed tarball of it (`npm pack` + `wrangler deploy --dry-run`,
+checked in CI). It is not yet on npm: a second owner and 2FA on the
+`@irisworks` scope need settling first (see `docs/RELEASING.md`), so
+`npm install` against the real registry doesn't work yet. The Deploy button
+itself is a later milestone.

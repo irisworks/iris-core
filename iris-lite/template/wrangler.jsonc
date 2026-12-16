@@ -6,6 +6,8 @@
 	"compatibility_flags": ["nodejs_compat"],
 	"browser": { "binding": "BROWSER", "remote": true },
 	"worker_loaders": [{ "binding": "LOADER" }],
+	"workers_dev": true,
+	"preview_urls": true,
 	"durable_objects": {
 		"bindings": [
 			{ "name": "IRIS_CHANNEL", "class_name": "IrisChannel" },
