@@ -337,6 +337,57 @@ describe("iris extension", () => {
 		});
 	});
 
+	describe("bash tool when approval is not given", () => {
+		const confirmScript = () => [call("bash", { command: "terraform destroy" }), fauxAssistantMessage("done")];
+
+		it("does not run a command the owner denies", async () => {
+			const commands: string[] = [];
+			const requests: ApprovalRequest[] = [];
+			const t = await open(
+				{ transport: "api" },
+				{
+					bash: async (command) => {
+						commands.push(command);
+						return { text: "ran", isError: false };
+					},
+					approval: { request: async (request) => void requests.push(request), close: async () => undefined },
+					script: confirmScript(),
+				},
+			);
+			const submission = await t.submit("run it");
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			expect(await t.answerApproval(requests[0], false)).toBe("delivered");
+			expect((await submission.wait(ctx)).status).toBe("done");
+			expect(commands).toEqual([]);
+			expect((await t.toolResults()).join()).toContain("did not approve");
+			await t.close();
+		});
+
+		it("does not run a command when the approval cannot be asked for, as in a group or API conversation", async () => {
+			const commands: string[] = [];
+			const t = await open(
+				{ transport: "api" },
+				{
+					bash: async (command) => {
+						commands.push(command);
+						return { text: "ran", isError: false };
+					},
+					approval: {
+						request: async () => {
+							throw new Error("Command approval is available only in Telegram conversations.");
+						},
+						close: async () => undefined,
+					},
+					script: confirmScript(),
+				},
+			);
+			await t.turn("run it");
+			expect(commands).toEqual([]);
+			expect((await t.toolResults()).join()).toContain("Could not ask for approval");
+			await t.close();
+		});
+	});
+
 	describe("schedule tool", () => {
 		// The real schedule table, seen from one conversation, like IrisChannel's backend.
 		function backend(store = new Schedules(nodeSql().sql), channelId = "chat-1") {
