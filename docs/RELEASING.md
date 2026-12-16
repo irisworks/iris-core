@@ -196,6 +196,40 @@ Read the release's UPGRADING notes first. Data-dir migrations in the runtime are
 idempotent and safe across at least one minor version — do not skip more than one
 minor version without reading intermediate release notes.
 
+## Upgrading an `iris-lite` install
+
+An upgrade is bumping `@irisworks/iris-lite` in the template's own
+`package.json` (an exact version, not a range - see "Publishing" above for
+why) and deploying again:
+
+```bash
+cd iris-lite   # your template repo's own iris-lite/ folder
+npm install @irisworks/iris-lite@X.Y.Z
+npx wrangler deploy
+```
+
+**If a release's own CHANGELOG entry says it adds or renames a Durable
+Object class**, `wrangler.jsonc`'s own `migrations` array needs a new entry
+too, or the deploy either drops the new feature's storage or throws at
+startup:
+
+- **Adds a class** (for example a future `IrisScheduler`): add a new
+  migration tag with `new_sqlite_classes` listing the added class -
+  `durable_objects.bindings` also needs the new binding. Existing classes
+  are untouched; this is purely additive.
+- **Renames a class**: add a new migration tag with `renamed_classes`
+  mapping the old name to the new one, or Wrangler treats it as a brand new
+  class with empty storage and the old one's data becomes unreachable.
+  `durable_objects.bindings`' own binding name can stay the same even if the
+  underlying `class_name` changes.
+
+**There is no supported downgrade.** Pi 1.8+ (the version `@irisworks/iris-lite`
+pins) migrates its own Durable Object storage forward only - confirmed directly
+in its installed type declarations: `applySqliteMigrations` only ever applies
+pending migrations, and nothing in its public API applies one backward. Once a
+version has run against a conversation's storage, do not deploy an older
+`@irisworks/iris-lite` on top of it.
+
 ## Support policy
 
 - Installs may lag behind; core keeps workspace/data migrations one-way-safe.
