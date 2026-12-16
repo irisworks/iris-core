@@ -4,7 +4,10 @@ import { secretMatches } from "./secret-matches";
 
 // Open regardless of auth state. /telegram/webhook is checked by its own handler: Telegram cannot send a
 // bearer token, so the handler requires the webhook secret header (and answers only POST).
-const OPEN_PATHS = new Set(["/health", "/telegram/webhook"]);
+// /setup is static markup with no secrets in it - the API calls it makes from
+// the browser (POST /telegram/claim, GET /setup/status) still go through this
+// same gate, with the user pasting their own token into the page's form.
+const OPEN_PATHS = new Set(["/health", "/telegram/webhook", "/setup"]);
 
 const BEARER_RE = /^Bearer\s+(.+)$/i;
 

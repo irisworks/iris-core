@@ -10,6 +10,16 @@
   guide, a troubleshooting page, a costs page, and one page per feature
   (sessions, prompt/memory, files, models, schedules, Telegram, secrets,
   Langfuse tracing).
+- Deploy button and no-terminal claim (M3.3): `GET /setup`, a small open
+  page (no bearer gate on the markup itself - it's static, no secrets) that
+  asks for the `IRIS_API_TOKEN` and drives the same `POST /telegram/claim`
+  and `GET /setup/status` routes the terminal installer uses, showing the
+  `t.me` claim link and polling until claimed. The template's
+  `.dev.vars.example` now also lists `TELEGRAM_BOT_TOKEN` and
+  `IRIS_MODEL_PROVIDER`/`IRIS_MODEL_API_KEY` as required fields (with
+  descriptions in `package.json`), since the Deploy-button form has no later
+  step to set them the way the terminal installer does. A
+  "Deploy to Cloudflare" button in the repo README.
 - Upgrade notes for an `iris-lite` install (M3.2): `docs/RELEASING.md`
   ("Upgrading an `iris-lite` install") covers bumping the template's
   dependency, the `wrangler.jsonc` migration entry a future release's added
