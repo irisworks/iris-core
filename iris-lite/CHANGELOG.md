@@ -4,6 +4,19 @@
 
 ### Added
 
+- MCP over Streamable HTTP (M3.8): `PUT /mcp/servers/:name` (`{ url, headers? }`),
+  `GET /mcp/servers`, `DELETE /mcp/servers/:name`. stdio is rejected plainly - only
+  `http`/`https` URLs are accepted. Every connected server's tools are discovered
+  fresh each wake (never baked into the deploy) and bridged as
+  `mcp__<server>__<tool>`, `replay: "unsafe"`, clipped and redacted like every
+  other tool result. A header's value (for example an `Authorization` token) is
+  stored as an encrypted secret and referenced by name, never in a plain table -
+  built directly on the MCP SDK's own `Client`/`StreamableHTTPClientTransport`
+  rather than the Agents SDK's `MCPClientManager`, whose own persistence stores
+  header values as plain text (see `docs/iris-lite-mcp.md`). An unreachable
+  server is skipped with a logged warning, never failing the turn.
+  `requires: mcp:<server>` (M3.5) is true only for a server that configured and
+  discovered successfully that wake.
 - `web_fetch` and `web_search` tools (M3.7), from the Agents SDK's pi adapters
   (`agents/webfetch/pi`, `agents/websearch/pi`). Both run on the `AI` binding
   already required by every deploy, so neither needs a stored secret:

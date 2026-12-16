@@ -38,6 +38,7 @@
 		"@irisworks/iris-runtime": "1.14.0",
 		"agents": "0.36.0",
 		"croner": "9.1.0",
+		"@modelcontextprotocol/sdk": "1.32.2",
 		"zod": "4.6.7"
 	},
 	"devDependencies": {

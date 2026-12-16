@@ -7,6 +7,14 @@ describe("detectCapabilities", () => {
 		expect(detectCapabilities({ IRIS_SANDBOX_ENABLED: "true" })).toContain("shell");
 		expect(detectCapabilities({ IRIS_SANDBOX_ENABLED: "false" })).not.toContain("shell");
 	});
+
+	it("adds mcp:<server> only for servers that were actually ready this wake", () => {
+		expect(detectCapabilities({})).not.toContain("mcp:demo");
+		const capabilities = detectCapabilities({}, ["demo", "other"]);
+		expect(capabilities).toContain("mcp:demo");
+		expect(capabilities).toContain("mcp:other");
+		expect(capabilities).not.toContain("mcp:configured-but-unreachable");
+	});
 });
 
 describe("availableSkills", () => {
