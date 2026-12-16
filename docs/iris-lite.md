@@ -296,6 +296,10 @@ generated one); an unexpected error returns a generic message with that id and t
 to the Worker's logs. Still to come: the install and release work, skills and MCP, and the
 control-plane routes.
 
-The template is not deployable yet: it depends on `@irisworks/iris-lite`,
-which is not published to npm, and the package itself is marked private
-with no built output. Deploying it is a later milestone.
+The package builds (`npm run build`, shipping a `dist/` with type
+declarations) and is no longer private, and the template deploys correctly
+against a packed tarball of it (`npm pack` + `wrangler deploy --dry-run`,
+checked in CI). It is not yet on npm: a second owner and 2FA on the
+`@irisworks` scope need settling first (see `docs/RELEASING.md`), so
+`npm install` against the real registry doesn't work yet. The Deploy button
+itself is a later milestone.
