@@ -20,4 +20,8 @@ export interface Env extends LangfuseEnv {
 	IRIS_MODEL?: string; // each provider has a default
 	IRIS_MODEL_REGION?: string; // Amazon Bedrock region
 	IRIS_MODEL_BASE_URL?: string; // required by direct providers such as azure-foundry and custom
+	/** Browser Rendering, when configured: unlocks skills that require `browser`. */
+	BROWSER?: Fetcher;
+	/** Worker Loader, when configured: unlocks skills that require `code`. */
+	LOADER?: WorkerLoader;
 }

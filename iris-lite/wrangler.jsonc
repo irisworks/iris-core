@@ -16,4 +16,7 @@
 		{ "tag": "v1", "new_sqlite_classes": ["IrisChannel", "IrisWorkspace"] }
 	],
 	"ai": { "binding": "AI" }
+	// Worker Loader (`"worker_loaders": [{ "binding": "LOADER" }]`, currently in beta) and
+	// Browser Rendering (`"browser": { "binding": "BROWSER" }`) are optional: add either to
+	// unlock the skills that `require: [code]` or `[browser]`. Neither is bound by default.
 }

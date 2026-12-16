@@ -54,17 +54,20 @@ async function open(
 	} = {},
 ) {
 	const stub = script ? scripted(script) : stubModels();
-	const registry = irisRegistry({
-		transportId: () => state.transport,
-		constitutionOverride: async () => state.override,
-		memory,
-		fileTools: workspace && fileTools(workspace),
-		limitedModel,
-		schedules,
-		secrets,
-		bash,
-		browserTool,
-	});
+	const registry = await irisRegistry(
+		{
+			transportId: () => state.transport,
+			constitutionOverride: async () => state.override,
+			memory,
+			fileTools: workspace && fileTools(workspace),
+			limitedModel,
+			schedules,
+			secrets,
+			bash,
+			browserTool,
+		},
+		{},
+	);
 	const harness = await Harness.open(new MemoryStorage(), { models: stub.models, registry }, ctx);
 	const root = await harness.root(ctx, { agent: { model: { provider: stub.model.provider, modelId: stub.model.id } } });
 	return {
@@ -369,14 +372,16 @@ describe("iris extension", () => {
 			expect(b.store.list("chat-2")).toHaveLength(1);
 		});
 
-		it("is only offered when the conversation can have a schedule", () => {
-			const names = (schedules?: Parameters<typeof irisRegistry>[0]["schedules"]) =>
-				irisRegistry({ transportId: () => "api", constitutionOverride: async () => undefined, memory: fakeMemory(), schedules })
-					.snapshot()
-					.tools()
-					.map((t) => t.tool.name);
-			expect(names(backend().schedules)).toContain("schedule");
-			expect(names()).not.toContain("schedule");
+		it("is only offered when the conversation can have a schedule", async () => {
+			const names = async (schedules?: Parameters<typeof irisRegistry>[0]["schedules"]) => {
+				const registry = await irisRegistry(
+					{ transportId: () => "api", constitutionOverride: async () => undefined, memory: fakeMemory(), schedules },
+					{},
+				);
+				return registry.snapshot().tools().map((t) => t.tool.name);
+			};
+			expect(await names(backend().schedules)).toContain("schedule");
+			expect(await names()).not.toContain("schedule");
 		});
 	});
 	describe("secrets", () => {

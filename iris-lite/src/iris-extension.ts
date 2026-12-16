@@ -41,6 +41,8 @@ export interface IrisExtensionOptions {
 	onAnswer?: (entryId: number, messages: readonly unknown[]) => void | Promise<void>;
 	/** Called before each model request (the start of a run and after each tool round); for the typing indicator. Must not throw. */
 	onRequest?: () => void;
+	/** Name and one-line description of the skills available on this deploy, for the `skills` section. */
+	skillsIndex?: readonly { name: string; description: string }[];
 }
 
 const API_CHANNEL = "You are talking through the Iris Lite API. Reply in plain Markdown.";
@@ -107,10 +109,17 @@ export function irisExtension(options: IrisExtensionOptions) {
 				});
 				return `${MEMORY_INTRO}\n\n${parts.join("\n\n")}`;
 			}),
-			// The skills ticket fills this in; undefined leaves the section out until then.
-			section("skills", () => undefined),
+			section("skills", () => renderSkillsIndex(options.skillsIndex)),
 		],
 	});
+}
+
+// A pure function of the available skill list, so an unchanged index renders identical text
+// and costs no new system entry (sections are stored only when their text changes).
+function renderSkillsIndex(skillsIndex: IrisExtensionOptions["skillsIndex"]): string | undefined {
+	if (!skillsIndex || skillsIndex.length === 0) return undefined;
+	const lines = skillsIndex.map((skill) => `- **${skill.name}**: ${skill.description}`).join("\n");
+	return `Skills extend what you can do beyond your built-in tools. Call activate_skill with a skill's name to load its full instructions, then read_skill_resource for any file it bundles.\n\n${lines}`;
 }
 
 function bashTool(run: NonNullable<IrisExtensionOptions["bash"]>) {

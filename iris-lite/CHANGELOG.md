@@ -4,6 +4,17 @@
 
 ### Added
 
+- Skills (M3.5): a `requires` capability field (`shell`, `browser`, `code`,
+  `mcp:<server>`) gates which bundled skills a deploy offers, based on whether
+  the opt-in shell sandbox (`IRIS_SANDBOX_ENABLED=true`) and the `BROWSER`/
+  `LOADER` bindings are configured (none are on by default; no `mcp:` server
+  exists in v1). The Agents SDK `skills()` extension (`agents/harness/pi`)
+  supplies the `activate_skill` and `read_skill_resource` tools, and the
+  `iris` extension's own `skills` section lists the available skills' name
+  and one-line description, deterministically. Two instruction-only skills
+  ship bundled: `self-extend` (always available) and `example` (requires
+  `code`, with a bundled resource file). User-added skills are deferred past
+  v1.
 - Opt-in per-conversation Linux shell sandbox (`IRIS_SANDBOX_ENABLED=true`):
   commands run in a Cloudflare container with outbound Internet disabled, a
   30-second timeout, and bounded output. It does not share the Iris workspace or
