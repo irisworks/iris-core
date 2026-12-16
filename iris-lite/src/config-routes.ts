@@ -12,7 +12,7 @@ import {
 
 export const CONFIG_MODEL_PATH = "/config/model";
 
-const REAL_PROVIDERS = new Set(["anthropic", "openai", "workers-ai", "azure-foundry", "custom"]);
+const REAL_PROVIDERS = new Set(["anthropic", "openai", "workers-ai", "azure-foundry", "custom", "amazon-bedrock"]);
 
 export async function configModel(request: Request, env: Env, id: string): Promise<Response> {
 	if (request.method !== "PUT") return errorResponse(405, "method_not_allowed", "use PUT", id);
@@ -43,6 +43,11 @@ export async function configModel(request: Request, env: Env, id: string): Promi
 	if ((body.baseUrl !== undefined || direct) && baseUrl !== undefined && !isDirectBaseUrl(provider, baseUrl)) {
 		const requirement = provider === "azure-foundry" ? "a valid HTTPS Azure AI Foundry endpoint" : "a valid HTTPS endpoint for a direct provider";
 		return errorResponse(400, "bad_request", `baseUrl must be ${requirement}`, id);
+	}
+	// Switching provider drops the previous provider's stored model id and key unless this request replaces them.
+	if (body.provider !== undefined && body.provider !== configuredProvider) {
+		if (body.model === undefined) await workspace.deleteSetting(MODEL_SETTING);
+		if (body.apiKey === undefined) await workspace.deleteSecret(MODEL_API_KEY_SECRET);
 	}
 	if (body.provider !== undefined) await workspace.setSetting(MODEL_PROVIDER_SETTING, body.provider);
 	if (body.model !== undefined) await workspace.setSetting(MODEL_SETTING, body.model);

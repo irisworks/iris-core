@@ -8,8 +8,8 @@ description: Bring your own key, or the no-key Workers AI option, and how to cha
 Bring your own key is the default; Workers AI is the no-key-needed option.
 
 - `IRIS_MODEL_PROVIDER` is `anthropic` (the default), `openai`,
-  `workers-ai`, `azure-foundry` or `custom`. `IRIS_MODEL_API_KEY` is required
-  for all but `workers-ai`. `IRIS_MODEL` optionally overrides the provider's
+  `workers-ai`, `azure-foundry`, `custom` or `amazon-bedrock`. `IRIS_MODEL_API_KEY`
+  is required for all but `workers-ai`. `IRIS_MODEL` optionally overrides the provider's
   default model id; direct providers require an explicit id. See [Configuration](iris-lite-configuration) for defaults.
 - `anthropic` and `openai` calls go through Cloudflare AI Gateway via the
   `AI` binding - confirmed against a real account to genuinely forward the key
@@ -32,8 +32,24 @@ Bring your own key is the default; Workers AI is the no-key-needed option.
   needs an explicit model/deployment id and API key. The key is stored in the
   encrypted secrets store, while the URL is stored as a non-secret setting.
   Direct calls do not receive AI Gateway logging or spend limits. Amazon
-  Bedrock is not included; it requires a separate runtime compatibility spike.
+  Bedrock has its own lane, described below.
 - The Workers AI path defaults to a tool-calling-capable model
   (`@cf/openai/gpt-oss-120b`, confirmed against the account), and a
   conversation on it is told to mention, once, that it is the limited,
   no-key-needed option.
+
+## Amazon Bedrock
+
+Iris Lite can call Amazon Bedrock through its Converse API. Set
+`IRIS_MODEL_PROVIDER=amazon-bedrock`, then configure `IRIS_MODEL_API_KEY` as a
+Worker secret and `IRIS_MODEL_REGION` to the AWS Region where the bearer API key
+was created. The default region is `us-east-1`; the default model is
+`us.anthropic.claude-sonnet-4-6`. Set `IRIS_MODEL` to use another Bedrock model
+available in that Region.
+
+The Worker sends a bearer token directly to Bedrock with `fetch`; it does not
+use AWS SigV4 signing or the Node.js AWS SDK. The configured key must be a
+Bedrock bearer API key permitted to invoke the selected model. Short-term keys
+expire, so rotate them before expiry. Bedrock responses are buffered before
+being returned to the agent, and Lite records token counts but does not estimate
+Bedrock model costs yet.
