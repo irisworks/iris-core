@@ -5,6 +5,7 @@ import { obj, str } from "@earendil-works/pi-schema";
 import { describe, expect, it, vi } from "vitest";
 import { SecretStore } from "../src/secret-store";
 import { fakeSqlStorage } from "./fake-sql-storage";
+import { CommandApproval, type ApprovalRequest } from "../src/approval";
 import { irisRegistry } from "../src/iris-registry";
 import { fileTools } from "../src/files";
 import { MEMORY_CAP_BYTES } from "../src/memory";
@@ -45,6 +46,7 @@ async function open(
 		emailFrom,
 		audio,
 		bash,
+		approval,
 		browserTool,
 		mcpTools,
 	}: {
@@ -57,6 +59,7 @@ async function open(
 		emailFrom?: Parameters<typeof irisRegistry>[0]["emailFrom"];
 		audio?: Parameters<typeof irisRegistry>[0]["audio"];
 		bash?: Parameters<typeof irisRegistry>[0]["bash"];
+		approval?: Parameters<typeof irisRegistry>[0]["approval"];
 		browserTool?: Parameters<typeof irisRegistry>[0]["browserTool"];
 		mcpTools?: Parameters<typeof irisRegistry>[0]["mcpTools"];
 	} = {},
@@ -74,6 +77,7 @@ async function open(
 			emailFrom,
 			audio,
 			bash,
+			approval,
 			browserTool,
 			mcpTools,
 		},
@@ -94,6 +98,9 @@ async function open(
 				.filter((entry) => entry.kind === "pi.system")
 				.map((entry) => JSON.stringify(entry.model));
 		},
+		// Starts a turn without waiting for it, for a test that answers an approval request mid-turn.
+		submit: (text: string) => root.submit({ type: "input", content: text }, ctx),
+		answerApproval: (request: ApprovalRequest, approved: boolean) => harness.signal(request.taskId, CommandApproval, request.key, { approved }, ctx),
 		reset: () => root.reset(undefined, ctx),
 		// The text of every tool result, oldest first.
 		async toolResults() {
@@ -302,7 +309,84 @@ describe("iris extension", () => {
 			expect(results[0]).toContain("sandbox output");
 			expect(results[1]).toContain("Command denied");
 			expect(results[2]).toContain("requires user approval");
+			expect(results[2]).toContain("Approval is not available");
 			expect(results[3]).toContain("longer than 10000 characters");
+			await t.close();
+		});
+	});
+
+	describe("bash tool with approval", () => {
+		it("runs a confirmation-required command once the owner approves it, and not before", async () => {
+			const commands: string[] = [];
+			const requests: ApprovalRequest[] = [];
+			const t = await open(
+				{ transport: "api" },
+				{
+					bash: async (command) => {
+						commands.push(command);
+						return { text: "ran", isError: false };
+					},
+					approval: { request: async (request) => void requests.push(request), close: async () => undefined },
+					script: [call("bash", { command: "terraform destroy" }), fauxAssistantMessage("done")],
+				},
+			);
+			const submission = await t.submit("run it");
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			expect(commands).toEqual([]); // waiting on the owner
+			expect(await t.answerApproval(requests[0], true)).toBe("delivered");
+			expect((await submission.wait(ctx)).status).toBe("done");
+			expect(commands).toEqual(["terraform destroy"]);
+			await t.close();
+		});
+	});
+
+	describe("bash tool when approval is not given", () => {
+		const confirmScript = () => [call("bash", { command: "terraform destroy" }), fauxAssistantMessage("done")];
+
+		it("does not run a command the owner denies", async () => {
+			const commands: string[] = [];
+			const requests: ApprovalRequest[] = [];
+			const t = await open(
+				{ transport: "api" },
+				{
+					bash: async (command) => {
+						commands.push(command);
+						return { text: "ran", isError: false };
+					},
+					approval: { request: async (request) => void requests.push(request), close: async () => undefined },
+					script: confirmScript(),
+				},
+			);
+			const submission = await t.submit("run it");
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			expect(await t.answerApproval(requests[0], false)).toBe("delivered");
+			expect((await submission.wait(ctx)).status).toBe("done");
+			expect(commands).toEqual([]);
+			expect((await t.toolResults()).join()).toContain("did not approve");
+			await t.close();
+		});
+
+		it("does not run a command when the approval cannot be asked for, as in a group or API conversation", async () => {
+			const commands: string[] = [];
+			const t = await open(
+				{ transport: "api" },
+				{
+					bash: async (command) => {
+						commands.push(command);
+						return { text: "ran", isError: false };
+					},
+					approval: {
+						request: async () => {
+							throw new Error("Command approval is available only in Telegram conversations.");
+						},
+						close: async () => undefined,
+					},
+					script: confirmScript(),
+				},
+			);
+			await t.turn("run it");
+			expect(commands).toEqual([]);
+			expect((await t.toolResults()).join()).toContain("Could not ask for approval");
 			await t.close();
 		});
 	});
