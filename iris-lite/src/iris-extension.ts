@@ -18,6 +18,8 @@ export interface IrisExtensionOptions {
 	memory: MemoryBackend;
 	/** The workspace file tools, when the conversation has a workspace. */
 	fileTools?: readonly ToolRegistration[];
+	/** The Browser Run tool, when the Worker has browser bindings. */
+	browserTool?: ToolRegistration;
 	/** How this conversation asks a person to approve a command. */
 	approval?: ApprovalBackend;
 	/** This conversation's scheduled events. Absent when the conversation has no name to deliver to. */
@@ -81,6 +83,7 @@ export function irisExtension(options: IrisExtensionOptions) {
 			memoryTool,
 			...(options.schedules ? [scheduleTool(options.schedules)] : []),
 			...(options.secrets ? [secretsTool(options.secrets), serviceFetchTool(options.secrets)] : []),
+			...(options.browserTool ? [options.browserTool] : []),
 			...(options.fileTools ?? []),
 		].map((tool) => redactTool(tool)),
 		hooks: [

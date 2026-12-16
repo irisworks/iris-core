@@ -55,3 +55,13 @@ upgrade.
 | `IRIS_CHANNEL` | The `IrisChannel` Durable Object namespace - one per conversation. |
 | `IRIS_WORKSPACE` | The `IrisWorkspace` Durable Object namespace - exactly one, shared. |
 | `AI` | Cloudflare Workers AI / AI Gateway binding, used for every model call. |
+| `BROWSER` | Optional. Browser Rendering binding for the agent's `browser` tool. |
+| `LOADER` | Optional. Worker Loader binding that runs the browser tool's scripts. |
+
+The `browser` tool needs both `BROWSER` and `LOADER`. Each conversation gets a
+persistent browser backed by Cloudflare Browser Run: tabs and logins carry over
+between runs, and the agent controls pages with the Chrome DevTools Protocol.
+Without either binding the tool is simply not offered and everything else works,
+so an install whose `wrangler.jsonc` predates them keeps running. New installs
+get both from the template. Local Wrangler development uses the remote Browser
+Run service, and browser usage is subject to Cloudflare's plan limits and billing.

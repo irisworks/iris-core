@@ -4,6 +4,8 @@
 
 ### Added
 
+- A persistent Browser Run tool for Iris Lite conversations, backed by the
+  `BROWSER` and `LOADER` Worker bindings. Both are optional: without them the tool is not offered and chat works as before, so an install on an older `wrangler.jsonc` keeps working.
 - Amazon Bedrock model lane for Iris Lite, using the Converse endpoint over Worker `fetch` with a Bedrock bearer API key. Model and region are configurable with `IRIS_MODEL` and `IRIS_MODEL_REGION`; the workerd test covers the request path and response mapping without the Node-only AWS SDK.
 - Direct model lane for Azure AI Foundry and custom OpenAI-compatible endpoints.
   The configured `baseUrl` is used directly rather than routed through AI

@@ -41,6 +41,14 @@ deploy either drops the new feature's storage or throws at startup:
   `durable_objects.bindings`'s own binding name can stay the same even if the
   underlying `class_name` changes.
 
+## If a release adds an optional binding
+
+Some features need a new binding in `wrangler.jsonc`, for example `BROWSER` and
+`LOADER` for the browser tool. These are optional: without them the feature is
+not offered and the rest of the install keeps working. To turn it on, copy the
+binding from the template's `wrangler.jsonc` and redeploy. See
+[Configuration](iris-lite-configuration).
+
 ## There is no supported downgrade
 
 Pi 1.8+ (the version `@irisworks/iris-lite` pins) migrates its own Durable
