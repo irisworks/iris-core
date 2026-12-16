@@ -5,7 +5,7 @@ import { ApprovalStore, type ApprovalDelivery } from "../src/approval-store";
 import { nodeSql } from "./node-sql";
 
 const request = (taskId: string, command = "terraform destroy"): ApprovalRequest =>
-	({ taskId, key: taskId, command, reason: "terraform destroy", expiresAt: Date.now() + 60_000 }) as ApprovalRequest;
+	({ taskId, key: taskId, command, reason: "terraform destroy", expiresAt: Date.now() + 60_000 }) as unknown as ApprovalRequest;
 
 function setup(signalResult = "delivered") {
 	const signals: { taskId: unknown; key: string; approved: boolean }[] = [];
