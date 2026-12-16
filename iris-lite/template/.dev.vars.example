@@ -5,9 +5,17 @@ IRIS_API_TOKEN=
 # Encrypts stored secrets. Required - generate with: openssl rand -base64 32
 IRIS_ENCRYPTION_KEY=
 
-# Everything else (TELEGRAM_BOT_TOKEN, IRIS_MODEL_PROVIDER, IRIS_MODEL_API_KEY,
-# IRIS_MODEL) is optional and configured after the first deploy: with
-# `wrangler secret put <NAME>`, the installer script (iris-lite/scripts/install.mjs),
-# or PUT /config/model (for the model fields, with no redeploy needed). Listing a
-# blank optional secret here would block the Deploy-button form, which treats
-# every entry in this file as required.
+# From @BotFather. Required for the Deploy-button form, which has no later
+# step to set this - the terminal installer (iris-lite/scripts/install.mjs)
+# prompts for it separately and does not need it here.
+TELEGRAM_BOT_TOKEN=
+
+# anthropic (default), openai or workers-ai. Pre-filled so the Deploy-button
+# form does not block on a blank value; change it before deploying if you
+# want a different provider.
+IRIS_MODEL_PROVIDER=anthropic
+
+# Required for anthropic/openai; ignored for workers-ai (the form cannot
+# express that, so it still asks - leave any placeholder value if you chose
+# workers-ai above).
+IRIS_MODEL_API_KEY=
