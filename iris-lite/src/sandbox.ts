@@ -10,8 +10,17 @@ export interface SandboxProcess {
 export interface SandboxContainer {
 	readonly running: boolean;
 	readonly images: Record<string, string>;
+	destroy(error?: unknown): Promise<void>;
 	start(options: { image: string; entrypoint: string[]; enableInternet: false; instance: "lite" }): void;
 	exec(command: string[], options: { cwd: string; signal: AbortSignal; stderr: "combined" }): Promise<SandboxProcess>;
+}
+
+/** A running container is billed until it is stopped, so each command pushes an idle stop this far out. */
+export const SANDBOX_IDLE_MS = 10 * 60 * 1000;
+
+/** Stops the container if one is running. Safe to call when it never started. */
+export async function stopSandbox(container: SandboxContainer | undefined): Promise<void> {
+	if (container?.running) await container.destroy();
 }
 
 export async function runSandboxCommand(container: SandboxContainer | undefined, command: string): Promise<{ text: string; isError: boolean }> {

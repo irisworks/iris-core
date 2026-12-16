@@ -46,6 +46,25 @@ describe("helpers", () => {
 	});
 });
 
+describe("approval prompts", () => {
+	it("sends the prompt to the chat, redacted, and returns its message id", async () => {
+		registerSecretValue("sekrit-value-12345");
+		const f = fakeFetch(json(200, { ok: true, result: { message_id: 77 } }));
+		const replies = new TelegramReplies(api(f), { chatId: 5, threadId: 9 }, memoryStore());
+		expect(await replies.approval("run sekrit-value-12345?")).toBe(77);
+		expect(f.calls).toHaveLength(1);
+		expect(f.calls[0].body).toMatchObject({ chat_id: 5, message_thread_id: 9 });
+		expect(f.calls[0].body.text).toBe("run [REDACTED-SECRET]?");
+	});
+
+	it("throws on an HTTP error, ok:false, or a missing message id (so no one waits on an unsent request)", async () => {
+		for (const response of [json(500), json(200, { ok: false }), json(200, { ok: true, result: {} }), json(200, { ok: true, result: { message_id: "7" } })]) {
+			const replies = new TelegramReplies(api(fakeFetch(response)), { chatId: 5 }, memoryStore());
+			await expect(replies.approval("run it?")).rejects.toThrow("Telegram rejected the approval request.");
+		}
+	});
+});
+
 describe("sending", () => {
 	it("sends a formatted answer as HTML, split into chunks in order", async () => {
 		const f = fakeFetch();

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { runSandboxCommand, type SandboxContainer, type SandboxProcess } from "../src/sandbox";
+import { runSandboxCommand, type SandboxContainer, type SandboxProcess, stopSandbox } from "../src/sandbox";
 
 function fakeContainer(output: string, exitCode = 0) {
 	let running = false;
@@ -29,6 +29,9 @@ function fakeContainer(output: string, exitCode = 0) {
 		images: { base: "sandbox-image" },
 		start,
 		exec,
+		destroy: vi.fn(async () => {
+			running = false;
+		}),
 	};
 	return { container, start, exec };
 }
@@ -78,5 +81,21 @@ describe("sandbox command runner", () => {
 
 	it("surfaces missing container configuration", async () => {
 		await expect(runSandboxCommand(undefined, "pwd")).rejects.toThrow("no container is configured");
+	});
+});
+
+describe("sandbox idle stop", () => {
+	it("destroys a running container and leaves a stopped or missing one alone", async () => {
+		const fake = fakeContainer("hi");
+		await runSandboxCommand(fake.container, "echo hi");
+		expect(fake.container.running).toBe(true);
+
+		await stopSandbox(fake.container);
+		expect(fake.container.destroy).toHaveBeenCalledTimes(1);
+		expect(fake.container.running).toBe(false);
+
+		await stopSandbox(fake.container);
+		await stopSandbox(undefined);
+		expect(fake.container.destroy).toHaveBeenCalledTimes(1);
 	});
 });
