@@ -4,6 +4,7 @@
 
 ### Added
 
+- `run_code` tool (M4.5): JavaScript the agent writes runs in a separate, locked-down Worker (the codemode backend of `@cloudflare/computer` on the `LOADER` binding). A 60 s default and 180 s maximum timeout, output cut at 16,000 characters per part, no network, no access to the Worker's secrets or bindings, and the conversation's files readable and writable through `node:fs`. A call is not replayed after a restart. Offered whenever `LOADER` is bound, which also turns on skills that require `code`. Needs the Workers Paid plan.
 - MCP over Streamable HTTP (M3.8): `PUT /mcp/servers/:name` (`{ url, headers? }`),
   `GET /mcp/servers`, `DELETE /mcp/servers/:name`. stdio is rejected plainly - only
   `http`/`https` URLs are accepted. Every connected server's tools are discovered

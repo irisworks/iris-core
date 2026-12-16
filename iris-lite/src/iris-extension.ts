@@ -24,6 +24,8 @@ export interface IrisExtensionOptions {
 	bash?: (command: string) => Promise<{ text: string; isError: boolean }>;
 	/** The Browser Run tool, when the Worker has browser bindings. */
 	browserTool?: ToolRegistration;
+	/** The run_code tool, when the Worker has a Worker Loader binding. */
+	runCodeTool?: ToolRegistration;
 	/** Reads a URL (Markdown, JSON, or text), clipped and capped. Absent: no web_fetch tool. */
 	webFetchTool?: ToolRegistration;
 	/** Searches the web through Cloudflare's Web Search API. Absent: no web_search tool. */
@@ -103,6 +105,7 @@ export function irisExtension(options: IrisExtensionOptions) {
 			...(options.secrets && options.emailFrom ? [sendEmailTool(options.secrets, options.emailFrom)] : []),
 			...(options.secrets && options.audio ? [transcribeAudioTool(options.secrets, options.audio)] : []),
 			...(options.browserTool ? [options.browserTool] : []),
+			...(options.runCodeTool ? [options.runCodeTool] : []),
 			...(options.webFetchTool ? [options.webFetchTool] : []),
 			...(options.webSearchTool ? [options.webSearchTool] : []),
 			...(options.mcpTools ?? []),
