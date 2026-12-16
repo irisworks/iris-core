@@ -21,6 +21,11 @@ export async function configModel(request: Request, env: Env, id: string): Promi
 	}
 
 	const workspace = env.IRIS_WORKSPACE.getByName("workspace");
+	// Switching provider drops the previous provider's stored model id and key unless this request replaces them.
+	if (body.provider !== undefined && body.provider !== (await workspace.getSetting(MODEL_PROVIDER_SETTING))) {
+		if (body.model === undefined) await workspace.deleteSetting(MODEL_SETTING);
+		if (body.apiKey === undefined) await workspace.deleteSecret(MODEL_API_KEY_SECRET);
+	}
 	if (body.provider !== undefined) await workspace.setSetting(MODEL_PROVIDER_SETTING, body.provider);
 	if (body.model !== undefined) await workspace.setSetting(MODEL_SETTING, body.model);
 	// A key never lands in the plain settings table - only the encrypted secret.

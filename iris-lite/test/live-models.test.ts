@@ -106,4 +106,43 @@ describe("liveModels - the gateway wiring actually attaches the caller's key", (
 		expect(seen.length).toBeGreaterThan(0);
 		expect(seen[0]!.headers.authorization).toBe("Bearer sk-oai-test");
 	});
+
+	describe("amazon-bedrock", () => {
+		const bedrock = (overrides: Partial<Env> = {}) => env({ IRIS_MODEL_PROVIDER: "amazon-bedrock", ...overrides });
+
+		it("env key: source env, default model id, selectedProvider amazon-bedrock", () => {
+			const { model, source, selectedProvider } = liveModels(bedrock({ IRIS_MODEL_API_KEY: "bk" }));
+			expect(source).toBe("env");
+			expect(selectedProvider).toBe("amazon-bedrock");
+			expect(model).toEqual({ provider: "amazon-bedrock", id: "us.anthropic.claude-sonnet-4-6" });
+		});
+
+		it("an api override key reports source api and wins over env", () => {
+			expect(liveModels(bedrock({ IRIS_MODEL_API_KEY: "bk" }), { apiKey: "bk2" }).source).toBe("api");
+			expect(liveModels(bedrock(), { apiKey: "bk2" }).source).toBe("api");
+		});
+
+		it("no key is model_key_missing, not a crash", async () => {
+			const { model, models, source } = liveModels(bedrock());
+			expect(source).toBe("missing");
+			expect((await errorMessage(models, model)).errorMessage).toContain("model_key_missing");
+		});
+
+		it("IRIS_MODEL and the override model pass through as the model id", () => {
+			expect(liveModels(bedrock({ IRIS_MODEL_API_KEY: "bk", IRIS_MODEL: "eu.amazon.nova-pro-v1:0" })).model.id).toBe("eu.amazon.nova-pro-v1:0");
+			expect(liveModels(bedrock({ IRIS_MODEL_API_KEY: "bk", IRIS_MODEL: "a.b" }), { model: "c.d" }).model.id).toBe("c.d");
+		});
+
+		it("a valid IRIS_MODEL_REGION is accepted", () => {
+			expect(liveModels(bedrock({ IRIS_MODEL_API_KEY: "bk", IRIS_MODEL_REGION: "eu-west-1" })).source).toBe("env");
+		});
+
+		it("an invalid IRIS_MODEL_REGION is model_key_missing, not a throw", async () => {
+			const { model, models, source } = liveModels(bedrock({ IRIS_MODEL_API_KEY: "bk", IRIS_MODEL_REGION: "nowhere" }));
+			expect(source).toBe("missing");
+			const reply = await errorMessage(models, model);
+			expect(reply.errorMessage).toContain("model_key_missing");
+			expect(reply.errorMessage).toContain("IRIS_MODEL_REGION");
+		});
+	});
 });

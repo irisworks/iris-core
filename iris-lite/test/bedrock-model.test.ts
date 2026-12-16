@@ -145,6 +145,46 @@ describe("Bedrock model lane", () => {
 		expect(payload).not.toHaveProperty("toolConfig");
 	});
 
+	it("keeps toolConfig, without a toolChoice, when toolChoice is none over a tool-using transcript", async () => {
+		let payload: Record<string, unknown> = {};
+		const { models, model } = bedrockModels({
+			apiKey: async () => "key",
+			fetch: async (_input, init) => {
+				payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+				return Response.json({
+					output: { message: { role: "assistant", content: [{ text: "Done." }] } },
+					stopReason: "end_turn",
+					usage: { inputTokens: 1, outputTokens: 1 },
+				});
+			},
+		});
+		const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+		await models.completeSimple(
+			models.getModel(model.provider, model.id)!,
+			{
+				messages: [
+					{ role: "user", content: "Read it.", timestamp: 1 },
+					{
+						role: "assistant",
+						content: [{ type: "toolCall", id: "t1", name: "read", arguments: {} }],
+						api: "bedrock-converse-stream",
+						provider: model.provider,
+						model: model.id,
+						usage,
+						stopReason: "toolUse",
+						timestamp: 2,
+					},
+					{ role: "toolResult", toolCallId: "t1", toolName: "read", content: [{ type: "text", text: "ok" }], isError: false, timestamp: 3 },
+				],
+				tools: [{ name: "read", description: "Read a file", parameters: { type: "object" } }],
+			},
+			{ toolChoice: "none" },
+		);
+
+		expect(payload.toolConfig).toMatchObject({ tools: [{ toolSpec: { name: "read" } }] });
+		expect(payload.toolConfig).not.toHaveProperty("toolChoice");
+	});
+
 	it("maps Bedrock-specific any and named tool choices", async () => {
 		const payloads: unknown[] = [];
 		const { models, model } = bedrockModels({

@@ -120,8 +120,13 @@ export function liveModels(
 	if (provider === "amazon-bedrock") {
 		const bedrockKey = override?.apiKey ?? env.IRIS_MODEL_API_KEY;
 		if (!bedrockKey) return { ...modelKeyMissing(provider), source: "missing", selectedProvider: provider };
-		const bedrock = bedrockModels({ modelId, region: env.IRIS_MODEL_REGION, apiKey: async () => bedrockKey });
-		return { ...bedrock, source: override?.apiKey ? "api" : "env", selectedProvider: provider };
+		try {
+			const bedrock = bedrockModels({ modelId, region: env.IRIS_MODEL_REGION, apiKey: async () => bedrockKey });
+			return { ...bedrock, source: override?.apiKey ? "api" : "env", selectedProvider: provider };
+		} catch (error) {
+			// A bad IRIS_MODEL_REGION must not throw out of IrisChannel's field initializer.
+			return { ...modelKeyMissing(`${provider}: ${(error as Error).message} (check IRIS_MODEL_REGION)`), source: "missing", selectedProvider: provider };
+		}
 	}
 
 	if (provider !== "anthropic" && provider !== "openai") {

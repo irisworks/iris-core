@@ -156,6 +156,7 @@ function converseRequest(context: TranscriptContext, model: Model<typeof BEDROCK
 	const sections = new Map<string, string>();
 	const tools = new Map<string, Tool>();
 	const toolResults: Record<string, unknown>[] = [];
+	let historyHasTools = false;
 	const flushToolResults = () => {
 		if (!toolResults.length) return;
 		messages.push({ role: "user", content: toolResults.splice(0) });
@@ -175,6 +176,7 @@ function converseRequest(context: TranscriptContext, model: Model<typeof BEDROCK
 		}
 
 		if (item.role === "toolResult") {
+			historyHasTools = true;
 			toolResults.push({
 				toolResult: {
 					toolUseId: item.toolCallId,
@@ -200,9 +202,10 @@ function converseRequest(context: TranscriptContext, model: Model<typeof BEDROCK
 			const content: Record<string, unknown>[] = [];
 			for (const block of item.content) {
 				if (block.type === "text") content.push({ text: block.text });
-				else if (block.type === "toolCall") content.push({
-					toolUse: { toolUseId: block.id, name: block.name, input: block.arguments },
-				});
+				else if (block.type === "toolCall") {
+					historyHasTools = true;
+					content.push({ toolUse: { toolUseId: block.id, name: block.name, input: block.arguments } });
+				}
 			}
 			if (content.length) messages.push({ role: "assistant", content });
 			continue;
@@ -221,7 +224,9 @@ function converseRequest(context: TranscriptContext, model: Model<typeof BEDROCK
 	};
 	if (system.length) request.system = system.map((text) => ({ text }));
 	const toolChoice = requestedToolChoice("toolChoice" in options ? options.toolChoice : undefined);
-	if (tools.size && toolChoice) {
+	// Converse has no "none" and rejects toolUse/toolResult history without toolConfig, so "none"
+	// over a tool-using transcript sends the tools with no toolChoice (shortcut: the model may still call one).
+	if (tools.size && (toolChoice || historyHasTools)) {
 		request.toolConfig = {
 			tools: [...tools.values()].map((tool) => ({
 				toolSpec: {
@@ -230,7 +235,7 @@ function converseRequest(context: TranscriptContext, model: Model<typeof BEDROCK
 					inputSchema: { json: jsonObject(tool.parameters, `tool schema "${tool.name}"`) },
 				},
 			})),
-			toolChoice,
+			...(toolChoice ? { toolChoice } : {}),
 		};
 	}
 	return request;
