@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import pkg from "../package.json";
 import type { Env } from "./env";
 import { errorResponse } from "./errors";
+import { getLatestVersion } from "./npm-registry";
 import { callTelegram } from "./telegram-api";
 import { TELEGRAM_OWNER_SETTING } from "./telegram-claim";
 import { TELEGRAM_WEBHOOK_SECRET } from "./telegram";
@@ -65,10 +66,15 @@ export async function setupStatus(request: Request, env: Env, id: string): Promi
 	const provider = env.IRIS_MODEL_PROVIDER ?? null;
 	// shortcut: the model wiring (M1.9) does not read the key yet; this mirrors the settings it will use. workers-ai needs no key.
 	const keySource = env.IRIS_MODEL_API_KEY || provider === "workers-ai" ? "env" : (await ws.hasSecret(MODEL_KEY_SECRET)) ? "api" : "missing";
-	const [owner, webhook, secrets] = await Promise.all([ws.getSetting(TELEGRAM_OWNER_SETTING), ws.getSetting(WEBHOOK_URL_SETTING), ws.listSecrets()]);
+	const [owner, webhook, secrets, latestVersion] = await Promise.all([
+		ws.getSetting(TELEGRAM_OWNER_SETTING),
+		ws.getSetting(WEBHOOK_URL_SETTING),
+		ws.listSecrets(),
+		getLatestVersion(ws),
+	]);
 	return Response.json({
 		version: pkg.version,
-		latestVersion: null, // until the publish ticket
+		latestVersion,
 		model: { provider, keySource },
 		telegram: { tokenSet: Boolean(env.TELEGRAM_BOT_TOKEN), webhookSet: Boolean(webhook), owner: owner ? "claimed" : "unclaimed" },
 		secrets: { undecryptable: secrets.filter((secret) => !secret.decryptable).length },

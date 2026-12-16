@@ -183,7 +183,9 @@ a long quiet may take a moment longer. The conversation sends its own reply, so 
 - **Checking setup.** `GET /setup/status` (bearer token) answers
   `{ version, latestVersion, model: { provider, keySource }, telegram: { tokenSet, webhookSet, owner }, secrets: { undecryptable } }`.
   `keySource` is `env`, `api` (a stored `IRIS_MODEL_API_KEY` secret) or `missing`; `owner` is `claimed` or
-  `unclaimed`; `latestVersion` is `null` until releases are published.
+  `unclaimed`. `latestVersion` is the newest `@irisworks/iris-lite` version on the public npm
+  registry (cached for a few hours), or `null` if the registry cannot be reached or nothing is
+  published yet.
 - **One conversation per chat.** A private chat is `tg-<chatId>`, a group or supergroup with a
   negative id is `tg-n<number>`, and each forum topic adds `-<topic>`. It is registered as a
   session, so it appears in `GET /sessions` and `DELETE /sessions/:id` removes it.
