@@ -182,14 +182,17 @@ describe("reply hook on a real Harness", () => {
 		const model = faux.getModel();
 		const answers: { id: number; text: string }[] = [];
 		let requests = 0;
-		const registry = irisRegistry({
-			transportId: () => "telegram",
-			constitutionOverride: async () => undefined,
-			memory: fakeMemory(),
-			fileTools: fileTools(nodeWorkspace()),
-			onAnswer: (id, messages) => void answers.push({ id, text: answerText(messages) }),
-			onRequest: () => void requests++,
-		});
+		const registry = await irisRegistry(
+			{
+				transportId: () => "telegram",
+				constitutionOverride: async () => undefined,
+				memory: fakeMemory(),
+				fileTools: fileTools(nodeWorkspace()),
+				onAnswer: (id, messages) => void answers.push({ id, text: answerText(messages) }),
+				onRequest: () => void requests++,
+			},
+			{},
+		);
 		const harness = await Harness.open(new MemoryStorage(), { models, registry }, ctx);
 		const root = await harness.root(ctx, { agent: { model: { provider: model.provider, modelId: model.id } } });
 		return { root, answers, requests: () => requests, close: () => harness.close(ctx) };

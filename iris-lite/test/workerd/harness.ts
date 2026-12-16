@@ -54,6 +54,8 @@ export interface Harness {
 	readonly bindings: Record<string, string>;
 	/** Raw fetch against the Worker, with the bearer token set. Everything else below is built on this. */
 	callRoute(path: string, init?: RequestInit): Promise<Response>;
+	/** Raw fetch against the Worker with the headers exactly as given - no token added, for tests of the auth check itself. */
+	dispatch(path: string, init?: RequestInit): Promise<Response>;
 	/** A Durable Object stub by binding and name, for RPC methods with no HTTP route yet (e.g. secrets, before M2.9/M2.6 add one). */
 	stub(binding: "IRIS_CHANNEL" | "IRIS_WORKSPACE", name: string): Promise<DurableObjectStub>;
 	createSession(body?: { userId?: string; title?: string; metadata?: Record<string, unknown> }): Promise<{ id: string }>;
@@ -101,6 +103,10 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		return mf.dispatchFetch(`http://localhost${path}`, { ...init, headers });
 	}
 
+	function dispatch(path: string, init: RequestInit = {}): Promise<Response> {
+		return mf.dispatchFetch(`http://localhost${path}`, init);
+	}
+
 	async function json(response: Response): Promise<never> {
 		throw new Error(`unexpected ${response.status}: ${await response.text()}`);
 	}
@@ -109,6 +115,7 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 		persistPath,
 		bindings,
 		callRoute,
+		dispatch,
 		async stub(binding, name) {
 			const ns = await mf.getDurableObjectNamespace(binding);
 			return ns.get(ns.idFromName(name));

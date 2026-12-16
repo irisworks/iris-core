@@ -62,6 +62,7 @@ jobs:
           filters: |
             iris-lite:
               - 'iris-lite/**'
+              - 'contract/**'
 
   iris-lite:
     needs: iris-lite-changes

@@ -4,6 +4,8 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2026-12-11",
 	"compatibility_flags": ["nodejs_compat"],
+	"browser": { "binding": "BROWSER", "remote": true },
+	"worker_loaders": [{ "binding": "LOADER" }],
 	"durable_objects": {
 		"bindings": [
 			{ "name": "IRIS_CHANNEL", "class_name": "IrisChannel" },
@@ -14,4 +16,7 @@
 		{ "tag": "v1", "new_sqlite_classes": ["IrisChannel", "IrisWorkspace"] }
 	],
 	"ai": { "binding": "AI" }
+	// Worker Loader (`"worker_loaders": [{ "binding": "LOADER" }]`, currently in beta) and
+	// Browser Rendering (`"browser": { "binding": "BROWSER" }`) are optional: add either to
+	// unlock the skills that `require: [code]` or `[browser]`. Neither is bound by default.
 }

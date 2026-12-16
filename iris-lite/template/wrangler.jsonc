@@ -4,6 +4,8 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2026-12-11",
 	"compatibility_flags": ["nodejs_compat"],
+	"browser": { "binding": "BROWSER", "remote": true },
+	"worker_loaders": [{ "binding": "LOADER" }],
 	"workers_dev": true,
 	"preview_urls": true,
 	"durable_objects": {

@@ -4,6 +4,8 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { redactKnownSecrets, registerSecretValue } from "@irisworks/iris-runtime/redact";
 import { withReplyContext } from "@irisworks/iris-runtime/telegram-format";
 import { Harness, type ConversationView, type ConversationWatch } from "@earendil-works/pi-durable";
+import { Browser, browserRun } from "agents/browser";
+import { browserTool } from "agents/browser/pi";
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import { CommandApproval, type ApprovalRequest } from "./approval";
@@ -23,6 +25,8 @@ import { liveModels, MODEL_API_KEY_SECRET, MODEL_BASE_URL_SETTING, MODEL_PROVIDE
 import { OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
 import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
 import { answerText, chatTarget, commandOf, runCommand, TelegramReplies } from "./telegram-reply";
+import { availableSkills } from "./skills";
+import { runSandboxCommand, SANDBOX_IDLE_MS, stopSandbox } from "./sandbox";
 
 /**
  * One IrisChannel per conversation. Wraps PiHarness so it can run an AI
@@ -79,6 +83,9 @@ export class IrisChannel extends DurableObject<Env> {
 
 	// The conversation's files, in this object's own SQLite, so deleting the object deletes them.
 	readonly #workspace = new Workspace({ storage: this.ctx.storage });
+
+	readonly #browser =
+		this.env.BROWSER && this.env.LOADER ? { browser: new Browser({ provider: browserRun(this.env.BROWSER) }), loader: this.env.LOADER } : undefined;
 
 	/**
 	 * A scheduled event arrives as a message. `operationId` is the same on a retried alarm, so Pi stores it once;
@@ -178,6 +185,21 @@ export class IrisChannel extends DurableObject<Env> {
 		return storeAttachment(this.#workspace, name, bytes);
 	}
 
+	/** Runs a command in the sandbox, with the idle stop re-armed before and after so a long command is never cut off. */
+	async #runInSandbox(command: string): Promise<{ text: string; isError: boolean }> {
+		await this.ctx.storage.setAlarm(Date.now() + SANDBOX_IDLE_MS);
+		try {
+			return await runSandboxCommand(this.ctx.container, command);
+		} finally {
+			await this.ctx.storage.setAlarm(Date.now() + SANDBOX_IDLE_MS);
+		}
+	}
+
+	/** The idle stop: nothing else uses this object's alarm. */
+	async alarm(): Promise<void> {
+		await stopSandbox(this.ctx.container);
+	}
+
 	/** Wakes the conversation object without submitting a message. */
 	warm(): void {}
 
@@ -225,11 +247,14 @@ export class IrisChannel extends DurableObject<Env> {
 		},
 		schedules: this.ctx.id.name ? this.#schedulesFor(this.ctx.id.name) : undefined,
 		fileTools: fileTools(this.#workspace),
+		bash: this.env.IRIS_SANDBOX_ENABLED === "true" ? (command) => this.#runInSandbox(command) : undefined,
+		browserTool: this.#browser ? browserTool(this.#browser) : undefined,
 		approval: {
 			request: (request) => this.#requestApproval(request),
 			close: async (taskId) => this.#approvals.close(String(taskId)),
 		},
 		limitedModel: this.#models.selectedProvider === "workers-ai",
+		skillsIndex: availableSkills(this.env).map((skill) => ({ name: skill.name, description: skill.description })),
 		secrets: {
 			list: () => this.env.IRIS_WORKSPACE.getByName("workspace").listSecrets(),
 			get: (name) => this.env.IRIS_WORKSPACE.getByName("workspace").getSecret(name),
@@ -297,16 +322,18 @@ export class IrisChannel extends DurableObject<Env> {
 	};
 
 	readonly harness = new PiHarness({
-		harness: ({ storage, context, instrument }) =>
+		harness: async ({ storage, context, instrument }) =>
 			Harness.open(
 				storage,
-				instrument({ models: this.#models.models, registry: irisRegistry(this.#iris) }),
+				instrument({ models: this.#models.models, registry: await irisRegistry(this.#iris, this.env) }),
 				context,
 			),
 		// No maxTurns: no tool-round cap, matching core.
 		defaults: { model: this.#models.model },
 	});
-	readonly lifecycle = Lifecycle.install(this).use(this.harness);
+	readonly lifecycle = this.#browser
+		? Lifecycle.install(this).use(this.#browser.browser).use(this.harness)
+		: Lifecycle.install(this).use(this.harness);
 
 	readonly #approvals = new ApprovalStore(this.ctx.storage.sql, (taskId, key, approved) =>
 		this.harness.signal(taskId, CommandApproval, key, { approved }),

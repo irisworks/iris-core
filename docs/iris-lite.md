@@ -29,6 +29,8 @@ to a newer release.
 - [Telegram](iris-lite-telegram) - claiming the bot and how it answers.
 - [Secrets](iris-lite-secrets) - encrypted user secrets the agent can use
   without seeing.
+- [Shell sandbox](iris-lite-sandbox) - the optional `bash` tool in an isolated
+  container.
 - [Tracing (Langfuse)](iris-lite-langfuse) - one trace per turn, same shape
   as the self-hosted runtime's.
 
