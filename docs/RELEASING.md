@@ -120,6 +120,52 @@ before you tag. The reviewer on the
 publish fails part way, fix the cause and run the workflow by hand with the same
 tag and **dry run** unticked (the tag must already exist).
 
+## Publishing @irisworks/iris-lite to npm
+
+`@irisworks/iris-lite` is the package a user's Deploy-button/template repo
+depends on - it has to be public for that to work at all. Same idea as
+`@irisworks/iris-runtime`'s own publish above, same `npm-publish`
+environment and `NPM_TOKEN`, but with its own tag prefix: `lite-vX.Y.Z`, not
+`npm-vX.Y.Z`. Publishing is never automatic here either - only a pushed
+`lite-vX.Y.Z` tag, or running the workflow by hand, starts it.
+
+One real difference from `iris-runtime`'s own process: `iris-lite`'s code
+lives on the long-running `iris-lite` integration branch, not `main` (it has
+not merged there yet). Its own guard script,
+`scripts/check-npm-publish-lite.sh`, checks the tagged commit's ancestry
+against `origin/iris-lite`, not `origin/main` - if `iris-lite` ever merges to
+`main`, update `MAIN_REF`'s default there (and in
+`.github/workflows/publish-npm-lite.yml`'s checkout ref) to match.
+
+To publish a version:
+
+1. Set `version` in `iris-lite/package.json` to `X.Y.Z` and merge it to
+   `iris-lite`.
+2. Rehearse: Actions, **Publish @irisworks/iris-lite to npm**, Run workflow
+   on `iris-lite`, tag `lite-vX.Y.Z` (it does not need to exist yet), leave
+   **dry run** ticked. It runs the checks, builds, tests, and prints the
+   package, but publishes nothing. A rehearsal runs on the current
+   `iris-lite`, not on the commit you will tag.
+3. Publish: tag the exact commit that contains the version bump, `git tag
+   lite-vX.Y.Z <that commit> && git push origin lite-vX.Y.Z`. The tag need
+   not be GPG-signed. Pushing it publishes for real. If the run fails before
+   publishing, nothing was published: delete the tag with `git push origin
+   :refs/tags/lite-vX.Y.Z` and `git tag -d lite-vX.Y.Z`, then tag the right
+   commit.
+4. Check: `npm view @irisworks/iris-lite version`, then install it in a
+   clean copy of `iris-lite/template/` and run `wrangler deploy --dry-run`.
+
+The workflow refuses to publish unless the tag is `lite-vX.Y.Z`, `X.Y.Z`
+equals the `package.json` version, the tag's commit is on `iris-lite`, the
+build and tests pass, CI's `iris-lite` check is green on that commit, and
+that version is not already on npm. The reviewer on the `npm-publish`
+environment approves rehearsals as well as real publishes.
+
+**Not yet settled, from IRIS-244 - do this before the first real publish**:
+a second owner and 2FA on the `@irisworks` npm scope, and rotating the
+pasted `NPM_TOKEN`. The workflow and its guards are ready; the account
+behind them is not yet.
+
 ## Upgrading an install
 
 ```bash
@@ -149,6 +195,40 @@ tampered or force-moved tag.
 Read the release's UPGRADING notes first. Data-dir migrations in the runtime are
 idempotent and safe across at least one minor version — do not skip more than one
 minor version without reading intermediate release notes.
+
+## Upgrading an `iris-lite` install
+
+An upgrade is bumping `@irisworks/iris-lite` in the template's own
+`package.json` (an exact version, not a range - see "Publishing" above for
+why) and deploying again:
+
+```bash
+cd iris-lite   # your template repo's own iris-lite/ folder
+npm install @irisworks/iris-lite@X.Y.Z
+npx wrangler deploy
+```
+
+**If a release's own CHANGELOG entry says it adds or renames a Durable
+Object class**, `wrangler.jsonc`'s own `migrations` array needs a new entry
+too, or the deploy either drops the new feature's storage or throws at
+startup:
+
+- **Adds a class** (for example a future `IrisScheduler`): add a new
+  migration tag with `new_sqlite_classes` listing the added class -
+  `durable_objects.bindings` also needs the new binding. Existing classes
+  are untouched; this is purely additive.
+- **Renames a class**: add a new migration tag with `renamed_classes`
+  mapping the old name to the new one, or Wrangler treats it as a brand new
+  class with empty storage and the old one's data becomes unreachable.
+  `durable_objects.bindings`' own binding name can stay the same even if the
+  underlying `class_name` changes.
+
+**There is no supported downgrade.** Pi 1.8+ (the version `@irisworks/iris-lite`
+pins) migrates its own Durable Object storage forward only - confirmed directly
+in its installed type declarations: `applySqliteMigrations` only ever applies
+pending migrations, and nothing in its public API applies one backward. Once a
+version has run against a conversation's storage, do not deploy an older
+`@irisworks/iris-lite` on top of it.
 
 ## Support policy
 

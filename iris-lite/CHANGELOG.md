@@ -4,6 +4,44 @@
 
 ### Added
 
+- Split `docs/iris-lite.md` into standalone pages (M3.4): an overview, an
+  install page covering both the script and the Deploy button, a
+  configuration reference (every Worker variable and secret), an upgrade
+  guide, a troubleshooting page, a costs page, and one page per feature
+  (sessions, prompt/memory, files, models, schedules, Telegram, secrets,
+  Langfuse tracing).
+- Deploy button and no-terminal claim (M3.3): `GET /setup`, a small open
+  page (no bearer gate on the markup itself - it's static, no secrets) that
+  asks for the `IRIS_API_TOKEN` and drives the same `POST /telegram/claim`
+  and `GET /setup/status` routes the terminal installer uses, showing the
+  `t.me` claim link and polling until claimed. The template's
+  `.dev.vars.example` now also lists `TELEGRAM_BOT_TOKEN` and
+  `IRIS_MODEL_PROVIDER`/`IRIS_MODEL_API_KEY` as required fields (with
+  descriptions in `package.json`), since the Deploy-button form has no later
+  step to set them the way the terminal installer does. A
+  "Deploy to Cloudflare" button in the repo README.
+- Upgrade notes for an `iris-lite` install (M3.2): `docs/RELEASING.md`
+  ("Upgrading an `iris-lite` install") covers bumping the template's
+  dependency, the `wrangler.jsonc` migration entry a future release's added
+  or renamed Durable Object class needs, and that there is no supported
+  downgrade once Pi has migrated a conversation's storage forward.
+- A manual-only publish workflow for `@irisworks/iris-lite` (M3.2): a pushed
+  `lite-vX.Y.Z` tag, or running `Publish @irisworks/iris-lite to npm` by
+  hand, never a push to `iris-lite` or a schedule. See `docs/RELEASING.md`
+  ("Publishing @irisworks/iris-lite to npm"). The package itself now ships a
+  built `dist/` (not TypeScript source) and is no longer `private`.
+- `GET /setup/status`'s `latestVersion` (M3.2): the newest `@irisworks/iris-lite` version on the
+  public npm registry, cached in settings for a few hours. `null` if the registry cannot be reached,
+  or if nothing is published there yet (confirmed with a real 404 - the package is not on npm yet).
+- The template (M3.2): `.dev.vars.example` now lists only the two secrets the
+  Worker cannot run usefully without (`IRIS_API_TOKEN`, `IRIS_ENCRYPTION_KEY`)
+  - a blank "optional" entry there blocks the Cloudflare Deploy-button form,
+    which treats every listed secret as required. The other fields
+    (`TELEGRAM_BOT_TOKEN`, the model fields) are configured after the first
+    deploy instead, same as always. `wrangler.jsonc` now sets `workers_dev`
+    and `preview_urls` explicitly, and `package.json` carries a
+    `cloudflare.bindings` description for each of the two secrets, shown on
+    the Deploy-button form.
 - Stored secrets are masked in the conversation routes (`/message`, `/operations/:id`, `/history`, `/stream`):
   a value the model repeats, or a tool prints, comes back as `[REDACTED-SECRET]`. The masking list is reloaded
   from the encrypted secrets when a conversation wakes, and before a Telegram reply.
@@ -149,6 +187,14 @@
   under `/workspace/attachments` with the same names and caps as uploads. The agent is told the
   file's name, type, size and path, plus the caption. A file over Telegram's 20 MB bot limit, over
   a workspace cap, or that fails to download gets a short reply in the chat instead.
+- Installer script (M3.1): `scripts/install.mjs`, run with `node` - signs in with a pasted
+  Cloudflare API token, asks for the Telegram bot token and a model provider/key/id, generates
+  `IRIS_API_TOKEN`/`IRIS_ENCRYPTION_KEY` once (never again on a re-run - `wrangler secret list`
+  detects an existing one and keeps it), creates the AI Gateway (`GET` first, so a re-run never
+  attempts a `create` against one that already exists), sets the Worker's secrets with
+  `wrangler secret bulk` and deploys, then claims the Telegram bot and prints a scannable `t.me`
+  link as a terminal QR code. `--dry-run` reports what it would do without doing it. Safe to run
+  again - that is also the upgrade path.
 
 ### Changed
 
