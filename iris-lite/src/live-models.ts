@@ -14,6 +14,7 @@ import {
 } from "@earendil-works/pi-ai";
 import type { PiModel } from "agents/harness/pi";
 import type { Env } from "./env";
+import { bedrockModels } from "./bedrock-model";
 import { stubModels } from "./stub-model";
 
 /** Which key source is answering a request, for `/setup/status`. */
@@ -142,8 +143,8 @@ function directProvider(provider: "azure-foundry" | "custom", modelId: string, b
 }
 
 /**
- * Resolves the model IrisChannel's harness uses. Three real providers
- * (anthropic default, openai, workers-ai), direct OpenAI-compatible providers,
+ * Resolves the model IrisChannel's harness uses. Four real providers
+ * (anthropic default, openai, workers-ai, amazon-bedrock), direct OpenAI-compatible providers,
  * plus an undocumented "stub" value
  * that keeps the scripted model reachable for every existing test - see
  * docs/plans/iris-lite-m1.9-plan.md, "The stub's escape hatch".
@@ -168,6 +169,17 @@ export function liveModels(
 		return { models, model: { provider: cf.provider, id: cf.id }, source: "env", selectedProvider: provider };
 	}
 
+	if (provider === "amazon-bedrock") {
+		const bedrockKey = override?.apiKey ?? env.IRIS_MODEL_API_KEY;
+		if (!bedrockKey) return { ...modelKeyMissing(provider), source: "missing", selectedProvider: provider };
+		try {
+			const bedrock = bedrockModels({ modelId, region: env.IRIS_MODEL_REGION, apiKey: async () => bedrockKey });
+			return { ...bedrock, source: override?.apiKey ? "api" : "env", selectedProvider: provider };
+		} catch (error) {
+			// A bad IRIS_MODEL_REGION must not throw out of IrisChannel's field initializer.
+			return { ...modelKeyMissing(`${provider}: ${(error as Error).message} (check IRIS_MODEL_REGION)`), source: "missing", selectedProvider: provider };
+		}
+	}
 	if (provider === "azure-foundry" || provider === "custom") {
 		const baseUrl = override?.baseUrl ?? env.IRIS_MODEL_BASE_URL;
 		if (!baseUrl || !isDirectBaseUrl(provider, baseUrl)) {

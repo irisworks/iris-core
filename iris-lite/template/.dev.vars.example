@@ -10,15 +10,18 @@ IRIS_ENCRYPTION_KEY=
 # prompts for it separately and does not need it here.
 TELEGRAM_BOT_TOKEN=
 
-# anthropic (default), openai or workers-ai. Pre-filled so the Deploy-button
+# anthropic (default), openai, amazon-bedrock or workers-ai. Pre-filled so the Deploy-button
 # form does not block on a blank value; change it before deploying if you
 # want a different provider.
 IRIS_MODEL_PROVIDER=anthropic
 
-# Required for anthropic/openai; ignored for workers-ai (the form cannot
+# Required for anthropic/openai/amazon-bedrock (a Bedrock bearer API key); ignored for workers-ai (the form cannot
 # express that, so it still asks - leave any placeholder value if you chose
 # workers-ai above).
 IRIS_MODEL_API_KEY=
 
+# Amazon Bedrock (IRIS_MODEL_PROVIDER=amazon-bedrock): set IRIS_MODEL to a model id
+# (default us.anthropic.claude-sonnet-4-6) and IRIS_MODEL_REGION to the AWS region
+# the key was created in (default us-east-1), after the first deploy.
 # Direct providers (IRIS_MODEL_PROVIDER=azure-foundry or custom): set IRIS_MODEL_BASE_URL
 # and IRIS_MODEL after the first deploy, with `wrangler secret put` or PUT /config/model.

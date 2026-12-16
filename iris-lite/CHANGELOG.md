@@ -4,6 +4,7 @@
 
 ### Added
 
+- Amazon Bedrock model lane for Iris Lite, using the Converse endpoint over Worker `fetch` with a Bedrock bearer API key. Model and region are configurable with `IRIS_MODEL` and `IRIS_MODEL_REGION`; the workerd test covers the request path and response mapping without the Node-only AWS SDK.
 - Direct model lane for Azure AI Foundry and custom OpenAI-compatible endpoints.
   The configured `baseUrl` is used directly rather than routed through AI
   Gateway; API keys continue to live in the encrypted secrets store. Model
