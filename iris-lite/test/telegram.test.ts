@@ -165,7 +165,7 @@ describe("a Telegram retry", () => {
 		const models = createModels();
 		models.setProvider(faux.provider);
 		const model = faux.getModel();
-		const registry = irisRegistry({ transportId: () => "telegram", constitutionOverride: async () => undefined, memory: fakeMemory() });
+		const registry = await irisRegistry({ transportId: () => "telegram", constitutionOverride: async () => undefined, memory: fakeMemory() }, {});
 		const harness = await Harness.open(new MemoryStorage(), { models, registry }, ctx);
 		const root = await harness.root(ctx, { agent: { model: { provider: model.provider, modelId: model.id } } });
 

@@ -14,4 +14,8 @@ export interface Env extends LangfuseEnv {
 	IRIS_MODEL_PROVIDER?: string; // defaults to the bring-your-own-key provider
 	IRIS_MODEL_API_KEY?: string; // not needed for workers-ai
 	IRIS_MODEL?: string; // each provider has a default
+	/** Browser Rendering, when configured: unlocks skills that require `browser`. */
+	BROWSER?: Fetcher;
+	/** Worker Loader, when configured: unlocks skills that require `code`. */
+	LOADER?: WorkerLoader;
 }

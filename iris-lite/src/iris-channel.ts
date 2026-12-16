@@ -21,6 +21,7 @@ import { liveModels, MODEL_API_KEY_SECRET, MODEL_PROVIDER_SETTING, MODEL_SETTING
 import { OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
 import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
 import { answerText, chatTarget, commandOf, runCommand, TelegramReplies } from "./telegram-reply";
+import { availableSkills } from "./skills";
 
 /**
  * One IrisChannel per conversation. Wraps PiHarness so it can run an AI
@@ -200,6 +201,7 @@ export class IrisChannel extends DurableObject<Env> {
 		schedules: this.ctx.id.name ? this.#schedulesFor(this.ctx.id.name) : undefined,
 		fileTools: fileTools(this.#workspace),
 		limitedModel: this.#models.selectedProvider === "workers-ai",
+		skillsIndex: availableSkills(this.env).map((skill) => ({ name: skill.name, description: skill.description })),
 		secrets: {
 			list: () => this.env.IRIS_WORKSPACE.getByName("workspace").listSecrets(),
 			get: (name) => this.env.IRIS_WORKSPACE.getByName("workspace").getSecret(name),
@@ -262,10 +264,10 @@ export class IrisChannel extends DurableObject<Env> {
 	};
 
 	readonly harness = new PiHarness({
-		harness: ({ storage, context, instrument }) =>
+		harness: async ({ storage, context, instrument }) =>
 			Harness.open(
 				storage,
-				instrument({ models: this.#models.models, registry: irisRegistry(this.#iris) }),
+				instrument({ models: this.#models.models, registry: await irisRegistry(this.#iris, this.env) }),
 				context,
 			),
 		// No maxTurns: no tool-round cap, matching core.
