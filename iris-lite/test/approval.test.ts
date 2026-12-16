@@ -2,21 +2,20 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { createRegistry, defineExtension, defineTool, Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { approvalDecision, commandApprovalHook, CommandApproval, type ApprovalRequest } from "../src/approval";
 
-async function runCommand(command: string, answer?: boolean) {
+/** One model tool call per command, answered in order by `answers`. `fail` makes the backend refuse to ask. */
+async function run(commands: string[], answers: boolean[] = [], fail?: Error) {
 	const faux = fauxProvider();
 	faux.setResponses([
-		fauxAssistantMessage(fauxToolCall("bash", { command }), { stopReason: "toolUse" }),
+		...commands.map((command) => fauxAssistantMessage(fauxToolCall("bash", { command }), { stopReason: "toolUse" })),
 		fauxAssistantMessage("done"),
 	]);
 	const models = createModels();
 	models.setProvider(faux.provider);
 	const model = faux.getModel();
 	const requests: ApprovalRequest[] = [];
-	let resolveRequest!: (request: ApprovalRequest) => void;
-	const requested = new Promise<ApprovalRequest>((resolve) => (resolveRequest = resolve));
 	const executed: string[] = [];
 	const registry = createRegistry();
 	registry.install(
@@ -36,8 +35,8 @@ async function runCommand(command: string, answer?: boolean) {
 			hooks: [
 				commandApprovalHook({
 					request: async (request) => {
+						if (fail) throw fail;
 						requests.push(request);
-						resolveRequest(request);
 					},
 					close: async () => undefined,
 				}),
@@ -47,14 +46,16 @@ async function runCommand(command: string, answer?: boolean) {
 	const harness = await Harness.open(new MemoryStorage(), { models, registry }, ctx);
 	const root = await harness.root(ctx, { agent: { model: { provider: model.provider, modelId: model.id } } });
 	const submission = await root.submit({ type: "input", content: "run the command" }, ctx);
-	if (answer !== undefined) {
-		const request = await requested;
-		expect(await harness.signal(request.taskId, CommandApproval, request.key, { approved: answer }, ctx)).toBe("delivered");
+	for (const [i, approved] of answers.entries()) {
+		await vi.waitFor(() => expect(requests.length).toBeGreaterThan(i));
+		expect(await harness.signal(requests[i].taskId, CommandApproval, requests[i].key, { approved }, ctx)).toBe("delivered");
 	}
 	const status = (await submission.wait(ctx)).status;
 	await harness.close(ctx);
 	return { status, requests, executed };
 }
+
+const runCommand = (command: string, answer?: boolean) => run([command], answer === undefined ? [] : [answer]);
 
 describe("command approval", () => {
 	it("accepts only a standalone yes/approve or no/deny", () => {
@@ -84,6 +85,20 @@ describe("command approval", () => {
 		const result = await runCommand("cat .env");
 		expect(result.status).toBe("done");
 		expect(result.requests).toEqual([]);
+		expect(result.executed).toEqual([]);
+	});
+
+	it("asks again for each command: one approval never covers a later call", async () => {
+		const result = await run(["terraform destroy", "mkfs.ext4 /dev/sdb"], [true, false]);
+		expect(result.status).toBe("done");
+		expect(result.requests.map((r) => r.command)).toEqual(["terraform destroy", "mkfs.ext4 /dev/sdb"]);
+		expect(result.requests[0].key).not.toBe(result.requests[1].key);
+		expect(result.executed).toEqual(["terraform destroy"]);
+	});
+
+	it("blocks the command, instead of throwing, when the approval request cannot be sent", async () => {
+		const result = await run(["terraform destroy"], [], new Error("Command approval is available only in Telegram conversations."));
+		expect(result.status).toBe("done");
 		expect(result.executed).toEqual([]);
 	});
 });

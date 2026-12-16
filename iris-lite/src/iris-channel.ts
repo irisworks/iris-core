@@ -3,10 +3,11 @@ import { DurableObject } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { redactKnownSecrets, registerSecretValue } from "@irisworks/iris-runtime/redact";
 import { withReplyContext } from "@irisworks/iris-runtime/telegram-format";
-import { Harness, type ConversationView, type ConversationWatch, type TaskId } from "@earendil-works/pi-durable";
+import { Harness, type ConversationView, type ConversationWatch } from "@earendil-works/pi-durable";
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
-import { approvalDecision, CommandApproval, type ApprovalRequest } from "./approval";
+import { CommandApproval, type ApprovalRequest } from "./approval";
+import { ApprovalStore } from "./approval-store";
 import type { Env } from "./env";
 import { fileTools, storeAttachment } from "./files";
 import { LangfuseClient, langfuseConfig } from "./langfuse";
@@ -38,10 +39,6 @@ export class IrisChannel extends DurableObject<Env> {
 		super(ctx, env);
 		// The chat memory layer. Lives in this object, so deleting the conversation deletes it.
 		ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS iris_memory (content TEXT NOT NULL, updated_at INTEGER NOT NULL)");
-		ctx.storage.sql.exec(
-			"CREATE TABLE IF NOT EXISTS iris_command_approvals (task_id TEXT PRIMARY KEY, signal_key TEXT NOT NULL, expires_at INTEGER NOT NULL, notified INTEGER NOT NULL DEFAULT 0, approval_message_id INTEGER)",
-		);
-		ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS iris_approval_updates (update_id TEXT PRIMARY KEY, handled_at INTEGER NOT NULL)");
 		this.#applyModelOverride().catch((error) => console.error("model override unreadable, using the env default", error));
 	}
 
@@ -161,30 +158,8 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	/** A Telegram owner's yes/no can wake the one command approval held by this conversation. */
-	async respondToApproval(text: string, replyToMessageId: number | undefined, operationId: string): Promise<boolean> {
-		this.ctx.storage.sql.exec("DELETE FROM iris_approval_updates WHERE handled_at <= ?", Date.now() - 24 * 60 * 60 * 1000);
-		const handled = this.ctx.storage.sql
-			.exec<{ update_id: string }>("SELECT update_id FROM iris_approval_updates WHERE update_id = ?", operationId)
-			.toArray();
-		if (handled.length) return true;
-		const approved = approvalDecision(text);
-		if (approved === undefined || !Number.isSafeInteger(replyToMessageId)) return false;
-		const pending = this.ctx.storage.sql
-			.exec<{ task_id: TaskId; signal_key: string }>(
-				"SELECT task_id, signal_key FROM iris_command_approvals WHERE expires_at > ? AND approval_message_id = ?",
-				Date.now(),
-				replyToMessageId,
-			)
-			.toArray();
-		if (pending.length !== 1) return false;
-		const request = pending[0];
-		const result = await this.harness.signal(request.task_id, CommandApproval, request.signal_key, { approved });
-		if (result === "delivered" || result === "duplicate" || result === "closed" || result === "not_found") {
-			this.ctx.storage.sql.exec("INSERT OR IGNORE INTO iris_approval_updates VALUES (?, ?)", operationId, Date.now());
-			this.#closeApproval(String(request.task_id));
-			return true;
-		}
-		throw new Error("Could not submit the command approval decision.");
+	respondToApproval(text: string, replyToMessageId: number | undefined, operationId: string): Promise<boolean> {
+		return this.#approvals.respond(text, replyToMessageId, operationId);
 	}
 
 	/** Stores an uploaded file in the workspace (same caps as the file tools); used by the attachments route (and Telegram attachments, M2.8). */
@@ -233,7 +208,7 @@ export class IrisChannel extends DurableObject<Env> {
 		fileTools: fileTools(this.#workspace),
 		approval: {
 			request: (request) => this.#requestApproval(request),
-			close: async (taskId) => this.#closeApproval(String(taskId)),
+			close: async (taskId) => this.#approvals.close(String(taskId)),
 		},
 		limitedModel: this.#models.selectedProvider === "workers-ai",
 		secrets: {
@@ -309,6 +284,10 @@ export class IrisChannel extends DurableObject<Env> {
 	});
 	readonly lifecycle = Lifecycle.install(this).use(this.harness);
 
+	readonly #approvals = new ApprovalStore(this.ctx.storage.sql, (taskId, key, approved) =>
+		this.harness.signal(taskId, CommandApproval, key, { approved }),
+	);
+
 	/** Wipes every table in this object - pi's own, iris_memory, the workspace files. Called by IrisWorkspace.deleteSession(); idempotent, since wiping an already-empty object is a no-op. */
 	deleteConversation(): void {
 		this.ctx.storage.deleteAll();
@@ -318,54 +297,17 @@ export class IrisChannel extends DurableObject<Env> {
 		if (this.ctx.storage.kv.get<string>("transport") !== "telegram") {
 			throw new Error("Command approval is available only in Telegram conversations.");
 		}
-		const name = this.ctx.id.name;
-		const destination = chatTarget(name);
+		const destination = chatTarget(this.ctx.id.name);
 		const replies = this.#replies();
 		if (!destination || !replies) throw new Error("Telegram is not configured to deliver command approval requests.");
 		const owner = await this.env.IRIS_WORKSPACE.getByName("workspace").getSetting("telegram_owner");
-		const ownerChatId = typeof owner === "object" && owner !== null ? Reflect.get(owner, "chatId") : undefined;
-		if (destination.chatId <= 0 || ownerChatId !== destination.chatId) {
-			throw new Error("Command approvals are available only in the owner's private Telegram chat.");
-		}
-		if (request.command.length > 3000) throw new Error("The command is too long to show safely in an approval request.");
 		await this.#loadSecrets();
-		const command = redactKnownSecrets(request.command);
-		const redactionNote = command === request.command ? "" : "\n[Stored secret values are redacted.]";
-
-		this.ctx.storage.sql.exec("DELETE FROM iris_command_approvals WHERE expires_at <= ?", Date.now());
-		const existing = this.ctx.storage.sql
-			.exec<{ task_id: string }>("SELECT task_id FROM iris_command_approvals WHERE task_id != ? LIMIT 1", String(request.taskId))
-			.toArray();
-		if (existing.length) throw new Error("Another command is already waiting for approval in this conversation.");
-
-		this.ctx.storage.sql.exec(
-			"INSERT OR IGNORE INTO iris_command_approvals (task_id, signal_key, expires_at) VALUES (?, ?, ?)",
-			String(request.taskId),
-			request.key,
-			request.expiresAt,
-		);
-		const row = this.ctx.storage.sql
-			.exec<{ notified: number }>("SELECT notified FROM iris_command_approvals WHERE task_id = ?", String(request.taskId))
-			.toArray()[0];
-		if (row?.notified) return;
-
-		try {
-			const messageId = await replies.approval(
-				`Iris needs approval to run this command:\n${command}${redactionNote}\nReason: ${request.reason}\nReply yes to approve or no to deny. This request expires in 24 hours.`,
-			);
-			this.ctx.storage.sql.exec(
-				"UPDATE iris_command_approvals SET notified = 1, approval_message_id = ? WHERE task_id = ?",
-				messageId,
-				String(request.taskId),
-			);
-		} catch {
-			this.#closeApproval(String(request.taskId));
-			throw new Error("Could not deliver the command approval request to Telegram.");
-		}
-	}
-
-	#closeApproval(taskId: string): void {
-		this.ctx.storage.sql.exec("DELETE FROM iris_command_approvals WHERE task_id = ?", taskId);
+		await this.#approvals.request(request, {
+			chatId: destination.chatId,
+			ownerChatId: typeof owner === "object" && owner !== null ? Reflect.get(owner, "chatId") : undefined,
+			redact: redactKnownSecrets,
+			send: (text) => replies.approval(text),
+		});
 	}
 
 	/** Durably submits a prompt; `operationId` (the caller's X-Iris-Request-Id) makes a retry a no-op. */

@@ -41,6 +41,7 @@ export function commandApprovalHook(backend: ApprovalBackend) {
 			if (decision.action === "allow") return undefined;
 			if (decision.action === "deny") return { block: `Command denied by policy: ${decision.reason}` };
 
+			// Each tool call is its own task, so this key (and the memos below) belong to this one call.
 			const key = String(api.taskId);
 			const state = await api.readSignal(CommandApproval, key, context);
 			if (state?.kind === "expired") {
@@ -55,7 +56,12 @@ export function commandApprovalHook(backend: ApprovalBackend) {
 			const until = await api.memo("iris.command-approval.until", api.now() + APPROVAL_TIMEOUT_MS, context);
 			const requested = await api.memo<boolean>("iris.command-approval.requested", context);
 			if (requested === undefined) {
-				await backend.request({ taskId: api.taskId, key, command, reason: decision.reason ?? "confirmation required", expiresAt: until });
+				try {
+					await backend.request({ taskId: api.taskId, key, command, reason: decision.reason ?? "confirmation required", expiresAt: until });
+				} catch (error) {
+					// Block with the reason so the agent can tell the user, instead of a throw it may retry.
+					return { block: `Could not ask for approval: ${error instanceof Error ? error.message : "unknown error"}` };
+				}
 				await api.memo("iris.command-approval.requested", true, context);
 			}
 			return { sleep: { signals: [CommandApproval.key(key)], until } };
