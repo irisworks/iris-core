@@ -12,6 +12,8 @@ import { stubModels } from "../src/stub-model";
 import { fakeMemory, fakeWorkspace } from "./fake-memory";
 import { Schedules } from "../src/schedules";
 import { nodeSql, nodeWorkspace } from "./node-workspace";
+import { webFetchTool } from "agents/webfetch/pi";
+import { webSearchTool } from "agents/websearch/pi";
 
 // A model that plays these replies in order: tool calls first, then the final answer.
 function scripted(replies: ReturnType<typeof fauxAssistantMessage>[]) {
@@ -261,14 +263,16 @@ describe("iris extension", () => {
 	});
 
 	describe("bash sandbox", () => {
-		it("offers the tool only when a sandbox runner is configured", () => {
-			const names = (bash?: Parameters<typeof irisRegistry>[0]["bash"]) =>
-				irisRegistry({ transportId: () => "api", constitutionOverride: async () => undefined, memory: fakeMemory(), bash })
-					.snapshot()
-					.tools()
-					.map((t) => t.tool.name);
-			expect(names()).not.toContain("bash");
-			expect(names(async () => ({ text: "ok", isError: false }))).toContain("bash");
+		it("offers the tool only when a sandbox runner is configured", async () => {
+			const names = async (bash?: Parameters<typeof irisRegistry>[0]["bash"]) => {
+				const registry = await irisRegistry(
+					{ transportId: () => "api", constitutionOverride: async () => undefined, memory: fakeMemory(), bash },
+					{},
+				);
+				return registry.snapshot().tools().map((t) => t.tool.name);
+			};
+			expect(await names()).not.toContain("bash");
+			expect(await names(async () => ({ text: "ok", isError: false }))).toContain("bash");
 		});
 
 		it("runs allowed commands, rejects denied or approval-required commands, and enforces the command cap", async () => {
@@ -436,18 +440,20 @@ describe("iris extension", () => {
 			return { list: async () => await s.list(), get: (n: string) => s.get(n) };
 		};
 
-		it("offers github and search_web whenever secrets are configured, send_email only with emailFrom, transcribe_audio only with audio", () => {
-			const names = (opts: Partial<Parameters<typeof irisRegistry>[0]>) =>
-				irisRegistry({ transportId: () => "api", constitutionOverride: async () => undefined, memory: fakeMemory(), ...opts })
-					.snapshot()
-					.tools()
-					.map((t) => t.tool.name);
-			expect(names({})).not.toContain("github");
-			expect(names({ secrets: { list: async () => [], get: async () => undefined } })).toEqual(expect.arrayContaining(["github", "search_web"]));
-			expect(names({ secrets: { list: async () => [], get: async () => undefined } })).not.toContain("send_email");
-			expect(names({ secrets: { list: async () => [], get: async () => undefined } })).not.toContain("transcribe_audio");
-			expect(names({ secrets: { list: async () => [], get: async () => undefined }, emailFrom: "Iris <iris@example.com>" })).toContain("send_email");
-			expect(names({ secrets: { list: async () => [], get: async () => undefined }, audio: { read: async () => new Uint8Array() } })).toContain("transcribe_audio");
+		it("offers github and search_web whenever secrets are configured, send_email only with emailFrom, transcribe_audio only with audio", async () => {
+			const names = async (opts: Partial<Parameters<typeof irisRegistry>[0]>) => {
+				const registry = await irisRegistry(
+					{ transportId: () => "api", constitutionOverride: async () => undefined, memory: fakeMemory(), ...opts },
+					{},
+				);
+				return registry.snapshot().tools().map((t) => t.tool.name);
+			};
+			expect(await names({})).not.toContain("github");
+			expect(await names({ secrets: { list: async () => [], get: async () => undefined } })).toEqual(expect.arrayContaining(["github", "search_web"]));
+			expect(await names({ secrets: { list: async () => [], get: async () => undefined } })).not.toContain("send_email");
+			expect(await names({ secrets: { list: async () => [], get: async () => undefined } })).not.toContain("transcribe_audio");
+			expect(await names({ secrets: { list: async () => [], get: async () => undefined }, emailFrom: "Iris <iris@example.com>" })).toContain("send_email");
+			expect(await names({ secrets: { list: async () => [], get: async () => undefined }, audio: { read: async () => new Uint8Array() } })).toContain("transcribe_audio");
 		});
 
 		it("github calls the GitHub API with the stored token", async () => {
@@ -533,6 +539,34 @@ describe("iris extension", () => {
 			} finally {
 				vi.unstubAllGlobals();
 			}
+		});
+	});
+
+	describe("web tools", () => {
+		it("offers web_fetch and web_search once supplied (env.AI needs no stored secret)", async () => {
+			const registry = await irisRegistry(
+				{
+					transportId: () => "api",
+					constitutionOverride: async () => undefined,
+					memory: fakeMemory(),
+					webFetchTool: webFetchTool({ binding: {} as Ai, fetch: async () => new Response("ok") }),
+					webSearchTool: webSearchTool({ source: { search: async () => ({ items: [], metadata: { query: "", requestId: "", latencyMs: 0 } }) } }),
+				},
+				{},
+			);
+			const names = registry.snapshot().tools().map((t) => t.tool.name);
+			expect(names).toContain("web_fetch");
+			expect(names).toContain("web_search");
+		});
+
+		it("does not offer them when absent", async () => {
+			const registry = await irisRegistry(
+				{ transportId: () => "api", constitutionOverride: async () => undefined, memory: fakeMemory() },
+				{},
+			);
+			const names = registry.snapshot().tools().map((t) => t.tool.name);
+			expect(names).not.toContain("web_fetch");
+			expect(names).not.toContain("web_search");
 		});
 	});
 });

@@ -94,6 +94,11 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
 			IRIS_WORKSPACE: { className: "IrisWorkspace", useSQLite: true },
 		},
 		durableObjectsPersist: persistPath,
+		// Never actually invoked here (IRIS_MODEL_PROVIDER: "stub" bypasses real model calls,
+		// and nothing in this suite calls web_fetch/web_search) - just needs to exist, since
+		// AI is a required Env field and the webFetchTool/webSearchTool options eagerly
+		// validate that a binding or source was given.
+		ai: { binding: "AI" },
 		bindings,
 	});
 

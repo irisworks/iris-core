@@ -39,6 +39,12 @@ A user secret (a GitHub token, an email key) is an encrypted row in
   already stored in the conversation's workspace, e.g. a Telegram voice note). `send_email` and
   `transcribe_audio` are only offered once `IRIS_EMAIL_FROM` and a workspace are configured,
   respectively; `github` and `search_web` are offered whenever secrets are.
+- `search_web` is not the only way the agent searches: `web_search` (see
+  [Configuration](iris-lite-configuration)) runs through Cloudflare's Web
+  Search API instead of Perplexity, needs no stored secret, and is always
+  offered. The two are named and described differently so the model picks
+  the right one - `search_web` for a synthesized answer with citations,
+  `web_search` for raw results to read further with `web_fetch`.
 - Every value the Worker injects is registered with core's redaction, and every tool result is
   masked (`[REDACTED-SECRET]`) before it enters the transcript. Redaction is best effort: a value
   the model transforms (base64, split across lines) is not caught, and a value shorter than 8
