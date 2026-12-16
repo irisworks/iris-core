@@ -47,3 +47,21 @@ a long quiet may take a moment longer. The conversation sends its own reply, so 
   lets bots download files up to 20 MB, so a larger file (or one over the workspace limits, or that
   fails to download) gets a short reply in the chat and nothing is sent to the agent. This needs
   `TELEGRAM_BOT_TOKEN`.
+
+## Command approvals
+
+When a bash tool is available, Iris Lite applies the shared command policy before it runs a
+command. Requests to read secret files or cloud metadata are denied. Destructive commands that
+match the confirmation rules pause until the owner responds in Telegram. The bot token must be
+configured so Iris can send the approval prompt. Prompts are sent only in the owner's private
+chat, not in groups:
+
+- Iris sends the command preview and the reason to the conversation. Commands too long to display
+  are refused rather than shown incompletely. Stored secret values are redacted from the preview.
+- Reply directly to the approval prompt with standalone `yes` or `approve` to approve, or `no` or
+  `deny` to deny. Other messages and unthreaded replies do not approve the command.
+- Only one command can wait for approval in a conversation. The request expires after 24 hours;
+  a timeout or denial leaves the command unexecuted.
+
+This pattern-based policy is an accidental-use guard, not a security boundary. Iris Lite does not
+currently provide a bash or sandbox tool, so this gate does not add shell access by itself.

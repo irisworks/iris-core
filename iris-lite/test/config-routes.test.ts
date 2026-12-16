@@ -54,6 +54,63 @@ describe("PUT /config/model", () => {
 		expect(response.status).toBe(400);
 	});
 
+	it("accepts a Foundry model and stores its base URL with settings", async () => {
+		const response = await put({
+			provider: "azure-foundry",
+			model: "deployment",
+			baseUrl: "https://account.cognitiveservices.azure.com/openai/v1",
+			apiKey: "foundry-key",
+		});
+		expect(response.status).toBe(200);
+		expect(workspace.getSetting("model_provider")).toBe("azure-foundry");
+		expect(workspace.getSetting("model")).toBe("deployment");
+		expect(workspace.getSetting("model_base_url")).toBe("https://account.cognitiveservices.azure.com/openai/v1");
+		expect(workspace.getSetting("model-api-key")).toBeUndefined();
+		expect(await workspace.getSecret("model-api-key")).toBe("foundry-key");
+	});
+
+	it("rejects an invalid Foundry base URL without changing settings", async () => {
+		for (const baseUrl of ["http://account.cognitiveservices.azure.com/openai/v1", "https://example.com/v1"]) {
+			const response = await put({ provider: "azure-foundry", baseUrl });
+			expect(response.status).toBe(400);
+			expect(workspace.getSetting("model_base_url")).toBeUndefined();
+		}
+	});
+
+	it("rejects non-string keys and models before changing any stored configuration", async () => {
+		await put({ provider: "anthropic", model: "claude-sonnet-5-5", apiKey: "existing-key" });
+
+		expect((await put({ provider: "openai", apiKey: 123 })).status).toBe(400);
+		expect((await put({ provider: "openai", model: { id: "gpt-5" } })).status).toBe(400);
+
+		expect(workspace.getSetting("model_provider")).toBe("anthropic");
+		expect(workspace.getSetting("model")).toBe("claude-sonnet-5-5");
+		expect(await workspace.getSecret("model-api-key")).toBe("existing-key");
+	});
+
+	it("rejects empty strings, which would shadow the deploy-time values", async () => {
+		for (const body of [{ apiKey: "" }, { model: "  " }, { baseUrl: "" }]) {
+			expect((await put({ provider: "custom", ...body })).status).toBe(400);
+		}
+		expect(workspace.getSetting("model_provider")).toBeUndefined();
+	});
+
+	it("re-checks the stored base URL when the provider changes", async () => {
+		await put({ provider: "custom", baseUrl: "https://models.example.com/v1" });
+
+		const response = await put({ provider: "azure-foundry" });
+
+		expect(response.status).toBe(400);
+		expect(workspace.getSetting("model_provider")).toBe("custom");
+		expect((await put({ provider: "anthropic" })).status).toBe(200);
+	});
+
+	it("accepts HTTPS custom OpenAI-compatible endpoints", async () => {
+		const response = await put({ provider: "custom", baseUrl: "https://models.example.com/v1" });
+		expect(response.status).toBe(200);
+		expect(workspace.getSetting("model_base_url")).toBe("https://models.example.com/v1");
+	});
+
 	it("rejects invalid JSON", async () => {
 		const response = await worker.fetch(
 			new Request("https://example.com/config/model", { method: "PUT", headers: { Authorization: `Bearer ${TOKEN}` }, body: "{not json" }),

@@ -23,3 +23,5 @@ IRIS_MODEL_API_KEY=
 # Amazon Bedrock (IRIS_MODEL_PROVIDER=amazon-bedrock): set IRIS_MODEL to a model id
 # (default us.anthropic.claude-sonnet-4-6) and IRIS_MODEL_REGION to the AWS region
 # the key was created in (default us-east-1), after the first deploy.
+# Direct providers (IRIS_MODEL_PROVIDER=azure-foundry or custom): set IRIS_MODEL_BASE_URL
+# and IRIS_MODEL after the first deploy, with `wrangler secret put` or PUT /config/model.

@@ -1,6 +1,7 @@
 import { createAI } from "agents/models/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import {
 	createModels,
 	createProvider,
@@ -16,12 +17,13 @@ import type { Env } from "./env";
 import { bedrockModels } from "./bedrock-model";
 import { stubModels } from "./stub-model";
 
-/** Which key source is answering a request - for M2.6's later `/setup/status`. */
+/** Which key source is answering a request, for `/setup/status`. */
 export type ModelSource = "env" | "api" | "missing";
 
 /** `IrisWorkspace` settings keys `PUT /config/model` writes to; `IrisChannel` reads them back. */
 export const MODEL_PROVIDER_SETTING = "model_provider";
 export const MODEL_SETTING = "model";
+export const MODEL_BASE_URL_SETTING = "model_base_url";
 /** The `SecretStore` name `PUT /config/model` writes the key to. */
 export const MODEL_API_KEY_SECRET = "model-api-key";
 
@@ -29,6 +31,7 @@ export const MODEL_API_KEY_SECRET = "model-api-key";
 export interface ModelOverride {
 	provider?: string;
 	model?: string;
+	baseUrl?: string;
 	apiKey?: string;
 }
 
@@ -39,13 +42,13 @@ const DEFAULT_MODEL: Record<string, string> = {
 };
 
 /** A provider every request fails against, with a clear reason - never a throw at construction time. */
-function modelKeyMissing(label: string): { models: MutableModels; model: PiModel } {
+function modelError(errorMessage: string): { models: MutableModels; model: PiModel } {
 	const faux = fauxProvider();
 	const answer: FauxResponseFactory = () => {
 		faux.appendResponses([answer]);
 		return fauxAssistantMessage("", {
 			stopReason: "error",
-			errorMessage: `model_key_missing: set IRIS_MODEL_API_KEY, or PUT /config/model, for ${label}`,
+			errorMessage,
 		});
 	};
 	faux.setResponses([answer]);
@@ -53,6 +56,10 @@ function modelKeyMissing(label: string): { models: MutableModels; model: PiModel
 	models.setProvider(faux.provider);
 	const m = faux.getModel();
 	return { models, model: { provider: m.provider, id: m.id } };
+}
+
+function modelKeyMissing(label: string): { models: MutableModels; model: PiModel } {
+	return modelError(`model_key_missing: set IRIS_MODEL_API_KEY, or PUT /config/model, for ${label}`);
 }
 
 // No stored credential to resolve - the key is injected per-call as a header instead (see
@@ -91,9 +98,54 @@ function openaiAuthHeaders(apiKey: string): Record<string, string> {
 	return { Authorization: `Bearer ${apiKey}` };
 }
 
+export function isDirectBaseUrl(provider: string, value: string): boolean {
+	try {
+		const url = new URL(value);
+		if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return false;
+		if (provider === "azure-foundry") return url.hostname.endsWith(".cognitiveservices.azure.com");
+		return provider === "custom";
+	} catch {
+		return false;
+	}
+}
+
+function directProvider(provider: "azure-foundry" | "custom", modelId: string, baseUrl: string, apiKey: string): Provider<"openai-completions"> {
+	const model: Model<"openai-completions"> = {
+		id: modelId,
+		name: modelId,
+		api: "openai-completions",
+		provider,
+		baseUrl,
+		input: ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		reasoning: false,
+		contextWindow: 128_000,
+		maxTokens: 16_384,
+		compat: {
+			supportsDeveloperRole: false,
+			supportsReasoningEffort: false,
+			supportsStore: false,
+		},
+	};
+	return createProvider({
+		id: provider,
+		name: provider === "azure-foundry" ? "Azure AI Foundry" : "Custom OpenAI-compatible",
+		baseUrl,
+		auth: {
+			apiKey: {
+				name: "Iris Lite direct model key",
+				resolve: async () => ({ auth: { apiKey } }),
+			},
+		},
+		models: [model],
+		api: openAICompletionsApi(),
+	});
+}
+
 /**
  * Resolves the model IrisChannel's harness uses. Four real providers
- * (anthropic default, openai, workers-ai, amazon-bedrock) plus an undocumented "stub" value
+ * (anthropic default, openai, workers-ai, amazon-bedrock), direct OpenAI-compatible providers,
+ * plus an undocumented "stub" value
  * that keeps the scripted model reachable for every existing test - see
  * docs/plans/iris-lite-m1.9-plan.md, "The stub's escape hatch".
  */
@@ -128,13 +180,28 @@ export function liveModels(
 			return { ...modelKeyMissing(`${provider}: ${(error as Error).message} (check IRIS_MODEL_REGION)`), source: "missing", selectedProvider: provider };
 		}
 	}
+	if (provider === "azure-foundry" || provider === "custom") {
+		const baseUrl = override?.baseUrl ?? env.IRIS_MODEL_BASE_URL;
+		if (!baseUrl || !isDirectBaseUrl(provider, baseUrl)) {
+			return { ...modelError(`model_config_missing: a valid HTTPS baseUrl is required for ${provider}`), source: "missing", selectedProvider: provider };
+		}
+		if (!modelId) {
+			return { ...modelError(`model_config_missing: a model id is required for ${provider}`), source: "missing", selectedProvider: provider };
+		}
+		const apiKey = override?.apiKey ?? env.IRIS_MODEL_API_KEY;
+		const source: ModelSource = apiKey ? (override?.apiKey !== undefined ? "api" : "env") : "missing";
+		if (!apiKey) return { ...modelKeyMissing(provider), source: "missing", selectedProvider: provider };
+		const models = createModels();
+		models.setProvider(directProvider(provider, modelId, baseUrl, apiKey));
+		return { models, model: { provider, id: modelId }, source, selectedProvider: provider };
+	}
 
 	if (provider !== "anthropic" && provider !== "openai") {
 		return { ...modelKeyMissing(`unknown provider "${provider}"`), source: "missing", selectedProvider: provider };
 	}
 
 	const apiKey = override?.apiKey ?? env.IRIS_MODEL_API_KEY;
-	const source: ModelSource = override?.apiKey ? "api" : env.IRIS_MODEL_API_KEY ? "env" : "missing";
+	const source: ModelSource = apiKey ? (override?.apiKey !== undefined ? "api" : "env") : "missing";
 	if (!apiKey) return { ...modelKeyMissing(provider), source: "missing", selectedProvider: provider };
 
 	const catalog = provider === "anthropic" ? anthropicProvider() : openaiProvider();
