@@ -43,6 +43,7 @@ export class SecretStore {
 	#storage: SqlStorage;
 	#encryptionKey: string;
 	#keyPromise: Promise<CryptoKey> | undefined;
+	#warned = false;
 
 	constructor(storage: SqlStorage, encryptionKey: string) {
 		this.#storage = storage;
@@ -110,6 +111,25 @@ export class SecretStore {
 				decryptable: (await decrypt(key, row.name, row.iv, row.ciphertext)) !== undefined,
 			})),
 		);
+	}
+
+	/**
+	 * Every value that still decrypts, for the output redaction registry. Best effort: with nothing stored, or a missing or
+	 * malformed key (so nothing could have been stored or decrypted), it is empty and the problem is logged once.
+	 */
+	async values(): Promise<string[]> {
+		const rows = this.#storage.exec("SELECT * FROM secrets").toArray() as Row[];
+		if (rows.length === 0) return [];
+		let key: CryptoKey;
+		try {
+			key = await this.#key();
+		} catch (error) {
+			if (!this.#warned) console.error("secrets cannot be loaded for masking, the encryption key is unusable", error);
+			this.#warned = true;
+			return [];
+		}
+		const values = await Promise.all(rows.map((row) => decrypt(key, row.name, row.iv, row.ciphertext)));
+		return values.filter((v): v is string => v !== undefined);
 	}
 
 	#row(name: string): Row | undefined {

@@ -80,7 +80,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      - name: Workerd tests (secrets round-trip; real cross-object RPC and delete)
+      - name: Workerd integration tests (M1.10 - real Durable Objects, sessions API contract, eviction/redeploy)
         working-directory: iris-lite/test/workerd
         run: |
           npm ci --no-audit --no-fund

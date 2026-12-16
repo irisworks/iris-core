@@ -3,11 +3,13 @@ import { readCapped } from "./body";
 import type { Env } from "./env";
 import { errorResponse } from "./errors";
 import { secretMatches } from "./secret-matches";
+import { attachmentOf } from "./telegram-attachments";
+import { claimFromMessage, isClaimStart, TELEGRAM_OWNER_SETTING } from "./telegram-claim";
+
+export { TELEGRAM_OWNER_SETTING };
 
 /** The webhook's secret, as the claim API (M2.6) stores it: an encrypted row in the workspace's secrets. */
 export const TELEGRAM_WEBHOOK_SECRET = "TELEGRAM-WEBHOOK-SECRET";
-/** Who owns the bot, as the claim API (M2.6) stores it in the workspace's settings: `{ userId, chatId, username? }`. */
-export const TELEGRAM_OWNER_SETTING = "telegram_owner";
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const MAX_UPDATE_BYTES = 1_000_000;
@@ -53,17 +55,25 @@ export async function telegramWebhook(request: Request, env: Env, id: string): P
 	const message = update.message;
 	const owner = (await workspace.getSetting(TELEGRAM_OWNER_SETTING)) as { userId?: unknown } | undefined;
 	// Updates we do not answer still get a 200: a non-2xx makes Telegram send the same update again.
-	// (M2.6: a "/start <token>" from an unclaimed chat is handed to the claim logic before this check.)
+	// A "/start <token>" while nobody owns the bot goes to the claim logic first; the claiming message itself is not a turn.
+	if (message && typeof owner?.userId !== "number") await claimFromMessage(env, message);
 	if (!message || typeof owner?.userId !== "number" || message.from?.id !== owner.userId) return ack();
 
 	const name = conversationName(message);
 	const text = (message.text ?? message.caption)?.trim();
-	// shortcut: a photo, voice note or file with no caption is ignored here; M2.8 stores attachments.
-	if (!name || !text) return ack();
+	const attachment = attachmentOf(message);
+	if (!name || isClaimStart(text) || (!text && !attachment)) return ack();
 
 	// Register the chat (a repeat call only freshens it), so it is listed and DELETE /sessions/:id can wipe it.
 	await workspace.createSession({ id: name, transport: "telegram", externalKey: `${message.chat.id}${message.message_thread_id === undefined ? "" : `:${message.message_thread_id}`}` });
 	// Pi stores the update once per `update_id`, so a Telegram retry is a no-op. A throw gives Telegram a 500, which retries.
+	// A file is downloaded by the conversation itself (M2.8), not here; it remembers the update_id so a retry does not store it twice.
+	if (attachment) {
+		const input = { attachment, caption: text ?? "", replyTo: message.reply_to_message };
+		await env.IRIS_CHANNEL.getByName(name).receiveTelegramFile(input, String(update.update_id));
+		return ack();
+	}
+	if (!text) return ack();
 	await env.IRIS_CHANNEL.getByName(name).receiveTelegram(withReplyContext(text, message.reply_to_message), String(update.update_id));
 	return ack();
 }

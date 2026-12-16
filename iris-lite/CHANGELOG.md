@@ -6,6 +6,19 @@
 
 - A persistent Browser Run tool for Iris Lite conversations, backed by the
   `BROWSER` and `LOADER` Worker bindings.
+- Stored secrets are masked in the conversation routes (`/message`, `/operations/:id`, `/history`, `/stream`):
+  a value the model repeats, or a tool prints, comes back as `[REDACTED-SECRET]`. The masking list is reloaded
+  from the encrypted secrets when a conversation wakes, and before a Telegram reply.
+- Telegram claim and setup status (M2.6): `POST /telegram/claim` registers the Worker's own
+  webhook with Telegram (idempotent, secret kept in the encrypted secrets) and returns a
+  single-use `https://t.me/<bot>?start=<token>` link, valid 10 minutes. The first private
+  chat to send `/start <token>` becomes the owner and gets a confirmation; everyone else
+  gets nothing. `DELETE /telegram/claim` unclaims. `GET /setup/status` lists the version,
+  model key, Telegram and secrets state.
+- Telegram replies (M2.7): the conversation sends its answer itself, as HTML in order-preserving chunks of
+  at most 4096 characters, with a typing indicator; the bot token and secrets the agent used are masked. Send errors 429/5xx retry with backoff.
+  Delivery is at-least-once (the last delivered answer is recorded). `/reset`, `/stop` and `/compact` are handled
+  before the model, and a message during a run steers it.
 - `iris-lite/` skeleton: the `@irisworks/iris-lite` package, an empty Worker, the
   thin template end users deploy from, and the `iris-lite` CI job (M1.1).
 - Bearer auth on every route except `GET /health` and `POST /telegram/webhook`
@@ -62,6 +75,43 @@
   memory, files - then removes the registry row; a crash mid-delete leaves
   the row `deleting`, finished automatically the next time sessions are
   listed).
+- Real models (M1.9): `IrisChannel` now runs on `anthropic` (default),
+  `openai` or `workers-ai` (`IRIS_MODEL_PROVIDER`), routed through AI Gateway
+  via the `AI` binding - confirmed against the test account to genuinely
+  forward a Worker-supplied key, and to answer a missing-key request with an
+  explicit error rather than a silent Unified Billing charge. No key for
+  `anthropic`/`openai` fails the turn with a clear `model_key_missing` error,
+  never a quiet fallback. `PUT /config/model` (`{ provider, apiKey?, model? }`)
+  changes it without a redeploy: `provider`/`model` go in the plain `settings`
+  table, the key goes through the encrypted `secrets` table (M1.6) as
+  `model-api-key` - never the plain table - and the response reports which
+  key source is active (`env`, `api` or `missing`). Workers AI defaults to a
+  tool-calling-capable model, confirmed against the account
+  (`@cf/openai/gpt-oss-120b`); a conversation running on it is told, in its
+  own system prompt, to mention plainly once that it is the limited,
+  no-key-needed option.
+- `POST /sessions/:id/message` (M1.8): sends a message to the conversation.
+  `X-Iris-Request-Id` is Pi's own idempotency key, so a retried request never
+  runs the turn twice. Sync (default) waits for the answer and answers `504`
+  on timeout - the run itself keeps going in the background either way.
+  `{ wait: false }` answers `202` with the operation id immediately instead;
+  `GET /sessions/:id/operations/:opId` reads its result once it settles. A
+  turn's end always touches the session's registry row (`last_active_at`),
+  and traces to Langfuse too when configured.
+- `GET /sessions/:id/stream` (M1.8): server-sent events of the conversation's
+  live view - `thinking`, `status`, `tool`, `final` and `file` kinds, with a
+  `:ping` every 15 seconds. No replay: a reconnect starts from the current
+  view, same as core's own stream route.
+- `GET /sessions/:id/history` (M1.8): the transcript since the newest reset,
+  mapped to core's `log.jsonl` shape. `POST /sessions/:id/stop` aborts the
+  in-flight run; `POST /sessions/:id/reset` starts a fresh context (old
+  entries stay stored behind the reset marker; nothing after it leaks into
+  what the model sees - checked against a real Durable Object, not just
+  trusted from Pi's docs). `POST /sessions/:id/inject-turn` appends a note
+  visible in history, like core's `[team]: ...` convention - unlike core,
+  this one submits as a real (fast) turn, so the model does see it; `PiHarness`
+  has no "append, don't run" primitive on its own surface, a gap flagged for
+  a possible follow-up.
 - Schedules (M2.10): a `schedules` table in the workspace object and its one
   alarm. Events are core's three types: `immediate`, `one-shot` (an ISO 8601 time with an
   offset) and `periodic` (a cron and an IANA timezone, with `croner`, which follows clock
@@ -83,7 +133,27 @@
   `update_id` is the operation id, so a Telegram retry is stored once. The route answers 200 at once;
   anyone but the owner, other update types and messages with no text or caption are ignored with a
   200, silently. The chat is registered as a session, so it is listed and can be deleted. Replies,
-  claiming, and files and photos come in later changes.
+  claiming, and files and photos follow in M2.7, M2.6 and M2.8.
+- Secrets API (M2.9), bearer token: `GET /secrets` (metadata only), `GET /secrets/:name` (metadata,
+  plus `value` only when the row is `agentReadable` and not `proxyOnly`), `PUT /secrets/:name`
+  (`{ value, proxyOnly?, agentReadable? }`; `proxyOnly` implies not `agentReadable`) and
+  `DELETE /secrets/:name`. The agent gets a `secrets` tool (names and flags, never values) and a
+  `service_fetch` tool that calls a bundled service (`github`, `resend`, ...) with its stored
+  credential injected, only at that service's own upstream. Injected values are registered with
+  core's `redactKnownSecrets` and masked in every tool result as `[REDACTED-SECRET]`.
+- Telegram attachments (M2.8): a document, photo (largest size), voice note, audio or video from
+  the owner is downloaded by the conversation's own object (`getFile`, then the file URL) and stored
+  under `/workspace/attachments` with the same names and caps as uploads. The agent is told the
+  file's name, type, size and path, plus the caption. A file over Telegram's 20 MB bot limit, over
+  a workspace cap, or that fails to download gets a short reply in the chat instead.
+- Installer script (M3.1): `scripts/install.mjs`, run with `node` - signs in with a pasted
+  Cloudflare API token, asks for the Telegram bot token and a model provider/key/id, generates
+  `IRIS_API_TOKEN`/`IRIS_ENCRYPTION_KEY` once (never again on a re-run - `wrangler secret list`
+  detects an existing one and keeps it), creates the AI Gateway (`GET` first, so a re-run never
+  attempts a `create` against one that already exists), sets the Worker's secrets with
+  `wrangler secret bulk` and deploys, then claims the Telegram bot and prints a scannable `t.me`
+  link as a terminal QR code. `--dry-run` reports what it would do without doing it. Safe to run
+  again - that is also the upgrade path.
 
 ### Changed
 

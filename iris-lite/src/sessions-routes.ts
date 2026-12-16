@@ -86,7 +86,7 @@ async function deleteSession(env: Env, id: string, sessionId: string): Promise<R
 	return Response.json({ ok: true });
 }
 
-async function readJsonBody(request: Request): Promise<unknown> {
+export async function readJsonBody(request: Request): Promise<unknown> {
 	const text = await request.text();
 	return text ? JSON.parse(text) : {};
 }
