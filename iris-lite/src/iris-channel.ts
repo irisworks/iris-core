@@ -8,6 +8,7 @@ import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/pi";
 import { webFetchTool } from "agents/webfetch/pi";
 import { webSearchTool } from "agents/websearch/pi";
+import { mcpBridge } from "./mcp-bridge";
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import { CommandApproval, type ApprovalRequest } from "./approval";
@@ -272,7 +273,7 @@ export class IrisChannel extends DurableObject<Env> {
 			close: async (taskId) => this.#approvals.close(String(taskId)),
 		},
 		limitedModel: this.#models.selectedProvider === "workers-ai",
-		skillsIndex: availableSkills(this.env).map((skill) => ({ name: skill.name, description: skill.description })),
+		// Recomputed with that wake's ready MCP servers in #irisWithMcp(), which is what irisRegistry actually gets.
 		secrets: {
 			list: () => this.env.IRIS_WORKSPACE.getByName("workspace").listSecrets(),
 			get: (name) => this.env.IRIS_WORKSPACE.getByName("workspace").getSecret(name),
@@ -339,11 +340,21 @@ export class IrisChannel extends DurableObject<Env> {
 		},
 	};
 
+	// Connects every configured MCP server fresh for this wake (never baked into the deploy), and folds the result
+	// into #iris: its tools, and the ready server names for requires: mcp:<server> skills. A server that cannot be
+	// reached is skipped with a warning by mcpBridge itself; this never throws.
+	async #irisWithMcp(): Promise<IrisExtensionOptions> {
+		const workspace = this.env.IRIS_WORKSPACE.getByName("workspace");
+		const servers = await workspace.listMcpServers();
+		const { tools: mcpTools, ready } = await mcpBridge(servers, { get: (name) => workspace.getSecret(name) });
+		return { ...this.#iris, mcpTools, skillsIndex: availableSkills(this.env, ready).map((skill) => ({ name: skill.name, description: skill.description })) };
+	}
+
 	readonly harness = new PiHarness({
 		harness: async ({ storage, context, instrument }) =>
 			Harness.open(
 				storage,
-				instrument({ models: this.#models.models, registry: await irisRegistry(this.#iris, this.env) }),
+				instrument({ models: this.#models.models, registry: await irisRegistry(await this.#irisWithMcp(), this.env) }),
 				context,
 			),
 		// No maxTurns: no tool-round cap, matching core.

@@ -4,6 +4,7 @@ import type { Env } from "./env";
 import { applyWrite, GLOBAL_MEMORY_SEED, type MemoryWriteMode } from "./memory";
 import { deleteSession as runDeleteSession, finishStaleDeletes, type SessionDeleter } from "./session-delete";
 import { SessionRegistry, type SessionRow, type SessionStatus, type SessionTransport } from "./session-registry";
+import { McpServerStore, type McpServerRow } from "./mcp-store";
 import { SecretStore, type SetSecretOptions } from "./secret-store";
 import { TelegramClaim, type TelegramOwner } from "./telegram-claim";
 import { Schedules, type ScheduleRow } from "./schedules";
@@ -51,6 +52,7 @@ export class IrisWorkspace extends DurableObject<Env> {
 		},
 	};
 	readonly #secrets: SecretStore;
+	readonly #mcpServers: McpServerStore;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -65,6 +67,7 @@ export class IrisWorkspace extends DurableObject<Env> {
 		ctx.storage.sql.exec("INSERT OR IGNORE INTO memory VALUES ('global', '', ?, ?)", GLOBAL_MEMORY_SEED, Date.now());
 		this.#sessions = new SessionRegistry(ctx.storage.sql);
 		this.#secrets = new SecretStore(ctx.storage.sql, env.IRIS_ENCRYPTION_KEY);
+		this.#mcpServers = new McpServerStore(ctx.storage.sql);
 	}
 
 	fetch(request: Request): Response {
@@ -161,6 +164,26 @@ export class IrisWorkspace extends DurableObject<Env> {
 
 	listSecrets() {
 		return this.#secrets.list();
+	}
+
+	getMcpServer(name: string): McpServerRow | undefined {
+		return this.#mcpServers.get(name);
+	}
+
+	listMcpServers(): McpServerRow[] {
+		return this.#mcpServers.list();
+	}
+
+	setMcpServer(name: string, url: string, headers: Record<string, string>): void {
+		this.#mcpServers.set(name, url, headers);
+	}
+
+	/** Also removes its header secrets, so a deleted server leaves nothing orphaned in the secrets table. */
+	deleteMcpServer(name: string): boolean {
+		const row = this.#mcpServers.get(name);
+		if (!row) return false;
+		for (const secretName of Object.values(row.headers)) this.#secrets.delete(secretName);
+		return this.#mcpServers.delete(name);
 	}
 
 	getSetting(key: string): unknown {
