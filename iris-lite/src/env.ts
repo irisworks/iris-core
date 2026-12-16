@@ -14,4 +14,5 @@ export interface Env extends LangfuseEnv {
 	IRIS_MODEL_PROVIDER?: string; // defaults to the bring-your-own-key provider
 	IRIS_MODEL_API_KEY?: string; // not needed for workers-ai
 	IRIS_MODEL?: string; // each provider has a default
+	IRIS_EMAIL_FROM?: string; // From address for send_email; defaults to "Iris <iris@example.com>"
 }

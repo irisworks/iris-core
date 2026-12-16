@@ -16,6 +16,7 @@ export const SERVICES: Record<string, GatewayService> = {
 	slack: { upstream: "https://slack.com/api", secret: "IRIS-SLACK-BOT-TOKEN", headers: { Authorization: "Bearer {value}" } },
 	deepseek: { upstream: "https://api.deepseek.com", secret: "DEEPSEEK-API-KEY", headers: { Authorization: "Bearer {value}" } },
 	mistral: { upstream: "https://api.mistral.ai", secret: "MISTRAL-API-KEY", headers: { Authorization: "Bearer {value}" } },
+	perplexity: { upstream: "https://api.perplexity.ai", secret: "PERPLEXITY-API-KEY", headers: { Authorization: "Bearer {value}" } },
 };
 
 export interface SecretReader {

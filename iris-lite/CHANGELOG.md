@@ -4,6 +4,17 @@
 
 ### Added
 
+- Four TypeScript tools, each needing only the matching `proxyOnly` secret
+  (M3.6): `github` (calls the GitHub REST API with `GITHUB-TOKEN`),
+  `send_email` (sends via Resend with `RESEND-API-KEY`, from the new
+  `IRIS_EMAIL_FROM` Worker variable), `search_web` (Perplexity `sonar-pro`
+  with `PERPLEXITY-API-KEY`, a new bundled service), and `transcribe_audio`
+  (OpenAI Whisper with `OPENAI-API-KEY`, reading a file already stored in
+  the conversation's workspace). These replace the self-hosted `github`,
+  `send-email`, `search-web` and `transcribe-audio` bash skills; each calls
+  the same upstream API the skill did. The credential is injected
+  server-side by `fetchWithService` and never reaches the model, same as
+  `service_fetch`.
 - Deploy button and no-terminal claim (M3.3): `GET /setup`, a small open
   page (no bearer gate on the markup itself - it's static, no secrets) that
   asks for the `IRIS_API_TOKEN` and drives the same `POST /telegram/claim`

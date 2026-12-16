@@ -117,6 +117,12 @@ export function storeAttachment(
 	return exclusive(workspace, () => store(workspace, name, bytes, limits));
 }
 
+/** Reads a file already in the workspace as bytes, for transcribe_audio. `fs.readFile` returns a stream. */
+export async function readAttachment(workspace: Workspace, path: string): Promise<Uint8Array> {
+	const stream = await workspace.fs.readFile(path);
+	return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
 async function store(workspace: Workspace, name: string, bytes: Uint8Array, limits: Limits): Promise<{ path: string } | { error: string }> {
 	const error = capError(usedBytes(workspace), 0, bytes.length, limits);
 	if (error) return { error };

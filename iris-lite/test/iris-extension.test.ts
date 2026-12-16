@@ -39,6 +39,8 @@ async function open(
 		limitedModel,
 		schedules,
 		secrets,
+		emailFrom,
+		audio,
 	}: {
 		memory?: ReturnType<typeof fakeMemory>;
 		script?: ReturnType<typeof fauxAssistantMessage>[];
@@ -46,6 +48,8 @@ async function open(
 		limitedModel?: boolean;
 		schedules?: Parameters<typeof irisRegistry>[0]["schedules"];
 		secrets?: Parameters<typeof irisRegistry>[0]["secrets"];
+		emailFrom?: Parameters<typeof irisRegistry>[0]["emailFrom"];
+		audio?: Parameters<typeof irisRegistry>[0]["audio"];
 	} = {},
 ) {
 	const stub = script ? scripted(script) : stubModels();
@@ -57,6 +61,8 @@ async function open(
 		limitedModel,
 		schedules,
 		secrets,
+		emailFrom,
+		audio,
 	});
 	const harness = await Harness.open(new MemoryStorage(), { models: stub.models, registry }, ctx);
 	const root = await harness.root(ctx, { agent: { model: { provider: stub.model.provider, modelId: stub.model.id } } });
@@ -349,6 +355,113 @@ describe("iris extension", () => {
 			await t.turn("email");
 			expect(await t.toolResults()).toEqual([expect.stringContaining("PUT /secrets/RESEND-API-KEY")]);
 			await t.close();
+		});
+	});
+
+	describe("proxy tools", () => {
+		const storeWith = async (name: string, value: string) => {
+			const s = new SecretStore(fakeSqlStorage(), Buffer.alloc(32, 7).toString("base64"));
+			await s.set(name, value, { proxyOnly: true, agentReadable: false });
+			return { list: async () => await s.list(), get: (n: string) => s.get(n) };
+		};
+
+		it("offers github and search_web whenever secrets are configured, send_email only with emailFrom, transcribe_audio only with audio", () => {
+			const names = (opts: Partial<Parameters<typeof irisRegistry>[0]>) =>
+				irisRegistry({ transportId: () => "api", constitutionOverride: async () => undefined, memory: fakeMemory(), ...opts })
+					.snapshot()
+					.tools()
+					.map((t) => t.tool.name);
+			expect(names({})).not.toContain("github");
+			expect(names({ secrets: { list: async () => [], get: async () => undefined } })).toEqual(expect.arrayContaining(["github", "search_web"]));
+			expect(names({ secrets: { list: async () => [], get: async () => undefined } })).not.toContain("send_email");
+			expect(names({ secrets: { list: async () => [], get: async () => undefined } })).not.toContain("transcribe_audio");
+			expect(names({ secrets: { list: async () => [], get: async () => undefined }, emailFrom: "Iris <iris@example.com>" })).toContain("send_email");
+			expect(names({ secrets: { list: async () => [], get: async () => undefined }, audio: { read: async () => new Uint8Array() } })).toContain("transcribe_audio");
+		});
+
+		it("github calls the GitHub API with the stored token", async () => {
+			const TOKEN = "ghp_token";
+			const upstream = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response(JSON.stringify({ login: "octocat" }), { status: 200 }));
+			vi.stubGlobal("fetch", upstream);
+			try {
+				const t = await open(
+					{ transport: "api" },
+					{ secrets: await storeWith("GITHUB-TOKEN", TOKEN), script: [call("github", { path: "/user" }), fauxAssistantMessage("done")] },
+				);
+				await t.turn("who am I on github?");
+				expect(String(upstream.mock.calls[0][0])).toBe("https://api.github.com/user");
+				expect(new Headers((upstream.mock.calls[0][1] as RequestInit).headers).get("authorization")).toBe(`Bearer ${TOKEN}`);
+				expect((await t.toolResults()).join("\n")).toContain("octocat");
+				await t.close();
+			} finally {
+				vi.unstubAllGlobals();
+			}
+		});
+
+		it("send_email posts to Resend from the configured address, and is absent without emailFrom", async () => {
+			const upstream = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response(JSON.stringify({ id: "email_1" }), { status: 200 }));
+			vi.stubGlobal("fetch", upstream);
+			try {
+				const t = await open(
+					{ transport: "api" },
+					{
+						secrets: await storeWith("RESEND-API-KEY", "re_token"),
+						emailFrom: "Iris <iris@example.com>",
+						script: [call("send_email", { to: "a@b.com", subject: "hi", body: "hello" }), fauxAssistantMessage("sent")],
+					},
+				);
+				await t.turn("email a@b.com");
+				const [, init] = upstream.mock.calls[0];
+				expect(JSON.parse(String((init as RequestInit).body))).toEqual({ from: "Iris <iris@example.com>", to: ["a@b.com"], subject: "hi", text: "hello" });
+				expect((await t.toolResults()).join("\n")).toContain("email_1");
+				await t.close();
+			} finally {
+				vi.unstubAllGlobals();
+			}
+		});
+
+		it("search_web posts to Perplexity and returns the answer with sources", async () => {
+			const upstream = vi.fn(async (_url: unknown, _init?: RequestInit) =>
+				new Response(JSON.stringify({ choices: [{ message: { content: "The sky is blue." } }], citations: ["https://example.com"] }), { status: 200 }),
+			);
+			vi.stubGlobal("fetch", upstream);
+			try {
+				const t = await open(
+					{ transport: "api" },
+					{ secrets: await storeWith("PERPLEXITY-API-KEY", "pplx_token"), script: [call("search_web", { query: "sky color" }), fauxAssistantMessage("ok")] },
+				);
+				await t.turn("why is the sky blue?");
+				expect(String(upstream.mock.calls[0][0])).toBe("https://api.perplexity.ai/chat/completions");
+				const results = (await t.toolResults()).join("\n");
+				expect(results).toContain("The sky is blue.");
+				expect(results).toContain("https://example.com");
+				await t.close();
+			} finally {
+				vi.unstubAllGlobals();
+			}
+		});
+
+		it("transcribe_audio reads the workspace file and posts it to Whisper", async () => {
+			const upstream = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response("a transcript", { status: 200 }));
+			vi.stubGlobal("fetch", upstream);
+			try {
+				const t = await open(
+					{ transport: "api" },
+					{
+						secrets: await storeWith("OPENAI-API-KEY", "sk_token"),
+						audio: { read: async (path) => (path === "/workspace/attachments/voice.ogg" ? new TextEncoder().encode("fake-audio-bytes") : (() => { throw new Error("not found"); })()) },
+						script: [call("transcribe_audio", { path: "/workspace/attachments/voice.ogg" }), fauxAssistantMessage("ok")],
+					},
+				);
+				await t.turn("transcribe my voice note");
+				expect(String(upstream.mock.calls[0][0])).toBe("https://api.openai.com/v1/audio/transcriptions");
+				const [, init] = upstream.mock.calls[0];
+				expect((init as RequestInit).body).toBeInstanceOf(FormData);
+				expect((await t.toolResults()).join("\n")).toContain("a transcript");
+				await t.close();
+			} finally {
+				vi.unstubAllGlobals();
+			}
 		});
 	});
 });

@@ -58,6 +58,11 @@ export const BUNDLED_SERVICES: Record<string, GatewayService> = {
 		secret: "MISTRAL-API-KEY",
 		headers: { Authorization: "Bearer {value}" },
 	},
+	perplexity: {
+		upstream: "https://api.perplexity.ai",
+		secret: "PERPLEXITY-API-KEY",
+		headers: { Authorization: "Bearer {value}" },
+	},
 };
 
 /**
