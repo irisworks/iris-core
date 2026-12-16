@@ -65,7 +65,7 @@ upgrade.
 | `IRIS_WORKSPACE` | The `IrisWorkspace` Durable Object namespace - exactly one, shared. |
 | `AI` | Cloudflare Workers AI / AI Gateway binding, used for every model call. |
 | `BROWSER` | Optional. Browser Rendering binding for the agent's `browser` tool. |
-| `LOADER` | Optional. Worker Loader binding that runs the browser tool's scripts. |
+| `LOADER` | Optional. Worker Loader binding (Workers Paid plan). It runs the browser tool's scripts and the [`run_code`](iris-lite-run-code) tool. |
 
 The `browser` tool needs both `BROWSER` and `LOADER`. Each conversation gets a
 persistent browser backed by Cloudflare Browser Run: tabs and logins carry over

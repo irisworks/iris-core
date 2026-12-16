@@ -31,6 +31,8 @@ to a newer release.
   without seeing.
 - [Shell sandbox](iris-lite-sandbox) - the optional `bash` tool in an isolated
   container.
+- [Run code](iris-lite-run-code) - JavaScript the agent writes, run in a separate
+  locked-down Worker.
 - [Tracing (Langfuse)](iris-lite-langfuse) - one trace per turn, same shape
   as the self-hosted runtime's.
 

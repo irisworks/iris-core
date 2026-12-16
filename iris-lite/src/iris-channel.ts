@@ -28,6 +28,7 @@ import { OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type Opera
 import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
 import { answerText, chatTarget, commandOf, runCommand, TelegramReplies } from "./telegram-reply";
 import { availableSkills } from "./skills";
+import { runCodeBackend, runCodeTool } from "./run-code";
 import { runSandboxCommand, SANDBOX_IDLE_MS, stopSandbox } from "./sandbox";
 
 const WEB_SEARCH_PROVIDERS = new Set(["ceramic", "exa", "linkup"]);
@@ -93,7 +94,10 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	// The conversation's files, in this object's own SQLite, so deleting the object deletes them.
-	readonly #workspace = new Workspace({ storage: this.ctx.storage });
+	readonly #workspace = new Workspace({
+		storage: this.ctx.storage,
+		backends: this.env.LOADER ? [runCodeBackend(this.env.LOADER)] : [],
+	});
 
 	readonly #browser =
 		this.env.BROWSER && this.env.LOADER ? { browser: new Browser({ provider: browserRun(this.env.BROWSER) }), loader: this.env.LOADER } : undefined;
@@ -260,6 +264,7 @@ export class IrisChannel extends DurableObject<Env> {
 		fileTools: fileTools(this.#workspace),
 		bash: this.env.IRIS_SANDBOX_ENABLED === "true" ? (command) => this.#runInSandbox(command) : undefined,
 		browserTool: this.#browser ? browserTool(this.#browser) : undefined,
+		runCodeTool: this.env.LOADER ? runCodeTool(this.#workspace) : undefined,
 		webFetchTool: webFetchTool({ binding: this.env.AI }),
 		webSearchTool: webSearchTool({ binding: this.env.AI, ...webSearchProviderOption(this.env.IRIS_WEB_SEARCH_PROVIDER) }),
 		approval: {
