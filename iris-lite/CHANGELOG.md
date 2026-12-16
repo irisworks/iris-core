@@ -4,6 +4,11 @@
 
 ### Added
 
+- Upgrade notes for an `iris-lite` install (M3.2): `docs/RELEASING.md`
+  ("Upgrading an `iris-lite` install") covers bumping the template's
+  dependency, the `wrangler.jsonc` migration entry a future release's added
+  or renamed Durable Object class needs, and that there is no supported
+  downgrade once Pi has migrated a conversation's storage forward.
 - A manual-only publish workflow for `@irisworks/iris-lite` (M3.2): a pushed
   `lite-vX.Y.Z` tag, or running `Publish @irisworks/iris-lite to npm` by
   hand, never a push to `iris-lite` or a schedule. See `docs/RELEASING.md`
