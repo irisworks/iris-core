@@ -19,7 +19,7 @@ import type { IrisExtensionOptions } from "./iris-extension";
 import { applyWrite, memoryUserId, type MemoryScope } from "./memory";
 import { traceTurn } from "./turn-trace";
 import { irisRegistry } from "./iris-registry";
-import { liveModels, MODEL_API_KEY_SECRET, MODEL_PROVIDER_SETTING, MODEL_SETTING } from "./live-models";
+import { liveModels, MODEL_API_KEY_SECRET, MODEL_BASE_URL_SETTING, MODEL_PROVIDER_SETTING, MODEL_SETTING } from "./live-models";
 import { OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
 import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
 import { answerText, chatTarget, commandOf, runCommand, TelegramReplies } from "./telegram-reply";
@@ -29,43 +29,52 @@ import { answerText, chatTarget, commandOf, runCommand, TelegramReplies } from "
  * agent turn, with pi's own tables on this object's SQLite storage.
  *
  * The model is env-config by default (liveModels(this.env), resolved
- * synchronously - PiHarness needs defaults.model at construction, and a
- * secrets read is unavoidably async). A PUT /config/model override, stored
- * in IrisWorkspace, is applied in the background right after construction:
- * see #applyModelOverride.
+ * synchronously - PiHarness needs defaults.model at construction). A
+ * PUT /config/model override is refreshed and applied before every new turn,
+ * so a cold object's first turn and existing sessions use the latest config.
  */
 export class IrisChannel extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		// The chat memory layer. Lives in this object, so deleting the conversation deletes it.
 		ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS iris_memory (content TEXT NOT NULL, updated_at INTEGER NOT NULL)");
-		this.#applyModelOverride().catch((error) => console.error("model override unreadable, using the env default", error));
 	}
 
 	readonly #models = liveModels(this.env);
 
+	#appliedModel = "";
+
 	/**
-	 * A PUT /config/model override takes effect for a session not yet
-	 * created (root() is a no-op once the root exists - see its own doc
-	 * comment) - so this reliably applies to a conversation's first open,
-	 * but not to one already running when the override is set. Mutating the
-	 * same Models instance already passed to Harness.open also means any
-	 * provider it adds is visible to generation from here on, since Models
-	 * is a live registry, not a frozen snapshot (HarnessOptions.models'
-	 * own doc comment: "a host can replace its model configuration without
-	 * reopening the Harness").
+	 * Refreshes model settings and applies them to this session before a turn starts. A stored setting that cannot
+	 * be applied (an unreadable key after an encryption-key rotation, say) keeps the current model: it must not
+	 * fail every message.
 	 */
 	async #applyModelOverride(): Promise<void> {
+		try {
+			await this.#refreshModel();
+		} catch (error) {
+			console.error("model override failed; keeping the current model", error);
+		}
+	}
+
+	async #refreshModel(): Promise<void> {
 		const workspace = this.env.IRIS_WORKSPACE.getByName("workspace");
-		const [provider, model, apiKey] = await Promise.all([
+		const [provider, model, baseUrl, apiKey] = await Promise.all([
 			workspace.getSetting(MODEL_PROVIDER_SETTING) as Promise<string | undefined>,
 			workspace.getSetting(MODEL_SETTING) as Promise<string | undefined>,
+			workspace.getSetting(MODEL_BASE_URL_SETTING) as Promise<string | undefined>,
 			workspace.getSecret(MODEL_API_KEY_SECRET),
 		]);
-		if (provider === undefined && model === undefined && apiKey === undefined) return;
-		const override = liveModels(this.env, { provider, model, apiKey });
+		if (provider === undefined && model === undefined && baseUrl === undefined && apiKey === undefined) return;
+		const override = liveModels(this.env, { provider, model, baseUrl, apiKey });
 		for (const p of override.models.getProviders()) this.#models.models.setProvider(p);
-		await this.harness.root({ agent: { model: { provider: override.model.provider, modelId: override.model.id } } });
+		const modelRef = { provider: override.model.provider, modelId: override.model.id };
+		const root = await this.harness.root({ agent: { model: modelRef } });
+		const applied = `${modelRef.provider}/${modelRef.modelId}`;
+		if (!root.created && applied !== this.#appliedModel) {
+			await root.session.setModel({ provider: modelRef.provider, id: modelRef.modelId });
+		}
+		this.#appliedModel = applied;
 	}
 
 	// The conversation's files, in this object's own SQLite, so deleting the object deletes them.
@@ -76,6 +85,7 @@ export class IrisChannel extends DurableObject<Env> {
 	 * "keep" lets a user's stop leave the event queued instead of dropping it (nothing can send it again).
 	 */
 	async deliverEvent(text: string, operationId: string): Promise<void> {
+		await this.#applyModelOverride();
 		await this.harness.submit(text, { operationId, onAbort: "keep" });
 	}
 
@@ -105,6 +115,7 @@ export class IrisChannel extends DurableObject<Env> {
 			return;
 		}
 		// A message during a run joins it after the current tool round; otherwise it starts one.
+		await this.#applyModelOverride();
 		await this.harness.submit(text, { operationId, whenBusy: "steer" });
 	}
 
@@ -312,6 +323,7 @@ export class IrisChannel extends DurableObject<Env> {
 
 	/** Durably submits a prompt; `operationId` (the caller's X-Iris-Request-Id) makes a retry a no-op. */
 	async submitMessage(text: string, operationId: string): Promise<{ accepted: boolean }> {
+		await this.#applyModelOverride();
 		const receipt = await this.harness.submit(text, { operationId });
 		return { accepted: receipt.accepted };
 	}
@@ -362,6 +374,7 @@ export class IrisChannel extends DurableObject<Env> {
 	 * `[team]: ...` convention, but unlike core, the model does see it.
 	 */
 	async injectTurn(text: string, operationId: string): Promise<{ accepted: boolean }> {
+		await this.#applyModelOverride();
 		const receipt = await this.harness.submit(text, { operationId, entry: { kind: "iris.inject-turn", data: { text } } });
 		return { accepted: receipt.accepted };
 	}

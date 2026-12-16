@@ -4,6 +4,10 @@
 
 ### Added
 
+- Direct model lane for Azure AI Foundry and custom OpenAI-compatible endpoints.
+  The configured `baseUrl` is used directly rather than routed through AI
+  Gateway; API keys continue to live in the encrypted secrets store. Model
+  settings are refreshed before each new turn, including on existing sessions. A stored setting that cannot be applied keeps the current model instead of failing the message, and `PUT /config/model` rejects empty strings and re-checks the stored base URL when the provider changes.
 - Split `docs/iris-lite.md` into standalone pages (M3.4): an overview, an
   install page covering both the script and the Deploy button, a
   configuration reference (every Worker variable and secret), an upgrade

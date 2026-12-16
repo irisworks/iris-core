@@ -19,3 +19,6 @@ IRIS_MODEL_PROVIDER=anthropic
 # express that, so it still asks - leave any placeholder value if you chose
 # workers-ai above).
 IRIS_MODEL_API_KEY=
+
+# Direct providers (IRIS_MODEL_PROVIDER=azure-foundry or custom): set IRIS_MODEL_BASE_URL
+# and IRIS_MODEL after the first deploy, with `wrangler secret put` or PUT /config/model.
