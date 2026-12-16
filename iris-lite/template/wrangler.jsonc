@@ -4,6 +4,8 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2026-12-11",
 	"compatibility_flags": ["nodejs_compat"],
+	"workers_dev": true,
+	"preview_urls": true,
 	"durable_objects": {
 		"bindings": [
 			{ "name": "IRIS_CHANNEL", "class_name": "IrisChannel" },
