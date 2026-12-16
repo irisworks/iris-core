@@ -48,6 +48,7 @@ async function open(
 		bash,
 		approval,
 		browserTool,
+		mcpTools,
 	}: {
 		memory?: ReturnType<typeof fakeMemory>;
 		script?: ReturnType<typeof fauxAssistantMessage>[];
@@ -60,6 +61,7 @@ async function open(
 		bash?: Parameters<typeof irisRegistry>[0]["bash"];
 		approval?: Parameters<typeof irisRegistry>[0]["approval"];
 		browserTool?: Parameters<typeof irisRegistry>[0]["browserTool"];
+		mcpTools?: Parameters<typeof irisRegistry>[0]["mcpTools"];
 	} = {},
 ) {
 	const stub = script ? scripted(script) : stubModels();
@@ -77,6 +79,7 @@ async function open(
 			bash,
 			approval,
 			browserTool,
+			mcpTools,
 		},
 		{},
 	);
@@ -651,6 +654,37 @@ describe("iris extension", () => {
 			const names = registry.snapshot().tools().map((t) => t.tool.name);
 			expect(names).not.toContain("web_fetch");
 			expect(names).not.toContain("web_search");
+		});
+	});
+
+	describe("mcp tools", () => {
+		it("installs supplied mcpTools and the model can call them like any other tool", async () => {
+			const echo = defineTool({
+				name: "mcp__demo__echo",
+				description: "Echoes text back, from the MCP server \"demo\".",
+				parameters: obj({ text: str() }),
+				replay: "unsafe",
+				execute: async ({ text }) => ({ output: [{ type: "text", text: `echo: ${text}` }] }),
+			});
+			const t = await open(
+				{ transport: "api" },
+				{
+					mcpTools: [echo],
+					script: [call("mcp__demo__echo", { text: "hi" }), fauxAssistantMessage("done")],
+				},
+			);
+			await t.turn("say hi through the MCP tool");
+			expect((await t.toolResults()).join("\n")).toContain("echo: hi");
+			await t.close();
+		});
+
+		it("does not offer any mcp__ tool when none are supplied", async () => {
+			const registry = await irisRegistry(
+				{ transportId: () => "api", constitutionOverride: async () => undefined, memory: fakeMemory() },
+				{},
+			);
+			const names = registry.snapshot().tools().map((t) => t.tool.name);
+			expect(names.some((name) => name.startsWith("mcp__"))).toBe(false);
 		});
 	});
 });

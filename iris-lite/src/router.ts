@@ -21,6 +21,7 @@ import {
 } from "./conversation-routes";
 import type { Env } from "./env";
 import { errorResponse, requestId, withRequestId } from "./errors";
+import { MCP_SERVER_ITEM_PATH, mcpServerItem, MCP_SERVERS_PATH, mcpServersCollection } from "./mcp-routes";
 import { SECRET_ITEM_PATH, secretItem, SECRETS_PATH, secretsCollection } from "./secrets-routes";
 import { setupPage } from "./setup-page";
 import { setupStatus, telegramClaim } from "./setup-routes";
@@ -79,6 +80,9 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	if (pathname === SECRETS_PATH) return secretsCollection(request, env, id);
 	const secretName = SECRET_ITEM_PATH.exec(pathname);
 	if (secretName) return secretItem(request, env, id, decodeName(secretName[1]));
+	if (pathname === MCP_SERVERS_PATH) return mcpServersCollection(request, env, id);
+	const mcpServerName = MCP_SERVER_ITEM_PATH.exec(pathname);
+	if (mcpServerName) return mcpServerItem(request, env, id, decodeName(mcpServerName[1]));
 	switch (pathname) {
 		case "/event":
 			return addEvent(request, env, id);

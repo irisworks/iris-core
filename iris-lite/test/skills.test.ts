@@ -15,6 +15,14 @@ describe("detectCapabilities", () => {
 		expect(detectCapabilities({ LOADER: {} as WorkerLoader })).not.toContain("browser");
 		expect(detectCapabilities({ BROWSER: browser, LOADER: {} as WorkerLoader })).toContain("browser");
 	});
+
+	it("adds mcp:<server> only for servers that were actually ready this wake", () => {
+		expect(detectCapabilities({})).not.toContain("mcp:demo");
+		const capabilities = detectCapabilities({}, ["demo", "other"]);
+		expect(capabilities).toContain("mcp:demo");
+		expect(capabilities).toContain("mcp:other");
+		expect(capabilities).not.toContain("mcp:configured-but-unreachable");
+	});
 });
 
 describe("availableSkills", () => {
