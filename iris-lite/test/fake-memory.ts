@@ -1,4 +1,4 @@
-import { applyWrite, type MemoryBackend, type MemoryScope } from "../src/memory";
+import { applyWrite, type MemoryBackend, type MemoryScope } from "../src/agent/memory";
 
 /** What two conversations in one workspace share. */
 export function fakeWorkspace() {

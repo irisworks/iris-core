@@ -1,8 +1,8 @@
 import { DEFAULT_MAX_UPLOAD_BYTES } from "@irisworks/iris-runtime/api-helpers";
 import { parseEvent } from "@irisworks/iris-runtime/event-format";
-import { authorize } from "./auth";
-import { readCapped } from "./body";
-import { CONFIG_MODEL_PATH, configModel } from "./config-routes";
+import { authorize } from "./http/auth";
+import { readCapped } from "./http/body";
+import { CONFIG_MODEL_PATH, configModel } from "./http/config-routes";
 import {
 	getHistory,
 	getOperation,
@@ -18,15 +18,15 @@ import {
 	stopSession,
 	STREAM_PATH,
 	streamSession,
-} from "./conversation-routes";
+} from "./http/conversation-routes";
 import type { Env } from "./env";
-import { errorResponse, requestId, withRequestId } from "./errors";
-import { MCP_SERVER_ITEM_PATH, mcpServerItem, MCP_SERVERS_PATH, mcpServersCollection } from "./mcp-routes";
-import { SECRET_ITEM_PATH, secretItem, SECRETS_PATH, secretsCollection } from "./secrets-routes";
-import { setupPage } from "./setup-page";
-import { setupStatus, telegramClaim } from "./setup-routes";
-import { telegramWebhook } from "./telegram";
-import { sessionItem, SESSION_ID_PATH, sessionsCollection, SESSIONS_PATH } from "./sessions-routes";
+import { errorResponse, requestId, withRequestId } from "./http/errors";
+import { MCP_SERVER_ITEM_PATH, mcpServerItem, MCP_SERVERS_PATH, mcpServersCollection } from "./mcp/mcp-routes";
+import { SECRET_ITEM_PATH, secretItem, SECRETS_PATH, secretsCollection } from "./secrets/secrets-routes";
+import { setupPage } from "./http/setup-page";
+import { setupStatus, telegramClaim } from "./http/setup-routes";
+import { telegramWebhook } from "./transports/telegram/telegram";
+import { sessionItem, SESSION_ID_PATH, sessionsCollection, SESSIONS_PATH } from "./sessions/sessions-routes";
 
 // Kept separate from index.ts so it can be tested in plain Node/vitest,
 // without pulling in the Durable Object classes (and "cloudflare:workers",

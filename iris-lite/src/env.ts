@@ -1,6 +1,6 @@
-import type { IrisChannel } from "./iris-channel";
-import type { LangfuseEnv } from "./langfuse";
-import type { IrisWorkspace } from "./iris-workspace";
+import type { IrisChannel } from "./agent/iris-channel";
+import type { LangfuseEnv } from "./observability/langfuse";
+import type { IrisWorkspace } from "./agent/iris-workspace";
 import type { BrowserBinding } from "agents/browser";
 
 // Every binding and variable the Worker will ever need. Later tickets read

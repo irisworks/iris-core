@@ -2,7 +2,7 @@
 // a real Worker Loader, so a test can run scripts the way the agent's tool does.
 import { Workspace } from "@cloudflare/computer";
 import { DurableObject } from "cloudflare:workers";
-import { runCode, runCodeBackend } from "../../src/run-code";
+import { runCode, runCodeBackend } from "../../src/tools/run-code";
 
 interface Env {
 	LOADER: WorkerLoader;

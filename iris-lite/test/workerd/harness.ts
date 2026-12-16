@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
 import { Miniflare } from "miniflare";
-import type { HistoryEntryWire } from "../../src/messages";
+import type { HistoryEntryWire } from "../../src/agent/messages";
 
 const irisLiteRoot = fileURLToPath(new URL("../../", import.meta.url));
 const TOKEN = "test-token";

@@ -1,4 +1,4 @@
-import { bedrockModels } from "../../src/bedrock-model";
+import { bedrockModels } from "../../src/models/bedrock-model";
 
 export default {
 	async fetch(): Promise<Response> {
