@@ -280,6 +280,9 @@ describe("iris-lite router", () => {
 				body: JSON.stringify(body),
 			}), uploadEnv);
 			expect((await postUpload({ filename: "x", contentBase64: "!" })).status).toBe(400);
+			expect((await postUpload({ filename: "x", contentBase64: "ab!d" })).status).toBe(400);
+			expect((await postUpload({ filename: "x", contentBase64: btoa("x"), sessionId: "../x" })).status).toBe(400);
+			expect((await postUpload({ filename: "x", contentBase64: "A".repeat(17 * 1024 * 1024) })).status).toBe(413);
 			expect((await postUpload({ filename: "x", contentBase64: btoa("x"), agentName: "agent-1" })).status).toBe(400);
 
 			const actionEnv = {

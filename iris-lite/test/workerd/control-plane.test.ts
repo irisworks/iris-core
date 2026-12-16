@@ -34,5 +34,21 @@ describe("control-plane session routes, in real Durable Objects", () => {
 		});
 		expect(uploaded.status).toBe(200);
 		expect(await uploaded.json()).toEqual({ local: "attachments/control-plane.txt", original: "control-plane.txt" });
+
+		// With a sessionId the file lands in that conversation's own workspace, where its agent reads it.
+		const owned = await harness.callRoute("/sessions/upload", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ filename: "mine.txt", contentBase64: btoa("mine"), sessionId: id }),
+		});
+		expect(owned.status).toBe(200);
+		const channel = (await harness.stub("IRIS_CHANNEL", id)) as unknown as { saveAttachment(name: string, bytes: Uint8Array): Promise<{ path?: string; error?: string }> };
+		expect((await channel.saveAttachment("mine.txt", new Uint8Array([1]))).path).not.toBe("/workspace/attachments/mine.txt"); // the first save took that name
+		const missing = await harness.callRoute("/sessions/upload", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ filename: "x.txt", contentBase64: btoa("x"), sessionId: "no-such-session" }),
+		});
+		expect(missing.status).toBe(404);
 	});
 });

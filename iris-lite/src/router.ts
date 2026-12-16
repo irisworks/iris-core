@@ -22,6 +22,7 @@ import {
 import type { Env } from "./env";
 import { errorResponse, requestId, withRequestId } from "./errors";
 import { SECRET_ITEM_PATH, secretItem, SECRETS_PATH, secretsCollection } from "./secrets-routes";
+import { setupPage } from "./setup-page";
 import { setupStatus, telegramClaim } from "./setup-routes";
 import { telegramWebhook } from "./telegram";
 import { sessionItem, SESSION_ID_PATH, sessionsCollection, SESSIONS_PATH } from "./sessions-routes";
@@ -87,6 +88,8 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 			return telegramClaim(request, env, id);
 		case "/setup/status":
 			return setupStatus(request, env, id);
+		case "/setup":
+			return setupPage();
 		case "/health":
 			return Response.json({ ok: true, configured: Boolean(env.IRIS_API_TOKEN) });
 		default:
@@ -110,12 +113,16 @@ async function uploadAttachment(request: Request, env: Env, id: string, sessionI
 	return Response.json({ path: result.path }, { status: 201 });
 }
 
+// The JSON body holds the file as base64 (4/3 the size) and is parsed in memory next to its decoded copy, so this
+// is kept well under the Worker's memory limit. A larger file uses the raw `POST /sessions/:id/attachments` route.
+const MAX_BASE64_UPLOAD_BODY_BYTES = 16 * 1024 * 1024;
+
 async function uploadWorkspaceAttachment(request: Request, env: Env, id: string): Promise<Response> {
 	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST", id);
-	const bytes = await readCapped(request, 36 * 1024 * 1024);
+	const bytes = await readCapped(request, MAX_BASE64_UPLOAD_BODY_BYTES);
 	if (!bytes) return errorResponse(413, "too_large", "upload body is too large", id);
 
-	let body: { filename?: unknown; contentBase64?: unknown; agentName?: unknown };
+	let body: { filename?: unknown; contentBase64?: unknown; agentName?: unknown; sessionId?: unknown };
 	try {
 		body = JSON.parse(new TextDecoder().decode(bytes)) as typeof body;
 	} catch {
@@ -131,13 +138,21 @@ async function uploadWorkspaceAttachment(request: Request, env: Env, id: string)
 		return errorResponse(400, "bad_request", "sub-agent uploads are not supported", id);
 	}
 
+	if (body.sessionId !== undefined && (typeof body.sessionId !== "string" || !/^[\w-]{1,128}$/.test(body.sessionId))) {
+		return errorResponse(400, "bad_request", "invalid sessionId", id);
+	}
+	// Only a conversation's own workspace is read by its agent; without a sessionId the file goes to a shared one.
+	if (body.sessionId !== undefined && !(await env.IRIS_WORKSPACE.getByName("workspace").getSession(body.sessionId))) {
+		return errorResponse(404, "not_found", "session not found", id);
+	}
+
 	let file: Uint8Array;
 	try {
 		file = decodeBase64(body.contentBase64);
 	} catch {
 		return errorResponse(400, "bad_request", "contentBase64 must be valid base64", id);
 	}
-	const result = await env.IRIS_CHANNEL.getByName("control-plane-uploads").saveAttachment(body.filename, file);
+	const result = await env.IRIS_CHANNEL.getByName(body.sessionId ?? "control-plane-uploads").saveAttachment(body.filename, file);
 	if ("error" in result) return errorResponse(413, "too_large", result.error, id);
 	return Response.json({ local: result.path.replace(/^\/workspace\//, ""), original: body.filename });
 }
@@ -168,9 +183,8 @@ function decodeName(sent: string): string {
 }
 
 function decodeBase64(value: string): Uint8Array {
-	if (value.length % 4 !== 0 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
-		throw new Error("invalid base64");
-	}
+	// atob rejects characters outside the alphabet; a regex over a multi-MB string is slow and can fail on its own.
+	if (value.length % 4 !== 0) throw new Error("invalid base64");
 	const binary = atob(value);
 	return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
