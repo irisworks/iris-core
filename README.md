@@ -25,6 +25,18 @@ AI teammate — no cloud account, no Kubernetes, no vendor lock-in required.
 - **Zero cloud dependencies to start** — secrets in `/iris/.env`, sub-agents in Docker; Azure Key Vault and Terraform are opt-in hardening, not requirements
 - **Encrypted secret store by default** — credentials live in an encrypted local store (`IRIS_SECRETS_MODE=store`), or a separate-uid injection proxy (`proxy`), with `env` kept as a legacy opt-out — plus one-time drop links so users never have to paste a secret into chat (see `docs/secrets.md`)
 
+## Iris Lite (serverless)
+
+Prefer no server at all? [`iris-lite/`](iris-lite/) runs the same agent as a
+Cloudflare Worker + Durable Objects - Telegram and a sessions API, BYOK models,
+one deploy per Iris. Two ways in: `node iris-lite/scripts/install.mjs` from a
+terminal, or the button below for a no-terminal setup (it forks
+`iris-lite/template/` into its own repo in your GitHub account and deploys it).
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2Firisworks%2Firis-core%2Ftree%2Fmain%2Firis-lite%2Ftemplate)
+
+See [`docs/iris-lite.md`](docs/iris-lite.md) for the full install walkthrough.
+
 ## Quickstart
 
 One command on any Ubuntu 22.04 machine — no Azure, no KVM:
