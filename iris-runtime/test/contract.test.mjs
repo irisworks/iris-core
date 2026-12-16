@@ -2,6 +2,7 @@
 // The transport and the stop command are stubs: the contract checks the route wiring, not an agent run.
 
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { test, after } from "node:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,9 +24,11 @@ const transport = {
 	createContext: () => ({}),
 	resetSessionContext: () => {},
 };
-const server = startApiServer(19577, workingDir, new Map(), () => [transport], { stop: async () => {} });
+// Port 0: the OS picks a free one, so a busy port cannot fail the test.
+const server = startApiServer(0, workingDir, new Map(), () => [transport], { stop: async () => {} });
 after(() => server.close());
-const base = "http://127.0.0.1:19577";
+await once(server, "listening");
+const base = `http://127.0.0.1:${server.address().port}`;
 
 test("core matches the control-plane contract", async () => {
 	assert.deepEqual(await runContract({ base, token: TOKEN, side: "core" }), []);
@@ -36,4 +39,11 @@ test("a changed route fails the contract", async () => {
 	const moved = (url, init) => fetch(url.replace("/stop", "/halt"), init);
 	const failures = await runContract({ base, token: TOKEN, side: "core", fetchImpl: moved });
 	assert.deepEqual(failures, ["stop: status 404, want 200"]);
+});
+
+test("a listed gap does not hide a different failure", async () => {
+	// Core has no /abort (a listed 404 gap). Answering 500 there is a new difference, not that gap.
+	const broken = (url, init) => (url.endsWith("/abort") ? Promise.resolve(new Response("{}", { status: 500 })) : fetch(url, init));
+	const failures = await runContract({ base, token: TOKEN, side: "core", fetchImpl: broken });
+	assert.deepEqual(failures, ['abort: fails differently from its core gap ("gateway-only route, core lacks it"): status 500, want 200']);
 });
