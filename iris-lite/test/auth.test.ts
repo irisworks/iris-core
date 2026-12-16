@@ -46,6 +46,10 @@ describe("authorize", () => {
 		expect(authorize(request("/telegram/webhook"), env)).toBeNull();
 	});
 
+	it("leaves /setup open - it's static markup with no secrets; the API calls it makes still go through this gate", () => {
+		expect(authorize(request("/setup"), env)).toBeNull();
+	});
+
 	it("uses the request id it is given in the error it returns", () => {
 		const response = authorize(request("/sessions"), env, "given-id");
 		expect(response?.headers.get("X-Iris-Request-Id")).toBe("given-id");

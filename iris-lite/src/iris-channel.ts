@@ -8,6 +8,8 @@ import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/pi";
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
+import { CommandApproval, type ApprovalRequest } from "./approval";
+import { ApprovalStore } from "./approval-store";
 import type { Env } from "./env";
 import { fileTools, storeAttachment } from "./files";
 import { LangfuseClient, langfuseConfig } from "./langfuse";
@@ -19,7 +21,7 @@ import type { IrisExtensionOptions } from "./iris-extension";
 import { applyWrite, memoryUserId, type MemoryScope } from "./memory";
 import { traceTurn } from "./turn-trace";
 import { irisRegistry } from "./iris-registry";
-import { liveModels, MODEL_API_KEY_SECRET, MODEL_PROVIDER_SETTING, MODEL_SETTING } from "./live-models";
+import { liveModels, MODEL_API_KEY_SECRET, MODEL_BASE_URL_SETTING, MODEL_PROVIDER_SETTING, MODEL_SETTING } from "./live-models";
 import { OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
 import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
 import { answerText, chatTarget, commandOf, runCommand, TelegramReplies } from "./telegram-reply";
@@ -29,55 +31,66 @@ import { answerText, chatTarget, commandOf, runCommand, TelegramReplies } from "
  * agent turn, with pi's own tables on this object's SQLite storage.
  *
  * The model is env-config by default (liveModels(this.env), resolved
- * synchronously - PiHarness needs defaults.model at construction, and a
- * secrets read is unavoidably async). A PUT /config/model override, stored
- * in IrisWorkspace, is applied in the background right after construction:
- * see #applyModelOverride.
+ * synchronously - PiHarness needs defaults.model at construction). A
+ * PUT /config/model override is refreshed and applied before every new turn,
+ * so a cold object's first turn and existing sessions use the latest config.
  */
 export class IrisChannel extends DurableObject<Env> {
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		// The chat memory layer. Lives in this object, so deleting the conversation deletes it.
 		ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS iris_memory (content TEXT NOT NULL, updated_at INTEGER NOT NULL)");
-		this.#applyModelOverride().catch((error) => console.error("model override unreadable, using the env default", error));
 	}
 
 	readonly #models = liveModels(this.env);
 
+	#appliedModel = "";
+
 	/**
-	 * A PUT /config/model override takes effect for a session not yet
-	 * created (root() is a no-op once the root exists - see its own doc
-	 * comment) - so this reliably applies to a conversation's first open,
-	 * but not to one already running when the override is set. Mutating the
-	 * same Models instance already passed to Harness.open also means any
-	 * provider it adds is visible to generation from here on, since Models
-	 * is a live registry, not a frozen snapshot (HarnessOptions.models'
-	 * own doc comment: "a host can replace its model configuration without
-	 * reopening the Harness").
+	 * Refreshes model settings and applies them to this session before a turn starts. A stored setting that cannot
+	 * be applied (an unreadable key after an encryption-key rotation, say) keeps the current model: it must not
+	 * fail every message.
 	 */
 	async #applyModelOverride(): Promise<void> {
+		try {
+			await this.#refreshModel();
+		} catch (error) {
+			console.error("model override failed; keeping the current model", error);
+		}
+	}
+
+	async #refreshModel(): Promise<void> {
 		const workspace = this.env.IRIS_WORKSPACE.getByName("workspace");
-		const [provider, model, apiKey] = await Promise.all([
+		const [provider, model, baseUrl, apiKey] = await Promise.all([
 			workspace.getSetting(MODEL_PROVIDER_SETTING) as Promise<string | undefined>,
 			workspace.getSetting(MODEL_SETTING) as Promise<string | undefined>,
+			workspace.getSetting(MODEL_BASE_URL_SETTING) as Promise<string | undefined>,
 			workspace.getSecret(MODEL_API_KEY_SECRET),
 		]);
-		if (provider === undefined && model === undefined && apiKey === undefined) return;
-		const override = liveModels(this.env, { provider, model, apiKey });
+		if (provider === undefined && model === undefined && baseUrl === undefined && apiKey === undefined) return;
+		const override = liveModels(this.env, { provider, model, baseUrl, apiKey });
 		for (const p of override.models.getProviders()) this.#models.models.setProvider(p);
-		await this.harness.root({ agent: { model: { provider: override.model.provider, modelId: override.model.id } } });
+		const modelRef = { provider: override.model.provider, modelId: override.model.id };
+		const root = await this.harness.root({ agent: { model: modelRef } });
+		const applied = `${modelRef.provider}/${modelRef.modelId}`;
+		if (!root.created && applied !== this.#appliedModel) {
+			await root.session.setModel({ provider: modelRef.provider, id: modelRef.modelId });
+		}
+		this.#appliedModel = applied;
 	}
 
 	// The conversation's files, in this object's own SQLite, so deleting the object deletes them.
 	readonly #workspace = new Workspace({ storage: this.ctx.storage });
 
-	readonly #browser = new Browser({ provider: browserRun(this.env.BROWSER) });
+	readonly #browser =
+		this.env.BROWSER && this.env.LOADER ? { browser: new Browser({ provider: browserRun(this.env.BROWSER) }), loader: this.env.LOADER } : undefined;
 
 	/**
 	 * A scheduled event arrives as a message. `operationId` is the same on a retried alarm, so Pi stores it once;
 	 * "keep" lets a user's stop leave the event queued instead of dropping it (nothing can send it again).
 	 */
 	async deliverEvent(text: string, operationId: string): Promise<void> {
+		await this.#applyModelOverride();
 		await this.harness.submit(text, { operationId, onAbort: "keep" });
 	}
 
@@ -107,6 +120,7 @@ export class IrisChannel extends DurableObject<Env> {
 			return;
 		}
 		// A message during a run joins it after the current tool round; otherwise it starts one.
+		await this.#applyModelOverride();
 		await this.harness.submit(text, { operationId, whenBusy: "steer" });
 	}
 
@@ -159,9 +173,22 @@ export class IrisChannel extends DurableObject<Env> {
 		return this.receiveTelegram(withReplyContext(text, input.replyTo), operationId);
 	}
 
+	/** A Telegram owner's yes/no can wake the one command approval held by this conversation. */
+	respondToApproval(text: string, replyToMessageId: number | undefined, operationId: string): Promise<boolean> {
+		return this.#approvals.respond(text, replyToMessageId, operationId);
+	}
+
 	/** Stores an uploaded file in the workspace (same caps as the file tools); used by the attachments route (and Telegram attachments, M2.8). */
 	saveAttachment(name: string, bytes: Uint8Array) {
 		return storeAttachment(this.#workspace, name, bytes);
+	}
+
+	/** Wakes the conversation object without submitting a message. */
+	warm(): void {}
+
+	/** Aborts the conversation's active agent turn. */
+	abort(): Promise<boolean> {
+		return this.harness.abort();
 	}
 
 	// shortcut: nothing writes "userId" yet (the sessions API, M1.8, will); Telegram's owner is fixed.
@@ -203,7 +230,11 @@ export class IrisChannel extends DurableObject<Env> {
 		},
 		schedules: this.ctx.id.name ? this.#schedulesFor(this.ctx.id.name) : undefined,
 		fileTools: fileTools(this.#workspace),
-		browserTool: browserTool({ browser: this.#browser, loader: this.env.LOADER }),
+		browserTool: this.#browser ? browserTool(this.#browser) : undefined,
+		approval: {
+			request: (request) => this.#requestApproval(request),
+			close: async (taskId) => this.#approvals.close(String(taskId)),
+		},
 		limitedModel: this.#models.selectedProvider === "workers-ai",
 		secrets: {
 			list: () => this.env.IRIS_WORKSPACE.getByName("workspace").listSecrets(),
@@ -212,13 +243,16 @@ export class IrisChannel extends DurableObject<Env> {
 		// Always touches the registry so the session list stays fresh; also traces to Langfuse when configured.
 		// Fire-and-forget: a registry hiccup must not stop the turn from answering.
 		onTurn: (messages) => {
-			const touched = this.env.IRIS_WORKSPACE.getByName("workspace")
-				.touchSession(this.ctx.id.name ?? this.ctx.id.toString())
+			const sessionId = this.ctx.id.name;
+			const workspace = this.env.IRIS_WORKSPACE.getByName("workspace");
+			const touched = workspace
+				.touchSession(sessionId ?? this.ctx.id.toString())
+				.then(() => (sessionId ? workspace.publishSessionActivity(sessionId) : undefined))
 				.catch((error) => console.error("touchSession failed", error));
 			this.ctx.waitUntil(touched);
 			if (!this.#langfuse) return;
 			const trace = traceTurn(this.#langfuse, messages, {
-				sessionId: this.ctx.id.name ?? this.ctx.id.toString(),
+				sessionId: sessionId ?? this.ctx.id.toString(),
 				transportId: this.ctx.storage.kv.get<string>("transport") ?? "api",
 				userId: this.#userId(),
 			});
@@ -276,15 +310,39 @@ export class IrisChannel extends DurableObject<Env> {
 		// No maxTurns: no tool-round cap, matching core.
 		defaults: { model: this.#models.model },
 	});
-	readonly lifecycle = Lifecycle.install(this).use(this.#browser).use(this.harness);
+	readonly lifecycle = this.#browser
+		? Lifecycle.install(this).use(this.#browser.browser).use(this.harness)
+		: Lifecycle.install(this).use(this.harness);
+
+	readonly #approvals = new ApprovalStore(this.ctx.storage.sql, (taskId, key, approved) =>
+		this.harness.signal(taskId, CommandApproval, key, { approved }),
+	);
 
 	/** Wipes every table in this object - pi's own, iris_memory, the workspace files. Called by IrisWorkspace.deleteSession(); idempotent, since wiping an already-empty object is a no-op. */
 	deleteConversation(): void {
 		this.ctx.storage.deleteAll();
 	}
 
+	async #requestApproval(request: ApprovalRequest): Promise<void> {
+		if (this.ctx.storage.kv.get<string>("transport") !== "telegram") {
+			throw new Error("Command approval is available only in Telegram conversations.");
+		}
+		const destination = chatTarget(this.ctx.id.name);
+		const replies = this.#replies();
+		if (!destination || !replies) throw new Error("Telegram is not configured to deliver command approval requests.");
+		const owner = await this.env.IRIS_WORKSPACE.getByName("workspace").getSetting("telegram_owner");
+		await this.#loadSecrets();
+		await this.#approvals.request(request, {
+			chatId: destination.chatId,
+			ownerChatId: typeof owner === "object" && owner !== null ? Reflect.get(owner, "chatId") : undefined,
+			redact: redactKnownSecrets,
+			send: (text) => replies.approval(text),
+		});
+	}
+
 	/** Durably submits a prompt; `operationId` (the caller's X-Iris-Request-Id) makes a retry a no-op. */
 	async submitMessage(text: string, operationId: string): Promise<{ accepted: boolean }> {
+		await this.#applyModelOverride();
 		const receipt = await this.harness.submit(text, { operationId });
 		return { accepted: receipt.accepted };
 	}
@@ -335,6 +393,7 @@ export class IrisChannel extends DurableObject<Env> {
 	 * `[team]: ...` convention, but unlike core, the model does see it.
 	 */
 	async injectTurn(text: string, operationId: string): Promise<{ accepted: boolean }> {
+		await this.#applyModelOverride();
 		const receipt = await this.harness.submit(text, { operationId, entry: { kind: "iris.inject-turn", data: { text } } });
 		return { accepted: receipt.accepted };
 	}

@@ -8,8 +8,8 @@ import type { BrowserBinding } from "agents/browser";
 export interface Env extends LangfuseEnv {
 	IRIS_CHANNEL: DurableObjectNamespace<IrisChannel>;
 	IRIS_WORKSPACE: DurableObjectNamespace<IrisWorkspace>;
-	BROWSER: BrowserBinding;
-	LOADER: WorkerLoader;
+	BROWSER?: BrowserBinding; // optional: an install on an older wrangler.jsonc has neither binding, and chat must still work
+	LOADER?: WorkerLoader;
 	AI: Ai;
 	IRIS_API_TOKEN: string;
 	TELEGRAM_BOT_TOKEN?: string; // blank until Telegram is set up
@@ -17,4 +17,6 @@ export interface Env extends LangfuseEnv {
 	IRIS_MODEL_PROVIDER?: string; // defaults to the bring-your-own-key provider
 	IRIS_MODEL_API_KEY?: string; // not needed for workers-ai
 	IRIS_MODEL?: string; // each provider has a default
+	IRIS_MODEL_REGION?: string; // Amazon Bedrock region
+	IRIS_MODEL_BASE_URL?: string; // required by direct providers such as azure-foundry and custom
 }

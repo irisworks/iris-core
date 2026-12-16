@@ -12,10 +12,11 @@ const SECRET = "test-webhook-header";
 const OWNER = { userId: 42, chatId: 42, username: "me" };
 
 /** A fake workspace and conversation objects, recording what the webhook hands over. */
-function setup(options: { owner?: unknown; secret?: string | undefined; failDelivery?: boolean } = {}) {
+function setup(options: { owner?: unknown; secret?: string | undefined; failDelivery?: boolean; approvalResponded?: boolean } = {}) {
 	const delivered: { name: string; text: string; operationId: string }[] = [];
 	const files: { name: string; input: unknown; operationId: string }[] = [];
 	const sessions: unknown[] = [];
+	const approvalResponses: { text: string; replyToMessageId?: number; operationId: string }[] = [];
 	const owner = "owner" in options ? options.owner : OWNER;
 	const secret = "secret" in options ? options.secret : SECRET;
 	const env = {
@@ -29,6 +30,10 @@ function setup(options: { owner?: unknown; secret?: string | undefined; failDeli
 		},
 		IRIS_CHANNEL: {
 			getByName: (name: string) => ({
+				respondToApproval: async (text: string, replyToMessageId: number | undefined, operationId: string) => {
+					approvalResponses.push({ text, replyToMessageId, operationId });
+					return options.approvalResponded ?? false;
+				},
 				receiveTelegramFile: async (input: unknown, operationId: string) => void files.push({ name, input, operationId }),
 				receiveTelegram: async (text: string, operationId: string) => {
 					if (options.failDelivery) throw new Error("object down");
@@ -39,7 +44,7 @@ function setup(options: { owner?: unknown; secret?: string | undefined; failDeli
 	} as unknown as Env;
 	const post = (update: unknown, headers: Record<string, string> = { "X-Telegram-Bot-Api-Secret-Token": SECRET }, body?: string) =>
 		worker.fetch(new Request("https://example.com/telegram/webhook", { method: "POST", body: body ?? JSON.stringify(update), headers }), env);
-	return { env, post, delivered, sessions, files };
+	return { env, post, delivered, sessions, files, approvalResponses };
 }
 
 const message = (extra: object = {}, chat: object = { id: 42, type: "private" }) => ({
@@ -118,6 +123,13 @@ describe("POST /telegram/webhook", () => {
 		const t = setup();
 		await t.post(message({ reply_to_message: { message_id: 1, date: 1, chat: { id: 42, type: "private" }, from: { id: 5, username: "bot" }, text: "earlier" } }));
 		expect(t.delivered[0].text).toBe('[Replying to @bot: "earlier"]\nhello');
+	});
+
+	it("routes approval replies to the conversation instead of submitting them as prompts", async () => {
+		const t = setup({ approvalResponded: true });
+		expect((await t.post(message({ text: "yes", reply_to_message: { message_id: 8 } }))).status).toBe(200);
+		expect(t.approvalResponses).toEqual([{ text: "yes", replyToMessageId: 8, operationId: "1001" }]);
+		expect(t.delivered).toEqual([]);
 	});
 
 	it("hands a file, with or without a caption, to its conversation to download (never the Worker)", async () => {

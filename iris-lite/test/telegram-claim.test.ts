@@ -3,6 +3,7 @@ import type { Env } from "../src/env";
 import worker from "../src/router";
 import { TELEGRAM_CLAIM_SETTING, TELEGRAM_OWNER_SETTING, TelegramClaim } from "../src/telegram-claim";
 import { TELEGRAM_WEBHOOK_SECRET } from "../src/telegram";
+import { MODEL_API_KEY_SECRET, MODEL_BASE_URL_SETTING, MODEL_PROVIDER_SETTING, MODEL_SETTING } from "../src/live-models";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -173,8 +174,12 @@ describe("GET /setup/status", () => {
 			secrets: { undecryptable: 2 },
 		});
 		await t.hook(7, `/start ${await tokenOf(await t.api("/telegram/claim"))}`);
-		t.secrets.set("IRIS_MODEL_API_KEY", "k");
+		t.secrets.set(MODEL_API_KEY_SECRET, "k");
 		expect(await status()).toMatchObject({ model: { keySource: "api" }, telegram: { webhookSet: true, owner: "claimed" } });
 		expect(await setup({ IRIS_MODEL_API_KEY: "k" }).api("/setup/status", "GET").then((r) => r.json())).toMatchObject({ model: { keySource: "env" } });
+		t.settings.set(MODEL_PROVIDER_SETTING, "azure-foundry");
+		t.settings.set(MODEL_SETTING, "deployment");
+		t.settings.set(MODEL_BASE_URL_SETTING, "https://account.cognitiveservices.azure.com/openai/v1");
+		expect(await status()).toMatchObject({ model: { provider: "azure-foundry", keySource: "api" } });
 	});
 });
