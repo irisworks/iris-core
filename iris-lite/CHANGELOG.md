@@ -4,6 +4,11 @@
 
 ### Added
 
+- A manual-only publish workflow for `@irisworks/iris-lite` (M3.2): a pushed
+  `lite-vX.Y.Z` tag, or running `Publish @irisworks/iris-lite to npm` by
+  hand, never a push to `iris-lite` or a schedule. See `docs/RELEASING.md`
+  ("Publishing @irisworks/iris-lite to npm"). The package itself now ships a
+  built `dist/` (not TypeScript source) and is no longer `private`.
 - Stored secrets are masked in the conversation routes (`/message`, `/operations/:id`, `/history`, `/stream`):
   a value the model repeats, or a tool prints, comes back as `[REDACTED-SECRET]`. The masking list is reloaded
   from the encrypted secrets when a conversation wakes, and before a Telegram reply.
