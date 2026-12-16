@@ -9,6 +9,15 @@
   hand, never a push to `iris-lite` or a schedule. See `docs/RELEASING.md`
   ("Publishing @irisworks/iris-lite to npm"). The package itself now ships a
   built `dist/` (not TypeScript source) and is no longer `private`.
+- The template (M3.2): `.dev.vars.example` now lists only the two secrets the
+  Worker cannot run usefully without (`IRIS_API_TOKEN`, `IRIS_ENCRYPTION_KEY`)
+  - a blank "optional" entry there blocks the Cloudflare Deploy-button form,
+    which treats every listed secret as required. The other fields
+    (`TELEGRAM_BOT_TOKEN`, the model fields) are configured after the first
+    deploy instead, same as always. `wrangler.jsonc` now sets `workers_dev`
+    and `preview_urls` explicitly, and `package.json` carries a
+    `cloudflare.bindings` description for each of the two secrets, shown on
+    the Deploy-button form.
 - Stored secrets are masked in the conversation routes (`/message`, `/operations/:id`, `/history`, `/stream`):
   a value the model repeats, or a tool prints, comes back as `[REDACTED-SECRET]`. The masking list is reloaded
   from the encrypted secrets when a conversation wakes, and before a Telegram reply.

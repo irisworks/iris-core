@@ -11,5 +11,15 @@
 	},
 	"devDependencies": {
 		"wrangler": "^4.173.1"
+	},
+	"cloudflare": {
+		"bindings": {
+			"IRIS_API_TOKEN": {
+				"description": "Locks down every route except `GET /health`. Generate with `openssl rand -base64 32`, or anything else long and random."
+			},
+			"IRIS_ENCRYPTION_KEY": {
+				"description": "Encrypts stored secrets. A base64 string of exactly 32 random bytes - generate with `openssl rand -base64 32`."
+			}
+		}
 	}
 }
