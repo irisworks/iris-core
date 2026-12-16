@@ -28,6 +28,8 @@ export interface IrisExtensionOptions {
 	webFetchTool?: ToolRegistration;
 	/** Searches the web through Cloudflare's Web Search API. Absent: no web_search tool. */
 	webSearchTool?: ToolRegistration;
+	/** Bridged tools from connected MCP servers (`mcp__<server>__<tool>`), discovered fresh this wake. */
+	mcpTools?: readonly ToolRegistration[];
 	/** How this conversation asks a person to approve a command. */
 	approval?: ApprovalBackend;
 	/** This conversation's scheduled events. Absent when the conversation has no name to deliver to. */
@@ -103,6 +105,7 @@ export function irisExtension(options: IrisExtensionOptions) {
 			...(options.browserTool ? [options.browserTool] : []),
 			...(options.webFetchTool ? [options.webFetchTool] : []),
 			...(options.webSearchTool ? [options.webSearchTool] : []),
+			...(options.mcpTools ?? []),
 			...(options.fileTools ?? []),
 		].map((tool) => redactTool(tool)),
 		hooks: [

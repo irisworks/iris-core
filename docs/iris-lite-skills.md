@@ -19,7 +19,7 @@ only when every one of its requirements is available on this deploy:
 | `shell` | the opt-in container sandbox is on (`IRIS_SANDBOX_ENABLED=true`) |
 | `browser` | the `BROWSER` binding (Browser Rendering) is configured |
 | `code` | the `LOADER` binding (Worker Loader, currently in beta) is configured |
-| `mcp:<server>` | that MCP server is configured - none are in v1 |
+| `mcp:<server>` | that MCP server (see [MCP](iris-lite-mcp)) is configured and was reachable this wake |
 
 None of these are on by default. To unlock a skill that requires `browser` or
 `code`, add the binding to `wrangler.jsonc`:
