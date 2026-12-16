@@ -49,6 +49,13 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	if (unauthorized) return unauthorized;
 
 	const { pathname } = new URL(request.url);
+	if (pathname === "/sessions/watch") {
+		if (request.method !== "GET") return errorResponse(405, "method_not_allowed", "use GET", id);
+		return env.IRIS_WORKSPACE.getByName("workspace").fetch(new Request("https://workspace/watch"));
+	}
+	if (pathname === "/sessions/upload") return uploadWorkspaceAttachment(request, env, id);
+	const sessionAction = SESSION_ACTION_PATH.exec(pathname);
+	if (sessionAction) return controlPlaneSessionAction(request, env, id, sessionAction[1], sessionAction[2] === "warm" ? "warm" : "abort");
 	const attachments = ATTACHMENTS_PATH.exec(pathname);
 	if (attachments) return uploadAttachment(request, env, id, attachments[1]);
 	const operation = OPERATION_PATH.exec(pathname);
@@ -90,7 +97,8 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 	}
 }
 
-const ATTACHMENTS_PATH = /^\/sessions\/([\w-]{1,64})\/attachments$/;
+const ATTACHMENTS_PATH = /^\/sessions\/([\w-]{1,128})\/attachments$/;
+const SESSION_ACTION_PATH = /^\/sessions\/([\w-]{1,128})\/(warm|abort)$/;
 
 // Raw body plus an X-Filename header. The registry touch is added with the sessions routes (M1.8).
 async function uploadAttachment(request: Request, env: Env, id: string, sessionId: string): Promise<Response> {
@@ -105,6 +113,66 @@ async function uploadAttachment(request: Request, env: Env, id: string, sessionI
 	return Response.json({ path: result.path }, { status: 201 });
 }
 
+// The JSON body holds the file as base64 (4/3 the size) and is parsed in memory next to its decoded copy, so this
+// is kept well under the Worker's memory limit. A larger file uses the raw `POST /sessions/:id/attachments` route.
+const MAX_BASE64_UPLOAD_BODY_BYTES = 16 * 1024 * 1024;
+
+async function uploadWorkspaceAttachment(request: Request, env: Env, id: string): Promise<Response> {
+	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST", id);
+	const bytes = await readCapped(request, MAX_BASE64_UPLOAD_BODY_BYTES);
+	if (!bytes) return errorResponse(413, "too_large", "upload body is too large", id);
+
+	let body: { filename?: unknown; contentBase64?: unknown; agentName?: unknown; sessionId?: unknown };
+	try {
+		body = JSON.parse(new TextDecoder().decode(bytes)) as typeof body;
+	} catch {
+		return errorResponse(400, "bad_request", "invalid JSON body", id);
+	}
+	if (typeof body.filename !== "string" || !body.filename || typeof body.contentBase64 !== "string" || !body.contentBase64) {
+		return errorResponse(400, "bad_request", "filename and contentBase64 are required", id);
+	}
+	if (body.agentName !== undefined && (typeof body.agentName !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(body.agentName))) {
+		return errorResponse(400, "bad_request", "invalid agentName", id);
+	}
+	if (body.agentName !== undefined && body.agentName !== "main") {
+		return errorResponse(400, "bad_request", "sub-agent uploads are not supported", id);
+	}
+
+	if (body.sessionId !== undefined && (typeof body.sessionId !== "string" || !/^[\w-]{1,128}$/.test(body.sessionId))) {
+		return errorResponse(400, "bad_request", "invalid sessionId", id);
+	}
+	// Only a conversation's own workspace is read by its agent; without a sessionId the file goes to a shared one.
+	if (body.sessionId !== undefined && !(await env.IRIS_WORKSPACE.getByName("workspace").getSession(body.sessionId))) {
+		return errorResponse(404, "not_found", "session not found", id);
+	}
+
+	let file: Uint8Array;
+	try {
+		file = decodeBase64(body.contentBase64);
+	} catch {
+		return errorResponse(400, "bad_request", "contentBase64 must be valid base64", id);
+	}
+	const result = await env.IRIS_CHANNEL.getByName(body.sessionId ?? "control-plane-uploads").saveAttachment(body.filename, file);
+	if ("error" in result) return errorResponse(413, "too_large", result.error, id);
+	return Response.json({ local: result.path.replace(/^\/workspace\//, ""), original: body.filename });
+}
+
+async function controlPlaneSessionAction(
+	request: Request,
+	env: Env,
+	id: string,
+	sessionId: string,
+	action: "warm" | "abort",
+): Promise<Response> {
+	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST", id);
+	const workspace = env.IRIS_WORKSPACE.getByName("workspace");
+	if (!(await workspace.getSession(sessionId))) return errorResponse(404, "not_found", "session not found", id);
+	const channel = env.IRIS_CHANNEL.getByName(sessionId);
+	if (action === "warm") await channel.warm();
+	else await channel.abort();
+	return Response.json({ ok: true });
+}
+
 // Header values are plain ASCII, so a client percent-encodes the name (`r%C3%A9sum%C3%A9.pdf`); a name that is not valid encoding is used as sent.
 function decodeName(sent: string): string {
 	try {
@@ -112,6 +180,13 @@ function decodeName(sent: string): string {
 	} catch {
 		return sent;
 	}
+}
+
+function decodeBase64(value: string): Uint8Array {
+	// atob rejects characters outside the alphabet; a regex over a multi-MB string is slow and can fail on its own.
+	if (value.length % 4 !== 0) throw new Error("invalid base64");
+	const binary = atob(value);
+	return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
 const MAX_EVENT_BODY_BYTES = 16_000;

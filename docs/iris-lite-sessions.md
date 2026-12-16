@@ -46,6 +46,18 @@ look up and update them without reading each conversation's own object.
 - `POST /sessions/:id/attachments` (raw body, `X-Filename` header) stores an
   upload under `/workspace/attachments` and returns its path. See
   [Files](iris-lite-files) for the size caps and naming rules.
+- `POST /sessions/:id/warm` wakes an existing conversation without sending a
+  message. `POST /sessions/:id/abort` asks its agent turn to stop.
+- `GET /sessions/watch` is an authenticated server-sent event stream. It sends
+  an `activity` event with a `sessionId` whenever a conversation turn completes,
+  plus keepalives while the connection stays open.
+- `POST /sessions/upload` accepts JSON with `filename` and `contentBase64`
+  (up to 16 MB of body, about 12 MB of file; use the raw attachments route
+  above for larger files) and returns `{ local, original }`. Add `sessionId` to
+  store the file in that conversation's workspace, where its agent can read it.
+  Without one, the file goes to a shared upload workspace that no conversation
+  reads. Only `agentName: "main"` is supported, because Lite has no sub-agent
+  workspaces.
 
 Every response carries an `X-Iris-Request-Id` header (the one you send, if it
 is up to 64 letters, digits, `_` or `-`, or a generated one). An unexpected
