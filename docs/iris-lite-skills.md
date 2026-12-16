@@ -16,13 +16,13 @@ only when every one of its requirements is available on this deploy:
 
 | Requirement | Available when |
 | --- | --- |
-| `shell` | never on Lite - there is no sandbox |
+| `shell` | the opt-in container sandbox is on (`IRIS_SANDBOX_ENABLED=true`) |
 | `browser` | the `BROWSER` binding (Browser Rendering) is configured |
 | `code` | the `LOADER` binding (Worker Loader, currently in beta) is configured |
 | `mcp:<server>` | that MCP server is configured - none are in v1 |
 
-Neither `BROWSER` nor `LOADER` is bound by default. To unlock a skill that
-requires `browser` or `code`, add the binding to `wrangler.jsonc`:
+None of these are on by default. To unlock a skill that requires `browser` or
+`code`, add the binding to `wrangler.jsonc`:
 
 ```jsonc
 "browser": { "binding": "BROWSER" },

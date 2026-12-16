@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { availableSkills } from "../src/skills";
+import { availableSkills, detectCapabilities } from "../src/skills";
+
+describe("detectCapabilities", () => {
+	it("includes shell only when the container sandbox is enabled", () => {
+		expect(detectCapabilities({})).not.toContain("shell");
+		expect(detectCapabilities({ IRIS_SANDBOX_ENABLED: "true" })).toContain("shell");
+		expect(detectCapabilities({ IRIS_SANDBOX_ENABLED: "false" })).not.toContain("shell");
+	});
+});
 
 describe("availableSkills", () => {
 	it("always includes self-extend, which has no requirements", () => {

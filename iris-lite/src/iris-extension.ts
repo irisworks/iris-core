@@ -1,5 +1,6 @@
 import { defineExtension, defineTool, GenerationTask, hook, section, type ToolRegistration } from "@earendil-works/pi-durable";
 import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { classifyCommand } from "@irisworks/iris-runtime/bash-classify";
 import type { IrisEvent } from "@irisworks/iris-runtime/event-format";
 import "@irisworks/iris-runtime/telegram-format"; // registers the telegram prompt profile
 import { getPromptProfile } from "@irisworks/iris-runtime/transport-types";
@@ -18,6 +19,10 @@ export interface IrisExtensionOptions {
 	memory: MemoryBackend;
 	/** The workspace file tools, when the conversation has a workspace. */
 	fileTools?: readonly ToolRegistration[];
+	/** Run a command in this conversation's isolated shell, when enabled. */
+	bash?: (command: string) => Promise<{ text: string; isError: boolean }>;
+	/** The Browser Run tool, when the Worker has browser bindings. */
+	browserTool?: ToolRegistration;
 	/** How this conversation asks a person to approve a command. */
 	approval?: ApprovalBackend;
 	/** This conversation's scheduled events. Absent when the conversation has no name to deliver to. */
@@ -82,7 +87,9 @@ export function irisExtension(options: IrisExtensionOptions) {
 		tools: [
 			memoryTool,
 			...(options.schedules ? [scheduleTool(options.schedules)] : []),
+			...(options.bash ? [bashTool(options.bash)] : []),
 			...(options.secrets ? [secretsTool(options.secrets), serviceFetchTool(options.secrets)] : []),
+			...(options.browserTool ? [options.browserTool] : []),
 			...(options.fileTools ?? []),
 		].map((tool) => redactTool(tool)),
 		hooks: [
@@ -113,6 +120,34 @@ function renderSkillsIndex(skillsIndex: IrisExtensionOptions["skillsIndex"]): st
 	if (!skillsIndex || skillsIndex.length === 0) return undefined;
 	const lines = skillsIndex.map((skill) => `- **${skill.name}**: ${skill.description}`).join("\n");
 	return `Skills extend what you can do beyond your built-in tools. Call activate_skill with a skill's name to load its full instructions, then read_skill_resource for any file it bundles.\n\n${lines}`;
+}
+
+function bashTool(run: NonNullable<IrisExtensionOptions["bash"]>) {
+	return defineTool({
+		name: "bash",
+		description:
+			"Run a POSIX shell command in this conversation's isolated Linux container. The container has no Internet access and does not share files with Iris's workspace or receive Iris credentials. Commands the safety policy denies or requires approval are not run.",
+		parameters: obj({ command: str() }),
+		execute: async ({ command }) => {
+			const invalid = checkSandboxCommand(command);
+			if (invalid) throw new Error(invalid);
+			const policy = classifyCommand(command);
+			if (policy.action === "deny") throw new Error(`Command denied: ${policy.reason}.`);
+			if (policy.action === "confirm") {
+				throw new Error(`Command requires user approval and was not run: ${policy.reason}. This deployment does not yet support shell approvals.`);
+			}
+			const result = await run(command);
+			return { output: [{ type: "text", text: result.text }], isError: result.isError };
+		},
+	});
+}
+
+const MAX_COMMAND_LENGTH = 10_000;
+
+function checkSandboxCommand(command: string): string | undefined {
+	if (!command.trim()) return "Command must not be empty.";
+	if (command.length > MAX_COMMAND_LENGTH) return `Command is longer than ${MAX_COMMAND_LENGTH} characters.`;
+	return undefined;
 }
 
 const MAX_EXPORT_WAIT_MS = 2000;

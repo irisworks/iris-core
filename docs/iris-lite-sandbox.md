@@ -1,0 +1,53 @@
+---
+title: Iris Lite - Shell sandbox
+description: The optional bash tool, how to deploy it, what it can and cannot do, and what it costs.
+---
+
+# Shell sandbox
+
+Iris Lite can give the agent a `bash` tool. It is off by default, and it needs a
+different deploy configuration from the standard one.
+
+## What it does
+
+Each conversation runs commands in its own Cloudflare Linux container, with
+outbound Internet disabled. The container does not share files with the
+conversation workspace or receive Iris credentials. Its filesystem is separate
+and may be lost when Cloudflare stops the container. Commands run for at most 30
+seconds and return at most 32 KiB of output.
+
+The included image provides Bash, Git, Python, curl and Node.js. The command
+shell starts in `/workspace`, which belongs only to the container; it is not the
+conversation's file workspace.
+
+The [command approval](iris-lite-telegram) policy applies first. Commands it
+denies are refused, and commands that need confirmation wait for the owner's
+reply in Telegram.
+
+## Turning it on
+
+The standard `wrangler.jsonc` does not include the container, so a normal deploy
+never builds the image and needs no paid plan. To turn the sandbox on, deploy
+with the sandbox configuration instead:
+
+```sh
+npx wrangler deploy -c wrangler.sandbox.jsonc
+```
+
+The template ships the same file as `wrangler.sandbox.jsonc`. It adds the
+container, sets `IRIS_SANDBOX_ENABLED` to `"true"`, and declares the Durable
+Object classes with `exports` instead of `migrations`; Wrangler treats the two
+as mutually exclusive. The Deploy button always uses the standard file, so it
+cannot turn the sandbox on.
+
+Moving an existing install to this file changes how its Durable Object classes
+are declared. Try it on a throwaway deployment first, and keep the class names
+unchanged.
+
+## Cost and cleanup
+
+The sandbox uses Cloudflare Containers, so a deployment that uses it needs a
+Workers Paid plan. A running container is billed until it stops. Iris stops a
+conversation's container after 10 minutes without a command; the next command
+starts a fresh one. Local development with the container needs a Docker-compatible
+engine to build and run the image.

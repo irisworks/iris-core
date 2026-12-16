@@ -1,10 +1,12 @@
 import type { Env } from "../env";
 import type { Capability } from "./types";
 
-// Lite never has a shell (no sandbox) and no MCP servers configured in v1; only `browser`
-// and `code` can ever be available, gated on their Cloudflare bindings.
-export function detectCapabilities(env: Pick<Env, "BROWSER" | "LOADER">): ReadonlySet<Capability> {
+// No MCP servers are configured in v1, so only `shell`, `browser` and `code` can ever be
+// available: `shell` when the opt-in container sandbox is on, `browser`/`code` gated on
+// their Cloudflare bindings.
+export function detectCapabilities(env: Pick<Env, "IRIS_SANDBOX_ENABLED" | "BROWSER" | "LOADER">): ReadonlySet<Capability> {
 	const capabilities = new Set<Capability>();
+	if (env.IRIS_SANDBOX_ENABLED === "true") capabilities.add("shell");
 	if (env.BROWSER !== undefined) capabilities.add("browser");
 	if (env.LOADER !== undefined) capabilities.add("code");
 	return capabilities;

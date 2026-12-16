@@ -6,7 +6,7 @@ import { irisExtension, type IrisExtensionOptions } from "./iris-extension";
 import { availableSkills } from "./skills";
 
 // Called fresh per object; a shared registry would leak state across conversations.
-export async function irisRegistry(options: IrisExtensionOptions, env: Pick<Env, "BROWSER" | "LOADER">): Promise<Registry> {
+export async function irisRegistry(options: IrisExtensionOptions, env: Pick<Env, "IRIS_SANDBOX_ENABLED" | "BROWSER" | "LOADER">): Promise<Registry> {
 	const registry = createRegistry();
 	registry.install(irisExtension(options));
 	const source = agentSkills.manifest({
