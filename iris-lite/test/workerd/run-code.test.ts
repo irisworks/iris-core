@@ -57,9 +57,12 @@ describe("run_code, in workerd", () => {
 		expect(out.text).toContain("boom");
 	});
 
-	it("cuts off an infinite loop at the timeout", async () => {
+	// A script that never finishes but yields is stopped by the timeout. A synchronous `for (;;) {}` is stopped by
+	// the CPU limit the backend sets to the same value, which Miniflare does not enforce (the loop would block
+	// workerd's one thread and hang every test), so that case is not run here.
+	it("cuts off a script that never finishes at the timeout", async () => {
 		const started = Date.now();
-		const out = await run({ code: "export default () => { for (;;) {} };", timeoutSeconds: 1 });
+		const out = await run({ code: "export default async () => { for (;;) await new Promise((r) => setTimeout(r, 10)); };", timeoutSeconds: 1 });
 		expect(out.isError, out.text).toBe(true);
 		expect(out.text).not.toContain("Status: completed");
 		expect(Date.now() - started).toBeLessThan(25_000);
