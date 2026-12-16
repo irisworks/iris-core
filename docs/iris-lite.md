@@ -194,7 +194,9 @@ a long quiet may take a moment longer. The conversation sends its own reply, so 
 - **Checking setup.** `GET /setup/status` (bearer token) answers
   `{ version, latestVersion, model: { provider, keySource }, telegram: { tokenSet, webhookSet, owner }, secrets: { undecryptable } }`.
   `keySource` is `env`, `api` (a stored `IRIS_MODEL_API_KEY` secret) or `missing`; `owner` is `claimed` or
-  `unclaimed`; `latestVersion` is `null` until releases are published.
+  `unclaimed`. `latestVersion` is the newest `@irisworks/iris-lite` version on the public npm
+  registry (cached for a few hours), or `null` if the registry cannot be reached or nothing is
+  published yet.
 - **One conversation per chat.** A private chat is `tg-<chatId>`, a group or supergroup with a
   negative id is `tg-n<number>`, and each forum topic adds `-<topic>`. It is registered as a
   session, so it appears in `GET /sessions` and `DELETE /sessions/:id` removes it.
@@ -272,6 +274,29 @@ A user secret (a GitHub token, an email key) is an encrypted row in
   empty again after the object wakes from hibernation. A secret split across two streamed
   `thinking` frames is not caught.
 
+## Installing
+
+`node scripts/install.mjs`, run from `iris-lite/`, is one command from a
+Cloudflare account to a claimed Telegram bot.
+
+- Sign in with a pasted Cloudflare API token (needs Workers Scripts Edit and
+  AI Gateway Edit) - `wrangler login` is not required.
+- Asks for the Telegram bot token and a model provider (`anthropic`,
+  `openai` or `workers-ai`) with its key, and optionally a model id.
+- Generates `IRIS_API_TOKEN` and `IRIS_ENCRYPTION_KEY` once; a re-run never
+  regenerates either (that would orphan every secret already encrypted
+  under the old key) - it checks `wrangler secret list` first and keeps
+  what is already there. The two generated keys are printed once, at the
+  end - save them, since Cloudflare never returns a secret's value again.
+- Creates the AI Gateway (checks first, so a re-run never tries to create
+  one that already exists), sets the Worker's secrets, and runs
+  `wrangler deploy` - which also creates the Durable Objects and runs their
+  migrations.
+- Claims the Telegram bot and prints the `t.me` link as a scannable
+  terminal QR code, then waits until it is claimed.
+- `--dry-run` reports what it would do, without doing any of it.
+- Safe to run again - that is also the upgrade path.
+
 ## Status
 
 The Worker and its conversation and workspace objects work end to end: the sessions
@@ -284,6 +309,10 @@ generated one); an unexpected error returns a generic message with that id and t
 to the Worker's logs. Still to come: the install and release work, skills and MCP, and the
 control-plane routes.
 
-The template is not deployable yet: it depends on `@irisworks/iris-lite`,
-which is not published to npm, and the package itself is marked private
-with no built output. Deploying it is a later milestone.
+The package builds (`npm run build`, shipping a `dist/` with type
+declarations) and is no longer private, and the template deploys correctly
+against a packed tarball of it (`npm pack` + `wrangler deploy --dry-run`,
+checked in CI). It is not yet on npm: a second owner and 2FA on the
+`@irisworks` scope need settling first (see `docs/RELEASING.md`), so
+`npm install` against the real registry doesn't work yet. The Deploy button
+itself is a later milestone.

@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import pkg from "../package.json";
 import type { Env } from "./env";
 import { errorResponse } from "./errors";
+import { getLatestVersion } from "./npm-registry";
 import { callTelegram } from "./telegram-api";
 import { TELEGRAM_OWNER_SETTING } from "./telegram-claim";
 import { TELEGRAM_WEBHOOK_SECRET } from "./telegram";
@@ -62,18 +63,19 @@ export async function telegramClaim(request: Request, env: Env, id: string): Pro
 export async function setupStatus(request: Request, env: Env, id: string): Promise<Response> {
 	if (request.method !== "GET") return errorResponse(405, "method_not_allowed", "use GET", id);
 	const ws = workspace(env);
-	const [modelProvider, apiKey, owner, webhook, secrets] = await Promise.all([
+	const [modelProvider, apiKey, owner, webhook, secrets, latestVersion] = await Promise.all([
 		ws.getSetting(MODEL_PROVIDER_SETTING) as Promise<string | undefined>,
 		ws.getSecret(MODEL_API_KEY_SECRET),
 		ws.getSetting(TELEGRAM_OWNER_SETTING),
 		ws.getSetting(WEBHOOK_URL_SETTING),
 		ws.listSecrets(),
+		getLatestVersion(ws),
 	]);
 	const provider = modelProvider ?? env.IRIS_MODEL_PROVIDER ?? null;
 	const keySource = provider === "workers-ai" ? "env" : apiKey !== undefined ? (apiKey ? "api" : "missing") : env.IRIS_MODEL_API_KEY ? "env" : "missing";
 	return Response.json({
 		version: pkg.version,
-		latestVersion: null, // until the publish ticket
+		latestVersion,
 		model: { provider, keySource },
 		telegram: { tokenSet: Boolean(env.TELEGRAM_BOT_TOKEN), webhookSet: Boolean(webhook), owner: owner ? "claimed" : "unclaimed" },
 		secrets: { undecryptable: secrets.filter((secret) => !secret.decryptable).length },

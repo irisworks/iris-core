@@ -80,12 +80,43 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      - name: Workerd tests (secrets round-trip; real cross-object RPC and delete)
+      - name: Workerd integration tests (M1.10 - real Durable Objects, sessions API contract, eviction/redeploy)
         working-directory: iris-lite/test/workerd
         run: |
           npm ci --no-audit --no-fund
           npm test
       - name: Bundle check (the Worker builds; no deploy, no account needed)
         run: npx wrangler deploy --dry-run
+        env:
+          WRANGLER_SEND_METRICS: "false"
+
+  iris-lite-template:
+    needs: iris-lite-changes
+    if: github.repository == 'irisworks/iris-core' && needs.iris-lite-changes.outputs.iris-lite == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: iris-lite/package-lock.json
+      - name: Build and pack @irisworks/iris-lite
+        working-directory: iris-lite
+        run: |
+          npm ci
+          npm run build
+          npm pack --pack-destination "$RUNNER_TEMP"
+      - name: Template installs against the packed tarball and deploys (M3.2 - nothing else exercises the template)
+        run: |
+          TARBALL="$(ls "$RUNNER_TEMP"/irisworks-iris-lite-*.tgz)"
+          TEMPLATE_DIR="$RUNNER_TEMP/template"
+          cp -r iris-lite/template "$TEMPLATE_DIR"
+          jq --arg tgz "file:$TARBALL" '.dependencies["@irisworks/iris-lite"] = $tgz' \
+            "$TEMPLATE_DIR/package.json" > "$TEMPLATE_DIR/package.json.tmp"
+          mv "$TEMPLATE_DIR/package.json.tmp" "$TEMPLATE_DIR/package.json"
+          cd "$TEMPLATE_DIR"
+          npm install
+          npx wrangler deploy --dry-run
         env:
           WRANGLER_SEND_METRICS: "false"
