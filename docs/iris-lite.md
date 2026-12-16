@@ -34,8 +34,6 @@ to a newer release.
 - [Tracing (Langfuse)](iris-lite-langfuse) - one trace per turn, same shape
   as the self-hosted runtime's.
 
-## Operating it
-
 - [Troubleshooting](iris-lite-troubleshooting) - real failures, and what
   they look like from the outside.
 - [Costs](iris-lite-costs) - what it needs on Cloudflare, and roughly what
@@ -46,7 +44,8 @@ to a newer release.
 The Worker and its conversation and workspace objects work end to end: the
 sessions API, real models, encrypted secrets, memory and file tools, Langfuse
 tracing, a Telegram bot you can claim (with replies and files), secrets with
-`service_fetch`, and schedules. The package is published-ready
+`service_fetch` and the dedicated `github`/`send_email`/`search_web`/`transcribe_audio`
+tools, and schedules. The package is published-ready
 (`@irisworks/iris-lite`, built `dist`, a manual-only publish workflow) and the
 template deploys from a packed tarball in CI; a real npm publish still needs
 an npmjs.com account step (a second owner and 2FA on the `@irisworks` scope)

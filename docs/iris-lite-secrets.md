@@ -27,9 +27,18 @@ A user secret (a GitHub token, an email key) is an encrypted row in
     only for a row that is `agentReadable` and not `proxyOnly`.
 - **The agent never sees a value.** Its `secrets` tool lists names and flags. Its `service_fetch`
   tool calls a bundled service (`github`, `resend`, `anthropic`, `openai`, `slack`, `deepseek`,
-  `mistral`, with the same secret names as core, e.g. `GITHUB-TOKEN`) and adds the stored credential
-  to the request itself. Only that service's own upstream is reachable, and redirects are not followed.
-  When the secret is not set, the tool tells the user to set it with `PUT /secrets/<name>`.
+  `mistral`, `perplexity`, with the same secret names as core, e.g. `GITHUB-TOKEN`) and adds the
+  stored credential to the request itself. Only that service's own upstream is reachable, and
+  redirects are not followed. When the secret is not set, the tool tells the user to set it with
+  `PUT /secrets/<name>`.
+- Four focused tools built the same way, replacing the self-hosted `github`, `send-email`,
+  `search-web` and `transcribe-audio` bash skills (each calls the same upstream API the skill
+  did): `github` (the GitHub REST API, `GITHUB-TOKEN`), `send_email` (Resend, `RESEND-API-KEY`,
+  from the `IRIS_EMAIL_FROM` Worker variable), `search_web` (Perplexity `sonar-pro`,
+  `PERPLEXITY-API-KEY`) and `transcribe_audio` (OpenAI Whisper, `OPENAI-API-KEY`, reading a file
+  already stored in the conversation's workspace, e.g. a Telegram voice note). `send_email` and
+  `transcribe_audio` are only offered once `IRIS_EMAIL_FROM` and a workspace are configured,
+  respectively; `github` and `search_web` are offered whenever secrets are.
 - Every value the Worker injects is registered with core's redaction, and every tool result is
   masked (`[REDACTED-SECRET]`) before it enters the transcript. Redaction is best effort: a value
   the model transforms (base64, split across lines) is not caught, and a value shorter than 8

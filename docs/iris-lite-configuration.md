@@ -35,6 +35,12 @@ upgrade.
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | From [@BotFather](https://t.me/BotFather). Blank until Telegram is set up; nothing Telegram-related works without it. |
 
+## Tools (see [Secrets](iris-lite-secrets))
+
+| Name | Default | What it's for |
+|---|---|---|
+| `IRIS_EMAIL_FROM` | `Iris <iris@example.com>` | The `From` address the `send_email` tool sends with. The sending domain must be verified in Resend. |
+
 ## Langfuse tracing (see [Tracing](iris-lite-langfuse))
 
 | Name | Default | What it's for |

@@ -11,7 +11,7 @@ import { Lifecycle } from "agents/lifecycle";
 import { CommandApproval, type ApprovalRequest } from "./approval";
 import { ApprovalStore } from "./approval-store";
 import type { Env } from "./env";
-import { fileTools, storeAttachment } from "./files";
+import { fileTools, readAttachment, storeAttachment } from "./files";
 import { LangfuseClient, langfuseConfig } from "./langfuse";
 import { receiveAttachment, type TgAttachment } from "./telegram-attachments";
 
@@ -259,6 +259,8 @@ export class IrisChannel extends DurableObject<Env> {
 			list: () => this.env.IRIS_WORKSPACE.getByName("workspace").listSecrets(),
 			get: (name) => this.env.IRIS_WORKSPACE.getByName("workspace").getSecret(name),
 		},
+		emailFrom: this.env.IRIS_EMAIL_FROM ?? "Iris <iris@example.com>",
+		audio: { read: (path) => readAttachment(this.#workspace, path) },
 		// Always touches the registry so the session list stays fresh; also traces to Langfuse when configured.
 		// Fire-and-forget: a registry hiccup must not stop the turn from answering.
 		onTurn: (messages) => {

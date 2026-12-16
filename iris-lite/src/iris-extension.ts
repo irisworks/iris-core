@@ -8,6 +8,7 @@ import { commandApprovalHook, type ApprovalBackend } from "./approval";
 import { CONSTITUTION } from "./constitution";
 import { fitToCap, MEMORY_CAP_BYTES, type MemoryBackend, type MemoryScope } from "./memory";
 import type { ScheduleRow } from "./schedules";
+import { githubTool, searchWebTool, sendEmailTool, transcribeAudioTool, type AudioReader } from "./proxy-tools";
 import { redactTool, secretsTool, serviceFetchTool, type SecretListing } from "./secret-tools";
 import type { SecretReader } from "./service-fetch";
 
@@ -33,6 +34,10 @@ export interface IrisExtensionOptions {
 	};
 	/** The workspace's secrets: names/flags to list, values only for `service_fetch` to inject. Absent: no secret tools. */
 	secrets?: SecretListing & SecretReader;
+	/** The `From` address for send_email, e.g. "Iris <iris@example.com>". Absent: no send_email tool. */
+	emailFrom?: string;
+	/** Reads a file from this conversation's workspace, for transcribe_audio. Absent: no transcribe_audio tool. */
+	audio?: AudioReader;
 	/** Called with a finished turn's messages, oldest first (for tracing). Absent when nothing wants them. */
 	onTurn?: (messages: readonly unknown[]) => void | Promise<void>;
 	/** True when this conversation is running on the no-key-needed Workers AI path - the limited option. */
@@ -88,7 +93,9 @@ export function irisExtension(options: IrisExtensionOptions) {
 			memoryTool,
 			...(options.schedules ? [scheduleTool(options.schedules)] : []),
 			...(options.bash ? [bashTool(options.bash)] : []),
-			...(options.secrets ? [secretsTool(options.secrets), serviceFetchTool(options.secrets)] : []),
+			...(options.secrets ? [secretsTool(options.secrets), serviceFetchTool(options.secrets), githubTool(options.secrets), searchWebTool(options.secrets)] : []),
+			...(options.secrets && options.emailFrom ? [sendEmailTool(options.secrets, options.emailFrom)] : []),
+			...(options.secrets && options.audio ? [transcribeAudioTool(options.secrets, options.audio)] : []),
 			...(options.browserTool ? [options.browserTool] : []),
 			...(options.fileTools ?? []),
 		].map((tool) => redactTool(tool)),
