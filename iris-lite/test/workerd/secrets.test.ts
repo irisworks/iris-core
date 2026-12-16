@@ -4,7 +4,7 @@
 // run-secrets.mjs script (M1.10).
 import { afterEach, describe, expect, it } from "vitest";
 import { createHarness, type Harness } from "./harness";
-import type { SecretMeta } from "../../src/secret-store";
+import type { SecretMeta } from "../../src/secrets/secret-store";
 
 describe("SecretStore, in a real Durable Object", () => {
 	let harness: Harness;
