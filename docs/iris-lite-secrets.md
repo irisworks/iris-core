@@ -1,0 +1,41 @@
+---
+title: Iris Lite - Secrets
+description: Encrypted user secrets, the secrets API, and how the agent can use them without seeing them.
+---
+
+# Secrets
+
+A user secret (a GitHub token, an email key) is an encrypted row in
+`IrisWorkspace`, never a plain value in the `settings` table.
+
+- Encrypted with WebCrypto AES-GCM, keyed from `IRIS_ENCRYPTION_KEY` - a
+  base64 string of exactly 32 random bytes, set once at deploy. A fresh
+  random IV per write, and the secret's own name as additional authenticated
+  data, so a stored ciphertext cannot be moved to another name.
+- Losing or changing `IRIS_ENCRYPTION_KEY` makes every stored secret
+  unreadable. There is no rotation yet: keep a copy of the key, and re-enter
+  secrets after a loss. See [Troubleshooting](iris-lite-troubleshooting).
+- `list()` never returns a value, an iv, or a ciphertext - metadata only. A
+  row that no longer decrypts under the current key is flagged
+  `decryptable: false` there, not treated as an error - `GET /setup/status`
+  reports how many.
+- Entry is only through the authenticated API (bearer token) - there is no
+  drop-link page, since there is no web UI:
+  - `PUT /secrets/:name` with `{ "value": "...", "proxyOnly": true, "agentReadable": false }`
+    (the flags are optional; `proxyOnly` implies not `agentReadable`; a PUT replaces the whole row, flags included, so repeat them when rotating a value). `DELETE /secrets/:name` removes it.
+  - `GET /secrets` lists names and flags; `GET /secrets/:name` returns the same plus `value`
+    only for a row that is `agentReadable` and not `proxyOnly`.
+- **The agent never sees a value.** Its `secrets` tool lists names and flags. Its `service_fetch`
+  tool calls a bundled service (`github`, `resend`, `anthropic`, `openai`, `slack`, `deepseek`,
+  `mistral`, with the same secret names as core, e.g. `GITHUB-TOKEN`) and adds the stored credential
+  to the request itself. Only that service's own upstream is reachable, and redirects are not followed.
+  When the secret is not set, the tool tells the user to set it with `PUT /secrets/<name>`.
+- Every value the Worker injects is registered with core's redaction, and every tool result is
+  masked (`[REDACTED-SECRET]`) before it enters the transcript. Redaction is best effort: a value
+  the model transforms (base64, split across lines) is not caught, and a value shorter than 8
+  characters is not tracked.
+- The conversation routes (`POST /message`, `GET /operations/:id`, `GET /history`, `GET /stream`) and
+  the Telegram reply mask the stored secret values too. The conversation reloads them from the
+  workspace each time it answers (the stream at most every 5 seconds), because the masking list is
+  empty again after the object wakes from hibernation. A secret split across two streamed
+  `thinking` frames is not caught.

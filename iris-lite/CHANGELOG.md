@@ -4,6 +4,12 @@
 
 ### Added
 
+- Split `docs/iris-lite.md` into standalone pages (M3.4): an overview, an
+  install page covering both the script and the Deploy button, a
+  configuration reference (every Worker variable and secret), an upgrade
+  guide, a troubleshooting page, a costs page, and one page per feature
+  (sessions, prompt/memory, files, models, schedules, Telegram, secrets,
+  Langfuse tracing).
 - Upgrade notes for an `iris-lite` install (M3.2): `docs/RELEASING.md`
   ("Upgrading an `iris-lite` install") covers bumping the template's
   dependency, the `wrangler.jsonc` migration entry a future release's added
