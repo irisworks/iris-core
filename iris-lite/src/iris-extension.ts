@@ -21,6 +21,8 @@ export interface IrisExtensionOptions {
 	fileTools?: readonly ToolRegistration[];
 	/** Run a command in this conversation's isolated shell, when enabled. */
 	bash?: (command: string) => Promise<{ text: string; isError: boolean }>;
+	/** The Browser Run tool, when the Worker has browser bindings. */
+	browserTool?: ToolRegistration;
 	/** How this conversation asks a person to approve a command. */
 	approval?: ApprovalBackend;
 	/** This conversation's scheduled events. Absent when the conversation has no name to deliver to. */
@@ -85,6 +87,7 @@ export function irisExtension(options: IrisExtensionOptions) {
 			...(options.schedules ? [scheduleTool(options.schedules)] : []),
 			...(options.bash ? [bashTool(options.bash)] : []),
 			...(options.secrets ? [secretsTool(options.secrets), serviceFetchTool(options.secrets)] : []),
+			...(options.browserTool ? [options.browserTool] : []),
 			...(options.fileTools ?? []),
 		].map((tool) => redactTool(tool)),
 		hooks: [

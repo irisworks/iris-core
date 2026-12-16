@@ -1,12 +1,15 @@
 import type { IrisChannel } from "./iris-channel";
 import type { LangfuseEnv } from "./langfuse";
 import type { IrisWorkspace } from "./iris-workspace";
+import type { BrowserBinding } from "agents/browser";
 
 // Every binding and variable the Worker will ever need. Later tickets read
 // from this one interface instead of declaring their own.
 export interface Env extends LangfuseEnv {
 	IRIS_CHANNEL: DurableObjectNamespace<IrisChannel>;
 	IRIS_WORKSPACE: DurableObjectNamespace<IrisWorkspace>;
+	BROWSER?: BrowserBinding; // optional: an install on an older wrangler.jsonc has neither binding, and chat must still work
+	LOADER?: WorkerLoader;
 	AI: Ai;
 	IRIS_API_TOKEN: string;
 	IRIS_SANDBOX_ENABLED?: string;
