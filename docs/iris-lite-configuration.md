@@ -40,6 +40,9 @@ upgrade.
 | Name | Default | What it's for |
 |---|---|---|
 | `IRIS_EMAIL_FROM` | `Iris <iris@example.com>` | The `From` address the `send_email` tool sends with. The sending domain must be verified in Resend. |
+| `IRIS_WEB_SEARCH_PROVIDER` | `ceramic` | Which provider the `web_search` tool uses behind Cloudflare's Web Search API: `ceramic` (cheapest), `exa` or `linkup`. An unrecognized value falls back to the default rather than failing the tool. |
+
+`web_fetch` and `web_search` need no stored secret: both run on the `AI` binding every deploy already has, billed to the Worker's own Cloudflare account through the AI Gateway. `web_search` is distinct from `search_web` (a Perplexity answer-with-citations tool, see [Secrets](iris-lite-secrets)) - the model is told which to use for which.
 
 ## Langfuse tracing (see [Tracing](iris-lite-langfuse))
 

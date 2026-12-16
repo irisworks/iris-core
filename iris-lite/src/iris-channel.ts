@@ -6,6 +6,8 @@ import { withReplyContext } from "@irisworks/iris-runtime/telegram-format";
 import { Harness, type ConversationView, type ConversationWatch } from "@earendil-works/pi-durable";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/pi";
+import { webFetchTool } from "agents/webfetch/pi";
+import { webSearchTool } from "agents/websearch/pi";
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import { CommandApproval, type ApprovalRequest } from "./approval";
@@ -27,6 +29,15 @@ import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
 import { answerText, chatTarget, commandOf, runCommand, TelegramReplies } from "./telegram-reply";
 import { availableSkills } from "./skills";
 import { runSandboxCommand, SANDBOX_IDLE_MS, stopSandbox } from "./sandbox";
+
+const WEB_SEARCH_PROVIDERS = new Set(["ceramic", "exa", "linkup"]);
+
+// { provider } when IRIS_WEB_SEARCH_PROVIDER names one web_search accepts, otherwise {}: an
+// unset or unrecognized value falls through to the Web Search API's own default (ceramic)
+// rather than failing the tool.
+function webSearchProviderOption(value: string | undefined): { provider: "ceramic" | "exa" | "linkup" } | Record<string, never> {
+	return value !== undefined && WEB_SEARCH_PROVIDERS.has(value) ? { provider: value as "ceramic" | "exa" | "linkup" } : {};
+}
 
 /**
  * One IrisChannel per conversation. Wraps PiHarness so it can run an AI
@@ -249,6 +260,8 @@ export class IrisChannel extends DurableObject<Env> {
 		fileTools: fileTools(this.#workspace),
 		bash: this.env.IRIS_SANDBOX_ENABLED === "true" ? (command) => this.#runInSandbox(command) : undefined,
 		browserTool: this.#browser ? browserTool(this.#browser) : undefined,
+		webFetchTool: webFetchTool({ binding: this.env.AI }),
+		webSearchTool: webSearchTool({ binding: this.env.AI, ...webSearchProviderOption(this.env.IRIS_WEB_SEARCH_PROVIDER) }),
 		approval: {
 			request: (request) => this.#requestApproval(request),
 			close: async (taskId) => this.#approvals.close(String(taskId)),

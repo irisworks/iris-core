@@ -4,6 +4,19 @@
 
 ### Added
 
+- `web_fetch` and `web_search` tools (M3.7), from the Agents SDK's pi adapters
+  (`agents/webfetch/pi`, `agents/websearch/pi`). Both run on the `AI` binding
+  already required by every deploy, so neither needs a stored secret:
+  `web_fetch` reads a URL directly (Markdown/JSON/text, converting HTML
+  through Workers AI), capped by time, response bytes, and the text window
+  the model reads per call; `web_search` runs through Cloudflare's Web Search
+  API, billed to the Worker's own account through the AI Gateway - the
+  optional `IRIS_WEB_SEARCH_PROVIDER` variable (`ceramic`, the default, `exa`
+  or `linkup`) picks the provider. Both are `replay: "safe"` and wrap fetched
+  content in `<untrusted_web_content>` tags so the model treats it as data,
+  not instructions. `web_search` is distinct from M3.6's `search_web`
+  (Perplexity, an answer with citations); the two names and descriptions are
+  kept clearly different so the model picks the right one.
 - Four TypeScript tools, each needing only the matching `proxyOnly` secret
   (M3.6): `github` (calls the GitHub REST API with `GITHUB-TOKEN`),
   `send_email` (sends via Resend with `RESEND-API-KEY`, from the new

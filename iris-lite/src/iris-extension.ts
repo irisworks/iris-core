@@ -24,6 +24,10 @@ export interface IrisExtensionOptions {
 	bash?: (command: string) => Promise<{ text: string; isError: boolean }>;
 	/** The Browser Run tool, when the Worker has browser bindings. */
 	browserTool?: ToolRegistration;
+	/** Reads a URL (Markdown, JSON, or text), clipped and capped. Absent: no web_fetch tool. */
+	webFetchTool?: ToolRegistration;
+	/** Searches the web through Cloudflare's Web Search API. Absent: no web_search tool. */
+	webSearchTool?: ToolRegistration;
 	/** How this conversation asks a person to approve a command. */
 	approval?: ApprovalBackend;
 	/** This conversation's scheduled events. Absent when the conversation has no name to deliver to. */
@@ -97,6 +101,8 @@ export function irisExtension(options: IrisExtensionOptions) {
 			...(options.secrets && options.emailFrom ? [sendEmailTool(options.secrets, options.emailFrom)] : []),
 			...(options.secrets && options.audio ? [transcribeAudioTool(options.secrets, options.audio)] : []),
 			...(options.browserTool ? [options.browserTool] : []),
+			...(options.webFetchTool ? [options.webFetchTool] : []),
+			...(options.webSearchTool ? [options.webSearchTool] : []),
 			...(options.fileTools ?? []),
 		].map((tool) => redactTool(tool)),
 		hooks: [
