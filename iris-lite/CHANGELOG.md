@@ -4,6 +4,12 @@
 
 ### Added
 
+- Split `docs/iris-lite.md` into standalone pages (M3.4): an overview, an
+  install page covering both the script and the Deploy button, a
+  configuration reference (every Worker variable and secret), an upgrade
+  guide, a troubleshooting page, a costs page, and one page per feature
+  (sessions, prompt/memory, files, models, schedules, Telegram, secrets,
+  Langfuse tracing).
 - Deploy button and no-terminal claim (M3.3): `GET /setup`, a small open
   page (no bearer gate on the markup itself - it's static, no secrets) that
   asks for the `IRIS_API_TOKEN` and drives the same `POST /telegram/claim`
