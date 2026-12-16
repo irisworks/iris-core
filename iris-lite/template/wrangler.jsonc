@@ -18,6 +18,8 @@
 			}
 		}
 	],
+	"workers_dev": true,
+	"preview_urls": true,
 	"durable_objects": {
 		"bindings": [
 			{ "name": "IRIS_CHANNEL", "class_name": "IrisChannel" },
