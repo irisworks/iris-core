@@ -66,15 +66,19 @@ export async function telegramWebhook(request: Request, env: Env, id: string): P
 
 	// Register the chat (a repeat call only freshens it), so it is listed and DELETE /sessions/:id can wipe it.
 	await workspace.createSession({ id: name, transport: "telegram", externalKey: `${message.chat.id}${message.message_thread_id === undefined ? "" : `:${message.message_thread_id}`}` });
+	const channel = env.IRIS_CHANNEL.getByName(name);
 	// Pi stores the update once per `update_id`, so a Telegram retry is a no-op. A throw gives Telegram a 500, which retries.
 	// A file is downloaded by the conversation itself (M2.8), not here; it remembers the update_id so a retry does not store it twice.
+	if (text && !attachment && (await channel.respondToApproval(text, message.reply_to_message?.message_id, String(update.update_id)))) {
+		return ack();
+	}
 	if (attachment) {
 		const input = { attachment, caption: text ?? "", replyTo: message.reply_to_message };
-		await env.IRIS_CHANNEL.getByName(name).receiveTelegramFile(input, String(update.update_id));
+		await channel.receiveTelegramFile(input, String(update.update_id));
 		return ack();
 	}
 	if (!text) return ack();
-	await env.IRIS_CHANNEL.getByName(name).receiveTelegram(withReplyContext(text, message.reply_to_message), String(update.update_id));
+	await channel.receiveTelegram(withReplyContext(text, message.reply_to_message), String(update.update_id));
 	return ack();
 }
 

@@ -6,6 +6,8 @@ import { withReplyContext } from "@irisworks/iris-runtime/telegram-format";
 import { Harness, type ConversationView, type ConversationWatch } from "@earendil-works/pi-durable";
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
+import { CommandApproval, type ApprovalRequest } from "./approval";
+import { ApprovalStore } from "./approval-store";
 import type { Env } from "./env";
 import { fileTools, storeAttachment } from "./files";
 import { LangfuseClient, langfuseConfig } from "./langfuse";
@@ -155,6 +157,11 @@ export class IrisChannel extends DurableObject<Env> {
 		return this.receiveTelegram(withReplyContext(text, input.replyTo), operationId);
 	}
 
+	/** A Telegram owner's yes/no can wake the one command approval held by this conversation. */
+	respondToApproval(text: string, replyToMessageId: number | undefined, operationId: string): Promise<boolean> {
+		return this.#approvals.respond(text, replyToMessageId, operationId);
+	}
+
 	/** Stores an uploaded file in the workspace (same caps as the file tools); used by the attachments route (and Telegram attachments, M2.8). */
 	saveAttachment(name: string, bytes: Uint8Array) {
 		return storeAttachment(this.#workspace, name, bytes);
@@ -199,6 +206,10 @@ export class IrisChannel extends DurableObject<Env> {
 		},
 		schedules: this.ctx.id.name ? this.#schedulesFor(this.ctx.id.name) : undefined,
 		fileTools: fileTools(this.#workspace),
+		approval: {
+			request: (request) => this.#requestApproval(request),
+			close: async (taskId) => this.#approvals.close(String(taskId)),
+		},
 		limitedModel: this.#models.selectedProvider === "workers-ai",
 		secrets: {
 			list: () => this.env.IRIS_WORKSPACE.getByName("workspace").listSecrets(),
@@ -273,9 +284,30 @@ export class IrisChannel extends DurableObject<Env> {
 	});
 	readonly lifecycle = Lifecycle.install(this).use(this.harness);
 
+	readonly #approvals = new ApprovalStore(this.ctx.storage.sql, (taskId, key, approved) =>
+		this.harness.signal(taskId, CommandApproval, key, { approved }),
+	);
+
 	/** Wipes every table in this object - pi's own, iris_memory, the workspace files. Called by IrisWorkspace.deleteSession(); idempotent, since wiping an already-empty object is a no-op. */
 	deleteConversation(): void {
 		this.ctx.storage.deleteAll();
+	}
+
+	async #requestApproval(request: ApprovalRequest): Promise<void> {
+		if (this.ctx.storage.kv.get<string>("transport") !== "telegram") {
+			throw new Error("Command approval is available only in Telegram conversations.");
+		}
+		const destination = chatTarget(this.ctx.id.name);
+		const replies = this.#replies();
+		if (!destination || !replies) throw new Error("Telegram is not configured to deliver command approval requests.");
+		const owner = await this.env.IRIS_WORKSPACE.getByName("workspace").getSetting("telegram_owner");
+		await this.#loadSecrets();
+		await this.#approvals.request(request, {
+			chatId: destination.chatId,
+			ownerChatId: typeof owner === "object" && owner !== null ? Reflect.get(owner, "chatId") : undefined,
+			redact: redactKnownSecrets,
+			send: (text) => replies.approval(text),
+		});
 	}
 
 	/** Durably submits a prompt; `operationId` (the caller's X-Iris-Request-Id) makes a retry a no-op. */

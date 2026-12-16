@@ -170,6 +170,11 @@
   anyone but the owner, other update types and messages with no text or caption are ignored with a
   200, silently. The chat is registered as a session, so it is listed and can be deleted. Replies,
   claiming, and files and photos follow in M2.7, M2.6 and M2.8.
+- Command approvals: the shared bash policy hard-denies secret-file and cloud-metadata requests
+  and parks confirmation-required commands for up to 24 hours. Telegram sends the owner the
+  command preview and reason in the owner's private chat, with stored secret values redacted; only
+  a reply with standalone yes/approve or no/deny releases it. One command can wait per conversation,
+  and unsupported transports fail closed. Iris Lite does not yet expose a bash or sandbox tool.
 - Secrets API (M2.9), bearer token: `GET /secrets` (metadata only), `GET /secrets/:name` (metadata,
   plus `value` only when the row is `agentReadable` and not `proxyOnly`), `PUT /secrets/:name`
   (`{ value, proxyOnly?, agentReadable? }`; `proxyOnly` implies not `agentReadable`) and
