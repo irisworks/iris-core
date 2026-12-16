@@ -114,6 +114,30 @@ export class TelegramReplies {
 		return callTelegram(this.api, "sendMessage", { ...this.#to(), text: redactKnownSecrets(text) });
 	}
 
+	/** Sends an approval prompt and returns its Telegram message id so only a direct reply can approve it. */
+	async approval(text: string): Promise<number> {
+		const response = await (this.api.fetch ?? fetch)(`https://api.telegram.org/bot${this.api.token}/sendMessage`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ ...this.#to(), text: redactKnownSecrets(text) }),
+			signal: AbortSignal.timeout(10_000),
+		});
+		if (!response.ok) throw new Error("Telegram rejected the approval request.");
+		const payload: unknown = await response.json();
+		const result = typeof payload === "object" && payload !== null ? Reflect.get(payload, "result") : undefined;
+		const messageId = typeof result === "object" && result !== null ? Reflect.get(result, "message_id") : undefined;
+		if (
+			typeof payload !== "object" ||
+			payload === null ||
+			Reflect.get(payload, "ok") !== true ||
+			typeof messageId !== "number" ||
+			!Number.isSafeInteger(messageId)
+		) {
+			throw new Error("Telegram rejected the approval request.");
+		}
+		return messageId;
+	}
+
 	/** Sends the answer in order, then records `entryId` (ids grow). Nothing is sent if that entry, or a later one, was delivered. */
 	async deliver(entryId: number, text: string): Promise<void> {
 		if (!text || (this.store.get() ?? -1) >= entryId) return;

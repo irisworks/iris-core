@@ -33,7 +33,10 @@ one deploy per Iris. Two ways in: `node iris-lite/scripts/install.mjs` from a
 terminal, or the button below for a no-terminal setup (it forks
 `iris-lite/template/` into its own repo in your GitHub account and deploys it).
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2Firisworks%2Firis-core%2Ftree%2Fmain%2Firis-lite%2Ftemplate)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2Firisworks%2Firis-core%2Ftree%2Firis-lite%2Firis-lite%2Ftemplate)
+
+<!-- The button points at the `iris-lite` branch, not `main`: iris-lite's own
+     code hasn't merged to main yet. Update this once it has. -->
 
 See [`docs/iris-lite.md`](docs/iris-lite.md) for the full install walkthrough.
 

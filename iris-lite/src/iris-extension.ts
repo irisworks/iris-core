@@ -3,6 +3,7 @@ import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import type { IrisEvent } from "@irisworks/iris-runtime/event-format";
 import "@irisworks/iris-runtime/telegram-format"; // registers the telegram prompt profile
 import { getPromptProfile } from "@irisworks/iris-runtime/transport-types";
+import { commandApprovalHook, type ApprovalBackend } from "./approval";
 import { CONSTITUTION } from "./constitution";
 import { fitToCap, MEMORY_CAP_BYTES, type MemoryBackend, type MemoryScope } from "./memory";
 import type { ScheduleRow } from "./schedules";
@@ -17,6 +18,8 @@ export interface IrisExtensionOptions {
 	memory: MemoryBackend;
 	/** The workspace file tools, when the conversation has a workspace. */
 	fileTools?: readonly ToolRegistration[];
+	/** How this conversation asks a person to approve a command. */
+	approval?: ApprovalBackend;
 	/** This conversation's scheduled events. Absent when the conversation has no name to deliver to. */
 	schedules?: {
 		create(event: IrisEvent): Promise<{ id: string } | { error: string }>;
@@ -82,7 +85,11 @@ export function irisExtension(options: IrisExtensionOptions) {
 			...(options.secrets ? [secretsTool(options.secrets), serviceFetchTool(options.secrets)] : []),
 			...(options.fileTools ?? []),
 		].map((tool) => redactTool(tool)),
-		hooks: [...(options.onTurn ? [turnHook(options.onTurn)] : []), ...(options.onAnswer || options.onRequest ? [replyHook(options)] : [])],
+		hooks: [
+			...(options.approval ? [commandApprovalHook(options.approval)] : []),
+			...(options.onTurn ? [turnHook(options.onTurn)] : []),
+			...(options.onAnswer || options.onRequest ? [replyHook(options)] : []),
+		],
 		sections: [
 			section("constitution", async () => (await options.constitutionOverride())?.trim() || CONSTITUTION),
 			section("channel", () => getPromptProfile(options.transportId())?.formattingSection ?? API_CHANNEL),
