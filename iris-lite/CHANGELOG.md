@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A shell command that needs the owner's confirmation now runs once the owner approves it. The `bash` tool used to re-check the command after the approval hook had passed it and refuse it again, so approved commands never ran. In a conversation with no way to ask for approval it is still refused. The `browser` skill capability now also needs the `LOADER` binding, matching when the browser tool is actually offered.
+
 ### Added
 
 - `web_fetch` and `web_search` tools (M3.7), from the Agents SDK's pi adapters

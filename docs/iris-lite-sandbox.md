@@ -22,7 +22,9 @@ conversation's file workspace.
 
 The [command approval](iris-lite-telegram) policy applies first. Commands it
 denies are refused, and commands that need confirmation wait for the owner's
-reply in Telegram.
+reply in Telegram and run once the owner approves. Approval is available only in
+the owner's private Telegram chat; in any other conversation those commands are
+refused.
 
 ## Turning it on
 

@@ -96,7 +96,7 @@ export function irisExtension(options: IrisExtensionOptions) {
 		tools: [
 			memoryTool,
 			...(options.schedules ? [scheduleTool(options.schedules)] : []),
-			...(options.bash ? [bashTool(options.bash)] : []),
+			...(options.bash ? [bashTool(options.bash, Boolean(options.approval))] : []),
 			...(options.secrets ? [secretsTool(options.secrets), serviceFetchTool(options.secrets), githubTool(options.secrets), searchWebTool(options.secrets)] : []),
 			...(options.secrets && options.emailFrom ? [sendEmailTool(options.secrets, options.emailFrom)] : []),
 			...(options.secrets && options.audio ? [transcribeAudioTool(options.secrets, options.audio)] : []),
@@ -135,19 +135,21 @@ function renderSkillsIndex(skillsIndex: IrisExtensionOptions["skillsIndex"]): st
 	return `Skills extend what you can do beyond your built-in tools. Call activate_skill with a skill's name to load its full instructions, then read_skill_resource for any file it bundles.\n\n${lines}`;
 }
 
-function bashTool(run: NonNullable<IrisExtensionOptions["bash"]>) {
+// With an approval backend the beforeTool hook has already waited for the owner by the time this runs, so a
+// confirm-class command is only refused here when nothing could have asked.
+function bashTool(run: NonNullable<IrisExtensionOptions["bash"]>, canAskApproval: boolean) {
 	return defineTool({
 		name: "bash",
 		description:
-			"Run a POSIX shell command in this conversation's isolated Linux container. The container has no Internet access and does not share files with Iris's workspace or receive Iris credentials. Commands the safety policy denies or requires approval are not run.",
+			"Run a POSIX shell command in this conversation's isolated Linux container. The container has no Internet access and does not share files with Iris's workspace or receive Iris credentials. Commands the safety policy denies are not run, and commands it marks as risky wait for the owner's approval.",
 		parameters: obj({ command: str() }),
 		execute: async ({ command }) => {
 			const invalid = checkSandboxCommand(command);
 			if (invalid) throw new Error(invalid);
 			const policy = classifyCommand(command);
 			if (policy.action === "deny") throw new Error(`Command denied: ${policy.reason}.`);
-			if (policy.action === "confirm") {
-				throw new Error(`Command requires user approval and was not run: ${policy.reason}. This deployment does not yet support shell approvals.`);
+			if (policy.action === "confirm" && !canAskApproval) {
+				throw new Error(`Command requires user approval and was not run: ${policy.reason}. Approval is not available in this conversation.`);
 			}
 			const result = await run(command);
 			return { output: [{ type: "text", text: result.text }], isError: result.isError };

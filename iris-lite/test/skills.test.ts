@@ -1,3 +1,4 @@
+import type { BrowserBinding } from "agents/browser";
 import { describe, expect, it } from "vitest";
 import { availableSkills, detectCapabilities } from "../src/skills";
 
@@ -6,6 +7,13 @@ describe("detectCapabilities", () => {
 		expect(detectCapabilities({})).not.toContain("shell");
 		expect(detectCapabilities({ IRIS_SANDBOX_ENABLED: "true" })).toContain("shell");
 		expect(detectCapabilities({ IRIS_SANDBOX_ENABLED: "false" })).not.toContain("shell");
+	});
+
+	it("includes browser only when both the BROWSER and LOADER bindings exist", () => {
+		const browser = {} as BrowserBinding;
+		expect(detectCapabilities({ BROWSER: browser })).not.toContain("browser");
+		expect(detectCapabilities({ LOADER: {} as WorkerLoader })).not.toContain("browser");
+		expect(detectCapabilities({ BROWSER: browser, LOADER: {} as WorkerLoader })).toContain("browser");
 	});
 });
 
