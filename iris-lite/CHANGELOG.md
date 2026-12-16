@@ -4,6 +4,16 @@
 
 ### Added
 
+- Skills (M3.5): a `requires` capability field (`shell`, `browser`, `code`,
+  `mcp:<server>`) gates which bundled skills a deploy offers, based on whether
+  the `BROWSER`/`LOADER` bindings are configured (neither is bound by default;
+  Lite never has `shell` or any `mcp:` server). The Agents SDK `skills()`
+  extension (`agents/harness/pi`) supplies the `activate_skill` and
+  `read_skill_resource` tools, and the `iris` extension's own `skills` section
+  lists the available skills' name and one-line description, deterministically.
+  Two instruction-only skills ship bundled: `self-extend` (always available)
+  and `example` (requires `code`, with a bundled resource file). User-added
+  skills are deferred past v1.
 - Direct model lane for Azure AI Foundry and custom OpenAI-compatible endpoints.
   The configured `baseUrl` is used directly rather than routed through AI
   Gateway; API keys continue to live in the encrypted secrets store. Model
