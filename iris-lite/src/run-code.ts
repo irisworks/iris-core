@@ -32,16 +32,23 @@ export async function runCode(
 	workspace: Pick<Workspace, "runtime">,
 	args: { code: string; input?: unknown; timeoutSeconds?: number },
 ): Promise<{ text: string; isError: boolean }> {
-	const requested = args.timeoutSeconds === undefined ? RUN_CODE_DEFAULT_TIMEOUT_MS : args.timeoutSeconds * 1000;
-	const timeoutMs = Math.min(Math.max(requested, 1000), RUN_CODE_MAX_TIMEOUT_MS);
-	const handle = await workspace.runtime.exec(args.code, {
-		backend: "codemode",
-		encoding: "utf8",
-		input: args.input as never,
-		timeoutMs,
-		onInterrupt: "fail",
-	});
-	const result = await handle.result();
+	const requested = (args.timeoutSeconds ?? RUN_CODE_DEFAULT_TIMEOUT_MS / 1000) * 1000;
+	// A value that is not a finite number falls back to the default instead of skipping the cap.
+	const timeoutMs = Number.isFinite(requested) ? Math.min(Math.max(requested, 1000), RUN_CODE_MAX_TIMEOUT_MS) : RUN_CODE_DEFAULT_TIMEOUT_MS;
+	let result;
+	try {
+		const handle = await workspace.runtime.exec(args.code, {
+			backend: "codemode",
+			encoding: "utf8",
+			input: args.input as never,
+			timeoutMs,
+			onInterrupt: "fail",
+		});
+		result = await handle.result();
+	} catch (error) {
+		// The isolate could not start or the run was interrupted: say so, with the reason, as a result the model can act on.
+		return { text: `The code could not be run: ${error instanceof Error ? error.message : String(error)}`, isError: true };
+	}
 
 	const parts = [`Status: ${result.status} (exit code ${result.exitCode})`];
 	if (result.value !== undefined) parts.push(`Result:\n${clip(JSON.stringify(result.value, null, 2) ?? String(result.value))}`);

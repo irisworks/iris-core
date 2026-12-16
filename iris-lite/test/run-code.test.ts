@@ -35,6 +35,19 @@ describe("runCode", () => {
 		expect(RUN_CODE_MAX_TIMEOUT_MS).toBe(180_000);
 	});
 
+	it("falls back to the default timeout for a value that is not a finite number", async () => {
+		const { exec, workspace } = fakeWorkspace({});
+		await runCode(workspace, { code: "x", timeoutSeconds: Number.NaN });
+		expect((exec.mock.calls[0] as unknown as [string, { timeoutMs: number }])[1].timeoutMs).toBe(RUN_CODE_DEFAULT_TIMEOUT_MS);
+	});
+
+	it("returns the reason as an error when the run cannot start", async () => {
+		const workspace = { runtime: { exec: vi.fn(async () => Promise.reject(new Error("worker loader unavailable"))) } } as never;
+		const out = await runCode(workspace, { code: "x" });
+		expect(out.isError).toBe(true);
+		expect(out.text).toContain("could not be run: worker loader unavailable");
+	});
+
 	it("reports a run that did not complete as an error", async () => {
 		const { workspace } = fakeWorkspace({ status: "failed", exitCode: 1, stderr: "Error: boom" });
 		const out = await runCode(workspace, { code: "x" });
