@@ -121,4 +121,25 @@ describe("messages, stream, history, stop, reset, inject-turn - real HTTP", () =
 		expect(stopResponse.status).toBe(200);
 		expect(typeof (await stopResponse.json()).wasRunning).toBe("boolean");
 	});
+
+	it("a persisted model change applies to an open channel and before a new channel's first turn", async () => {
+		harness = await createHarness();
+		const { id } = await harness.createSession();
+		await harness.sendMessage(id, "hello");
+
+		const modelConfig = await harness.callRoute("/config/model", {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ provider: "anthropic" }),
+		});
+		expect(modelConfig.status).toBe(200);
+		expect((await modelConfig.json()).source).toBe("missing");
+
+		const changed = await harness.sendMessage(id, "use the configured model");
+		expect(changed).toMatchObject({ status: "unanswered", reason: "model_error" });
+
+		const { id: freshId } = await harness.createSession();
+		const firstTurn = await harness.sendMessage(freshId, "use the configured model immediately");
+		expect(firstTurn).toMatchObject({ status: "unanswered", reason: "model_error" });
+	});
 });

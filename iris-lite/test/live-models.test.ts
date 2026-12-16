@@ -76,6 +76,48 @@ describe("liveModels - provider/source selection", () => {
 		const { model } = liveModels(env({ IRIS_MODEL_PROVIDER: "stub" }));
 		expect(model.provider).toBe("faux");
 	});
+
+	it("requires an HTTPS base URL and model id for direct providers", async () => {
+		for (const direct of [
+			{ provider: "azure-foundry", model: "deployment", baseUrl: "http://foundry.cognitiveservices.azure.com/openai/v1" },
+			{ provider: "azure-foundry", model: "deployment", baseUrl: "https://example.com/v1" },
+			{ provider: "custom", model: "deployment", baseUrl: "not a URL" },
+			{ provider: "custom", baseUrl: "https://models.example.com/v1" },
+		]) {
+			const { model, models } = liveModels(env({ IRIS_MODEL_API_KEY: "sk" }), direct);
+			const reply = await errorMessage(models, model);
+			expect(reply.stopReason).toBe("error");
+			expect(reply.errorMessage).toContain("model_config_missing");
+		}
+	});
+
+	it("fails a valid direct model with model_key_missing when no key is configured", async () => {
+		const { model, models } = liveModels(env(), {
+			provider: "azure-foundry",
+			model: "deployment",
+			baseUrl: "https://account.cognitiveservices.azure.com/openai/v1",
+		});
+		const reply = await errorMessage(models, model);
+		expect(reply.errorMessage).toContain("model_key_missing");
+	});
+
+	it("registers Foundry models on a direct OpenAI-compatible provider", () => {
+		const { model, source } = liveModels(
+			env({ IRIS_MODEL_API_KEY: "sk-env" }),
+			{ provider: "azure-foundry", model: "deployment", baseUrl: "https://account.cognitiveservices.azure.com/openai/v1" },
+		);
+		expect(model).toEqual({ provider: "azure-foundry", id: "deployment" });
+		expect(source).toBe("env");
+	});
+
+	it("registers custom HTTPS endpoints on the direct provider", () => {
+		const { model } = liveModels(env({ IRIS_MODEL_API_KEY: "sk-env" }), {
+			provider: "custom",
+			model: "model-id",
+			baseUrl: "https://models.example.com/v1",
+		});
+		expect(model).toEqual({ provider: "custom", id: "model-id" });
+	});
 });
 
 // createAI's "binding" mode sends provider-native requests through env.AI.fetch(url, init),
@@ -105,5 +147,78 @@ describe("liveModels - the gateway wiring actually attaches the caller's key", (
 		await errorMessage(models, model).catch(() => undefined);
 		expect(seen.length).toBeGreaterThan(0);
 		expect(seen[0]!.headers.authorization).toBe("Bearer sk-oai-test");
+	});
+
+	describe("amazon-bedrock", () => {
+		const bedrock = (overrides: Partial<Env> = {}) => env({ IRIS_MODEL_PROVIDER: "amazon-bedrock", ...overrides });
+
+		it("env key: source env, default model id, selectedProvider amazon-bedrock", () => {
+			const { model, source, selectedProvider } = liveModels(bedrock({ IRIS_MODEL_API_KEY: "bk" }));
+			expect(source).toBe("env");
+			expect(selectedProvider).toBe("amazon-bedrock");
+			expect(model).toEqual({ provider: "amazon-bedrock", id: "us.anthropic.claude-sonnet-4-6" });
+		});
+
+		it("an api override key reports source api and wins over env", () => {
+			expect(liveModels(bedrock({ IRIS_MODEL_API_KEY: "bk" }), { apiKey: "bk2" }).source).toBe("api");
+			expect(liveModels(bedrock(), { apiKey: "bk2" }).source).toBe("api");
+		});
+
+		it("no key is model_key_missing, not a crash", async () => {
+			const { model, models, source } = liveModels(bedrock());
+			expect(source).toBe("missing");
+			expect((await errorMessage(models, model)).errorMessage).toContain("model_key_missing");
+		});
+
+		it("IRIS_MODEL and the override model pass through as the model id", () => {
+			expect(liveModels(bedrock({ IRIS_MODEL_API_KEY: "bk", IRIS_MODEL: "eu.amazon.nova-pro-v1:0" })).model.id).toBe("eu.amazon.nova-pro-v1:0");
+			expect(liveModels(bedrock({ IRIS_MODEL_API_KEY: "bk", IRIS_MODEL: "a.b" }), { model: "c.d" }).model.id).toBe("c.d");
+		});
+
+		it("a valid IRIS_MODEL_REGION is accepted", () => {
+			expect(liveModels(bedrock({ IRIS_MODEL_API_KEY: "bk", IRIS_MODEL_REGION: "eu-west-1" })).source).toBe("env");
+		});
+
+		it("an invalid IRIS_MODEL_REGION is model_key_missing, not a throw", async () => {
+			const { model, models, source } = liveModels(bedrock({ IRIS_MODEL_API_KEY: "bk", IRIS_MODEL_REGION: "nowhere" }));
+			expect(source).toBe("missing");
+			const reply = await errorMessage(models, model);
+			expect(reply.errorMessage).toContain("model_key_missing");
+			expect(reply.errorMessage).toContain("IRIS_MODEL_REGION");
+		});
+	});
+});
+
+describe("liveModels - direct provider wiring", () => {
+	it("sends a Foundry request to its configured host with the key, not through the AI binding", async () => {
+		const seen: { url: string; headers: Record<string, string> }[] = [];
+		const fetchImpl: typeof fetch = async (input, init) => {
+			seen.push({ url: String(input), headers: Object.fromEntries(new Headers(init?.headers).entries()) });
+			const chunk = (delta: object, finishReason: string | null) =>
+				`data: ${JSON.stringify({
+					id: "chatcmpl-test",
+					object: "chat.completion.chunk",
+					created: 1,
+					model: "deployment",
+					choices: [{ index: 0, delta, finish_reason: finishReason }],
+				})}\n\n`;
+			return new Response(`${chunk({ role: "assistant", content: "direct answer" }, null)}${chunk({}, "stop")}data: [DONE]\n\n`, {
+				headers: { "content-type": "text/event-stream" },
+			});
+		};
+		const aiFetch = vi.fn();
+		const ai = { fetch: aiFetch } as unknown as Ai;
+		const { model, models } = liveModels(
+			env({ AI: ai, IRIS_MODEL_API_KEY: "sk-direct" }),
+			{ provider: "azure-foundry", model: "deployment", baseUrl: "https://account.cognitiveservices.azure.com/openai/v1" },
+		);
+		const reply = await models.completeSimple(models.getModel(model.provider, model.id)!, {
+			messages: [{ role: "user", content: "hello", timestamp: Date.now() }],
+		}, { fetch: fetchImpl });
+		expect(reply.content).toEqual([{ type: "text", text: "direct answer" }]);
+		expect(seen).toHaveLength(1);
+		expect(seen[0]?.url).toBe("https://account.cognitiveservices.azure.com/openai/v1/chat/completions");
+		expect(seen[0]?.headers.authorization).toBe("Bearer sk-direct");
+		expect(aiFetch).not.toHaveBeenCalled();
 	});
 });

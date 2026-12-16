@@ -15,6 +15,17 @@
   the same upstream API the skill did. The credential is injected
   server-side by `fetchWithService` and never reaches the model, same as
   `service_fetch`.
+- Amazon Bedrock model lane for Iris Lite, using the Converse endpoint over Worker `fetch` with a Bedrock bearer API key. Model and region are configurable with `IRIS_MODEL` and `IRIS_MODEL_REGION`; the workerd test covers the request path and response mapping without the Node-only AWS SDK.
+- Direct model lane for Azure AI Foundry and custom OpenAI-compatible endpoints.
+  The configured `baseUrl` is used directly rather than routed through AI
+  Gateway; API keys continue to live in the encrypted secrets store. Model
+  settings are refreshed before each new turn, including on existing sessions. A stored setting that cannot be applied keeps the current model instead of failing the message, and `PUT /config/model` rejects empty strings and re-checks the stored base URL when the provider changes.
+- Split `docs/iris-lite.md` into standalone pages (M3.4): an overview, an
+  install page covering both the script and the Deploy button, a
+  configuration reference (every Worker variable and secret), an upgrade
+  guide, a troubleshooting page, a costs page, and one page per feature
+  (sessions, prompt/memory, files, models, schedules, Telegram, secrets,
+  Langfuse tracing).
 - Deploy button and no-terminal claim (M3.3): `GET /setup`, a small open
   page (no bearer gate on the markup itself - it's static, no secrets) that
   asks for the `IRIS_API_TOKEN` and drives the same `POST /telegram/claim`
@@ -60,6 +71,10 @@
   at most 4096 characters, with a typing indicator; the bot token and secrets the agent used are masked. Send errors 429/5xx retry with backoff.
   Delivery is at-least-once (the last delivered answer is recorded). `/reset`, `/stop` and `/compact` are handled
   before the model, and a message during a run steers it.
+- Control-plane parity routes: `POST /sessions/:id/warm` wakes a session,
+  `POST /sessions/:id/abort` aborts its active turn, and `GET /sessions/watch`
+  streams completed-turn activity. `POST /sessions/upload` accepts base64 JSON
+  and saves to a shared upload workspace, or to a conversation's own with `sessionId` (body capped at 16 MB); sub-agent uploads are not supported.
 - `iris-lite/` skeleton: the `@irisworks/iris-lite` package, an empty Worker, the
   thin template end users deploy from, and the `iris-lite` CI job (M1.1).
 - Bearer auth on every route except `GET /health` and `POST /telegram/webhook`
@@ -175,6 +190,11 @@
   anyone but the owner, other update types and messages with no text or caption are ignored with a
   200, silently. The chat is registered as a session, so it is listed and can be deleted. Replies,
   claiming, and files and photos follow in M2.7, M2.6 and M2.8.
+- Command approvals: the shared bash policy hard-denies secret-file and cloud-metadata requests
+  and parks confirmation-required commands for up to 24 hours. Telegram sends the owner the
+  command preview and reason in the owner's private chat, with stored secret values redacted; only
+  a reply with standalone yes/approve or no/deny releases it. One command can wait per conversation,
+  and unsupported transports fail closed. Iris Lite does not yet expose a bash or sandbox tool.
 - Secrets API (M2.9), bearer token: `GET /secrets` (metadata only), `GET /secrets/:name` (metadata,
   plus `value` only when the row is `agentReadable` and not `proxyOnly`), `PUT /secrets/:name`
   (`{ value, proxyOnly?, agentReadable? }`; `proxyOnly` implies not `agentReadable`) and
