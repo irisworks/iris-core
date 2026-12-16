@@ -26,20 +26,21 @@ export async function configModel(request: Request, env: Env, id: string): Promi
 	if (body.provider !== undefined && !REAL_PROVIDERS.has(body.provider)) {
 		return errorResponse(400, "bad_request", `provider must be one of ${[...REAL_PROVIDERS].join(", ")}`, id);
 	}
-	if (body.apiKey !== undefined && typeof body.apiKey !== "string") {
-		return errorResponse(400, "bad_request", "apiKey must be a string", id);
-	}
-	if (body.model !== undefined && typeof body.model !== "string") {
-		return errorResponse(400, "bad_request", "model must be a string", id);
-	}
-	if (body.baseUrl !== undefined && typeof body.baseUrl !== "string") {
-		return errorResponse(400, "bad_request", "baseUrl must be a string", id);
+	// An empty string would be saved and then shadow the deploy-time value, so it is not accepted.
+	for (const field of ["apiKey", "model", "baseUrl"] as const) {
+		const value = body[field];
+		if (value !== undefined && (typeof value !== "string" || value.trim() === "")) {
+			return errorResponse(400, "bad_request", `${field} must be a non-empty string`, id);
+		}
 	}
 
 	const workspace = env.IRIS_WORKSPACE.getByName("workspace");
 	const configuredProvider = (await workspace.getSetting(MODEL_PROVIDER_SETTING)) as string | undefined;
 	const provider = body.provider ?? configuredProvider ?? env.IRIS_MODEL_PROVIDER ?? "anthropic";
-	if (body.baseUrl !== undefined && !isDirectBaseUrl(provider, body.baseUrl)) {
+	// A provider switch re-checks the stored URL too: it was validated for the provider it was saved under.
+	const baseUrl = body.baseUrl ?? ((await workspace.getSetting(MODEL_BASE_URL_SETTING)) as string | undefined);
+	const direct = provider === "azure-foundry" || provider === "custom";
+	if ((body.baseUrl !== undefined || direct) && baseUrl !== undefined && !isDirectBaseUrl(provider, baseUrl)) {
 		const requirement = provider === "azure-foundry" ? "a valid HTTPS Azure AI Foundry endpoint" : "a valid HTTPS endpoint for a direct provider";
 		return errorResponse(400, "bad_request", `baseUrl must be ${requirement}`, id);
 	}
@@ -49,12 +50,12 @@ export async function configModel(request: Request, env: Env, id: string): Promi
 	// A key never lands in the plain settings table - only the encrypted secret.
 	if (body.apiKey !== undefined) await workspace.setSecret(MODEL_API_KEY_SECRET, body.apiKey, { source: "api" });
 
-	const [storedProvider, model, baseUrl, apiKey] = await Promise.all([
+	const [storedProvider, model, storedBaseUrl, apiKey] = await Promise.all([
 		workspace.getSetting(MODEL_PROVIDER_SETTING) as Promise<string | undefined>,
 		workspace.getSetting(MODEL_SETTING) as Promise<string | undefined>,
 		workspace.getSetting(MODEL_BASE_URL_SETTING) as Promise<string | undefined>,
 		workspace.getSecret(MODEL_API_KEY_SECRET),
 	]);
-	const { source } = liveModels(env, { provider: storedProvider, model, baseUrl, apiKey });
-	return Response.json({ provider: storedProvider ?? env.IRIS_MODEL_PROVIDER ?? "anthropic", model, baseUrl, source });
+	const { source } = liveModels(env, { provider: storedProvider, model, baseUrl: storedBaseUrl, apiKey });
+	return Response.json({ provider: storedProvider ?? env.IRIS_MODEL_PROVIDER ?? "anthropic", model, baseUrl: storedBaseUrl, source });
 }

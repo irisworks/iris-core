@@ -40,8 +40,22 @@ export class IrisChannel extends DurableObject<Env> {
 
 	readonly #models = liveModels(this.env);
 
-	/** Refreshes model settings and applies them to this session before a turn starts. */
+	#appliedModel = "";
+
+	/**
+	 * Refreshes model settings and applies them to this session before a turn starts. A stored setting that cannot
+	 * be applied (an unreadable key after an encryption-key rotation, say) keeps the current model: it must not
+	 * fail every message.
+	 */
 	async #applyModelOverride(): Promise<void> {
+		try {
+			await this.#refreshModel();
+		} catch (error) {
+			console.error("model override failed; keeping the current model", error);
+		}
+	}
+
+	async #refreshModel(): Promise<void> {
 		const workspace = this.env.IRIS_WORKSPACE.getByName("workspace");
 		const [provider, model, baseUrl, apiKey] = await Promise.all([
 			workspace.getSetting(MODEL_PROVIDER_SETTING) as Promise<string | undefined>,
@@ -54,7 +68,11 @@ export class IrisChannel extends DurableObject<Env> {
 		for (const p of override.models.getProviders()) this.#models.models.setProvider(p);
 		const modelRef = { provider: override.model.provider, modelId: override.model.id };
 		const root = await this.harness.root({ agent: { model: modelRef } });
-		if (!root.created) await root.session.setModel({ provider: modelRef.provider, id: modelRef.modelId });
+		const applied = `${modelRef.provider}/${modelRef.modelId}`;
+		if (!root.created && applied !== this.#appliedModel) {
+			await root.session.setModel({ provider: modelRef.provider, id: modelRef.modelId });
+		}
+		this.#appliedModel = applied;
 	}
 
 	// The conversation's files, in this object's own SQLite, so deleting the object deletes them.

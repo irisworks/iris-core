@@ -86,6 +86,23 @@ describe("PUT /config/model", () => {
 		expect(await workspace.getSecret("model-api-key")).toBe("existing-key");
 	});
 
+	it("rejects empty strings, which would shadow the deploy-time values", async () => {
+		for (const body of [{ apiKey: "" }, { model: "  " }, { baseUrl: "" }]) {
+			expect((await put({ provider: "custom", ...body })).status).toBe(400);
+		}
+		expect(workspace.getSetting("model_provider")).toBeUndefined();
+	});
+
+	it("re-checks the stored base URL when the provider changes", async () => {
+		await put({ provider: "custom", baseUrl: "https://models.example.com/v1" });
+
+		const response = await put({ provider: "azure-foundry" });
+
+		expect(response.status).toBe(400);
+		expect(workspace.getSetting("model_provider")).toBe("custom");
+		expect((await put({ provider: "anthropic" })).status).toBe(200);
+	});
+
 	it("accepts HTTPS custom OpenAI-compatible endpoints", async () => {
 		const response = await put({ provider: "custom", baseUrl: "https://models.example.com/v1" });
 		expect(response.status).toBe(200);

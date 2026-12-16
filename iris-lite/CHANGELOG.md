@@ -7,7 +7,23 @@
 - Direct model lane for Azure AI Foundry and custom OpenAI-compatible endpoints.
   The configured `baseUrl` is used directly rather than routed through AI
   Gateway; API keys continue to live in the encrypted secrets store. Model
-  settings are refreshed before each new turn, including on existing sessions.
+  settings are refreshed before each new turn, including on existing sessions. A stored setting that cannot be applied keeps the current model instead of failing the message, and `PUT /config/model` rejects empty strings and re-checks the stored base URL when the provider changes.
+- Split `docs/iris-lite.md` into standalone pages (M3.4): an overview, an
+  install page covering both the script and the Deploy button, a
+  configuration reference (every Worker variable and secret), an upgrade
+  guide, a troubleshooting page, a costs page, and one page per feature
+  (sessions, prompt/memory, files, models, schedules, Telegram, secrets,
+  Langfuse tracing).
+- Deploy button and no-terminal claim (M3.3): `GET /setup`, a small open
+  page (no bearer gate on the markup itself - it's static, no secrets) that
+  asks for the `IRIS_API_TOKEN` and drives the same `POST /telegram/claim`
+  and `GET /setup/status` routes the terminal installer uses, showing the
+  `t.me` claim link and polling until claimed. The template's
+  `.dev.vars.example` now also lists `TELEGRAM_BOT_TOKEN` and
+  `IRIS_MODEL_PROVIDER`/`IRIS_MODEL_API_KEY` as required fields (with
+  descriptions in `package.json`), since the Deploy-button form has no later
+  step to set them the way the terminal installer does. A
+  "Deploy to Cloudflare" button in the repo README.
 - Upgrade notes for an `iris-lite` install (M3.2): `docs/RELEASING.md`
   ("Upgrading an `iris-lite` install") covers bumping the template's
   dependency, the `wrangler.jsonc` migration entry a future release's added
