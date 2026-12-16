@@ -9,6 +9,9 @@
   hand, never a push to `iris-lite` or a schedule. See `docs/RELEASING.md`
   ("Publishing @irisworks/iris-lite to npm"). The package itself now ships a
   built `dist/` (not TypeScript source) and is no longer `private`.
+- `GET /setup/status`'s `latestVersion` (M3.2): the newest `@irisworks/iris-lite` version on the
+  public npm registry, cached in settings for a few hours. `null` if the registry cannot be reached,
+  or if nothing is published there yet (confirmed with a real 404 - the package is not on npm yet).
 - The template (M3.2): `.dev.vars.example` now lists only the two secrets the
   Worker cannot run usefully without (`IRIS_API_TOKEN`, `IRIS_ENCRYPTION_KEY`)
   - a blank "optional" entry there blocks the Cloudflare Deploy-button form,
