@@ -63,5 +63,5 @@ chat, not in groups:
 - Only one command can wait for approval in a conversation. The request expires after 24 hours;
   a timeout or denial leaves the command unexecuted.
 
-This pattern-based policy is an accidental-use guard, not a security boundary. Iris Lite does not
-currently provide a bash or sandbox tool, so this gate does not add shell access by itself.
+This pattern-based policy is an accidental-use guard, not a security boundary. It applies to the
+`bash` tool; see [Shell sandbox](iris-lite-sandbox), which is off by default.

@@ -14,6 +14,7 @@
 		"iris-lite-schedules",
 		"iris-lite-telegram",
 		"iris-lite-secrets",
+		"iris-lite-sandbox",
 		"iris-lite-langfuse",
 		"iris-lite-upgrading",
 		"iris-lite-troubleshooting",

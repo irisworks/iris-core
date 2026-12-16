@@ -25,6 +25,7 @@ import { liveModels, MODEL_API_KEY_SECRET, MODEL_BASE_URL_SETTING, MODEL_PROVIDE
 import { OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
 import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
 import { answerText, chatTarget, commandOf, runCommand, TelegramReplies } from "./telegram-reply";
+import { runSandboxCommand, SANDBOX_IDLE_MS, stopSandbox } from "./sandbox";
 
 /**
  * One IrisChannel per conversation. Wraps PiHarness so it can run an AI
@@ -183,6 +184,21 @@ export class IrisChannel extends DurableObject<Env> {
 		return storeAttachment(this.#workspace, name, bytes);
 	}
 
+	/** Runs a command in the sandbox, with the idle stop re-armed before and after so a long command is never cut off. */
+	async #runInSandbox(command: string): Promise<{ text: string; isError: boolean }> {
+		await this.ctx.storage.setAlarm(Date.now() + SANDBOX_IDLE_MS);
+		try {
+			return await runSandboxCommand(this.ctx.container, command);
+		} finally {
+			await this.ctx.storage.setAlarm(Date.now() + SANDBOX_IDLE_MS);
+		}
+	}
+
+	/** The idle stop: nothing else uses this object's alarm. */
+	async alarm(): Promise<void> {
+		await stopSandbox(this.ctx.container);
+	}
+
 	/** Wakes the conversation object without submitting a message. */
 	warm(): void {}
 
@@ -230,6 +246,7 @@ export class IrisChannel extends DurableObject<Env> {
 		},
 		schedules: this.ctx.id.name ? this.#schedulesFor(this.ctx.id.name) : undefined,
 		fileTools: fileTools(this.#workspace),
+		bash: this.env.IRIS_SANDBOX_ENABLED === "true" ? (command) => this.#runInSandbox(command) : undefined,
 		browserTool: this.#browser ? browserTool(this.#browser) : undefined,
 		approval: {
 			request: (request) => this.#requestApproval(request),

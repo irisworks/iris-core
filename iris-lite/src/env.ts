@@ -12,6 +12,7 @@ export interface Env extends LangfuseEnv {
 	LOADER?: WorkerLoader;
 	AI: Ai;
 	IRIS_API_TOKEN: string;
+	IRIS_SANDBOX_ENABLED?: string;
 	TELEGRAM_BOT_TOKEN?: string; // blank until Telegram is set up
 	IRIS_ENCRYPTION_KEY: string;
 	IRIS_MODEL_PROVIDER?: string; // defaults to the bring-your-own-key provider

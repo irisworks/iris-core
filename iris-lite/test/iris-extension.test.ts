@@ -40,6 +40,7 @@ async function open(
 		limitedModel,
 		schedules,
 		secrets,
+		bash,
 		browserTool,
 	}: {
 		memory?: ReturnType<typeof fakeMemory>;
@@ -48,6 +49,7 @@ async function open(
 		limitedModel?: boolean;
 		schedules?: Parameters<typeof irisRegistry>[0]["schedules"];
 		secrets?: Parameters<typeof irisRegistry>[0]["secrets"];
+		bash?: Parameters<typeof irisRegistry>[0]["bash"];
 		browserTool?: Parameters<typeof irisRegistry>[0]["browserTool"];
 	} = {},
 ) {
@@ -60,6 +62,7 @@ async function open(
 		limitedModel,
 		schedules,
 		secrets,
+		bash,
 		browserTool,
 	});
 	const harness = await Harness.open(new MemoryStorage(), { models: stub.models, registry }, ctx);
@@ -244,6 +247,46 @@ describe("iris extension", () => {
 			);
 			await t.turn("make a todo file");
 			expect(await workspace.fs.readFile("/workspace/todo.md", "utf8")).toBe("- buy coffee");
+			await t.close();
+		});
+	});
+
+	describe("bash sandbox", () => {
+		it("offers the tool only when a sandbox runner is configured", () => {
+			const names = (bash?: Parameters<typeof irisRegistry>[0]["bash"]) =>
+				irisRegistry({ transportId: () => "api", constitutionOverride: async () => undefined, memory: fakeMemory(), bash })
+					.snapshot()
+					.tools()
+					.map((t) => t.tool.name);
+			expect(names()).not.toContain("bash");
+			expect(names(async () => ({ text: "ok", isError: false }))).toContain("bash");
+		});
+
+		it("runs allowed commands, rejects denied or approval-required commands, and enforces the command cap", async () => {
+			const commands: string[] = [];
+			const t = await open(
+				{ transport: "api" },
+				{
+					bash: async (command) => {
+						commands.push(command);
+						return { text: "sandbox output", isError: false };
+					},
+					script: [
+						call("bash", { command: "printf safe" }),
+						call("bash", { command: "cat .env" }),
+						call("bash", { command: "terraform destroy" }),
+						call("bash", { command: "x".repeat(10_001) }),
+						fauxAssistantMessage("done"),
+					],
+				},
+			);
+			await t.turn("run shell commands");
+			const results = await t.toolResults();
+			expect(commands).toEqual(["printf safe"]);
+			expect(results[0]).toContain("sandbox output");
+			expect(results[1]).toContain("Command denied");
+			expect(results[2]).toContain("requires user approval");
+			expect(results[3]).toContain("longer than 10000 characters");
 			await t.close();
 		});
 	});
