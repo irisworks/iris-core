@@ -17,12 +17,14 @@ only when every one of its requirements is available on this deploy:
 | Requirement | Available when |
 | --- | --- |
 | `shell` | the opt-in container sandbox is on (`IRIS_SANDBOX_ENABLED=true`) |
-| `browser` | the `BROWSER` binding (Browser Rendering) is configured |
+| `browser` | the `BROWSER` binding (Browser Rendering) **and** the `LOADER` binding are configured |
 | `code` | the `LOADER` binding (Worker Loader, currently in beta) is configured |
 | `mcp:<server>` | that MCP server (see [MCP](iris-lite-mcp)) is configured and was reachable this wake |
 
-None of these are on by default. To unlock a skill that requires `browser` or
-`code`, add the binding to `wrangler.jsonc`:
+The standard `wrangler.jsonc` already declares the `BROWSER` and `LOADER`
+bindings, so `browser` and `code` are available on a standard deploy (`npx wrangler
+deploy --dry-run` lists the bindings). Only `shell` is off by default. If you removed a
+binding from your own `wrangler.jsonc`, add it back to unlock the matching skills:
 
 ```jsonc
 "browser": { "binding": "BROWSER" },

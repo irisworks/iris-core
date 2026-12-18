@@ -7,7 +7,7 @@ description: Screen-by-screen walkthrough of the no-terminal Cloudflare install.
 
 The [Deploy to Cloudflare button](../README.md#iris-lite-serverless) is the
 no-terminal install: no `node`, no `wrangler`, nothing typed. Prefer a
-terminal? See [the installer script](iris-lite.md#models) instead - this page
+terminal? See [the installer script](iris-lite-install#the-script) instead - this page
 covers the button.
 
 1. **Sign in.** Cloudflare asks you to sign in (or create an account), then

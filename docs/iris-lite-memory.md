@@ -16,7 +16,8 @@ the conversation.
 - `channel`: formatting rules for where the chat happens. Telegram conversations
   get Telegram's rules; others get a short API default.
 - `memory`: the agent's persistent notes, in three layers (below).
-- `skills`: left out until skills exist.
+- `skills`: the name and one-line description of each skill available on this
+  deploy (see [Skills](iris-lite-skills)).
 
 ## Memory layers
 
