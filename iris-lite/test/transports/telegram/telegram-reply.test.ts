@@ -44,6 +44,16 @@ describe("helpers", () => {
 	it("takes the text parts of an assistant message", () => {
 		expect(answerText([{ role: "assistant", content: [{ type: "text", text: "Hi " }, { type: "toolCall" }, { type: "text", text: "there" }] }])).toBe("Hi there");
 	});
+
+	// IRIS-324: on the Workers AI lane, the gpt-oss "Harmony" chat format's special tokens
+	// (channel delimiters) have leaked into a reply as raw text - the model wire passes
+	// `delta.content` through with no awareness of that format. Stripped here as a backstop,
+	// since the real fix belongs in the model wire's own parsing, not in Iris Lite.
+	it("strips a leaked Harmony-format special token instead of showing it raw", () => {
+		expect(answerText([{ role: "assistant", content: [{ type: "text", text: "<|start|>assistant<|channel|>final<|message|>Hi there" }] }])).toBe(
+			"assistantfinalHi there",
+		);
+	});
 });
 
 describe("replyFor", () => {

@@ -1,5 +1,6 @@
 import { redactKnownSecrets } from "@irisworks/iris-runtime/redact";
 import { TG_MAX_CHARS, toTelegramHtmlChunks } from "@irisworks/iris-runtime/telegram-format";
+import { stripModelArtifacts } from "../../agent/model-artifacts";
 
 /** A reply longer than this many Telegram messages is cut: the model should not flood a chat. */
 const MAX_CHUNKS = 8;
@@ -27,12 +28,12 @@ export function commandOf(text: string): "reset" | "stop" | "compact" | undefine
 
 /** The text parts of a pi-ai assistant message, joined. Empty for a tool-calling message with no text. */
 export function answerText(messages: readonly unknown[] | undefined): string {
-	return (messages ?? [])
+	const text = (messages ?? [])
 		.flatMap((m: any) => (m?.role === "assistant" && Array.isArray(m.content) ? m.content : []))
 		.filter((part: any) => part?.type === "text" && typeof part.text === "string")
 		.map((part: any) => part.text as string)
-		.join("")
-		.trim();
+		.join("");
+	return stripModelArtifacts(text).trim();
 }
 
 /** Sent when the model's final message has no text (a tool call it never followed up, or a cut-off reasoning turn), so the chat is never left silent. */
