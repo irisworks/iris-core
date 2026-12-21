@@ -52,7 +52,10 @@ Check `status.telegram` in order:
 
 - Check the Worker's logs for the request id in the response's
   `X-Iris-Request-Id` header (or the `error.message`, which is generic on
-  purpose - the detail is in the logs, not the response).
+  purpose - the detail is in the logs, not the response). Workers Logs are
+  off by default (see [Configuration](iris-lite-configuration)) - for a quick
+  look without turning anything on, run `wrangler tail <worker name>` and
+  reproduce the failing request while it's connected.
 - A long-running turn with `wait: false` still shows as `pending` on
   `GET /sessions/:id/operations/:opId` until it settles - that's normal, not
   stuck. A truly stuck turn can be stopped with `POST /sessions/:id/stop`.

@@ -68,4 +68,7 @@ first; a typo in the id no longer starts a new conversation.
 Every response carries an `X-Iris-Request-Id` header (the one you send, if it
 is up to 64 letters, digits, `_` or `-`, or a generated one). An unexpected
 error answers a generic message with that id, and the detail goes to the
-Worker's logs - check them if a response looks like `internal_error`.
+Worker's logs - check them if a response looks like `internal_error`. Workers
+Logs are off by default (see [Configuration](iris-lite-configuration)); for a
+quick look without turning anything on, `wrangler tail <worker name>` streams
+requests live.
