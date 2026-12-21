@@ -69,6 +69,37 @@ describe("PUT /config/model", () => {
 		expect(await workspace.getSecret("model-api-key")).toBe("foundry-key");
 	});
 
+	// #344: the direct lane has no pricing table of its own, so without an operator-set rate
+	// every generation's cost silently reports as 0, even on a real paid deployment.
+	it("accepts and stores cost rates for the azure-foundry/custom lane", async () => {
+		const response = await put({
+			provider: "azure-foundry",
+			model: "deployment",
+			baseUrl: "https://account.cognitiveservices.azure.com/openai/v1",
+			apiKey: "foundry-key",
+			costPerMillionInput: 0.3,
+			costPerMillionOutput: 1.2,
+		});
+		expect(response.status).toBe(200);
+		const result = (await response.json()) as { costPerMillionInput?: number; costPerMillionOutput?: number };
+		expect(result.costPerMillionInput).toBe(0.3);
+		expect(result.costPerMillionOutput).toBe(1.2);
+		expect(workspace.getSetting("model_cost_input_per_million")).toBe(0.3);
+		expect(workspace.getSetting("model_cost_output_per_million")).toBe(1.2);
+	});
+
+	it("rejects a negative or non-number cost rate", async () => {
+		for (const bad of [-1, "0.3", Number.NaN, Number.POSITIVE_INFINITY]) {
+			const response = await put({ provider: "azure-foundry", model: "m", baseUrl: "https://a.cognitiveservices.azure.com/openai/v1", apiKey: "k", costPerMillionInput: bad });
+			expect(response.status).toBe(400);
+		}
+	});
+
+	it("rejects a cost rate for a provider other than azure-foundry/custom", async () => {
+		const response = await put({ provider: "anthropic", apiKey: "k", costPerMillionInput: 1 });
+		expect(response.status).toBe(400);
+	});
+
 	it("rejects an invalid Foundry base URL without changing settings", async () => {
 		for (const baseUrl of ["http://account.cognitiveservices.azure.com/openai/v1", "https://example.com/v1"]) {
 			const response = await put({ provider: "azure-foundry", baseUrl });

@@ -24,6 +24,12 @@
   earlier real failure, twice, with the tool never actually called again.
   Confirmed fixed live, with a real voice note transcribed correctly on the
   first retry after replacing the key. See `docs/iris-lite-secrets.md`.
+- Iris Lite: `PUT /config/model` now accepts `costPerMillionInput` and
+  `costPerMillionOutput` for the `azure-foundry`/`custom` direct model lane.
+  No pricing table covers a self-hosted or BYOK endpoint, so Langfuse always
+  showed $0.00 cost for it, even on a real paid deployment. Confirmed fixed
+  live, with a real DeepSeek-via-Azure-Foundry turn now showing a correct,
+  non-zero cost in Langfuse. See `docs/iris-lite-configuration.md`.
 
 ## [1.14.0] - 2026-12-11
 
