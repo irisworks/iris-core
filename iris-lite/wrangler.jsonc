@@ -16,7 +16,8 @@
 		{ "tag": "v1", "new_sqlite_classes": ["IrisChannel", "IrisWorkspace"] }
 	],
 	"ai": { "binding": "AI" }
-	// Worker Loader (`"worker_loaders": [{ "binding": "LOADER" }]`, currently in beta) and
-	// Browser Rendering (`"browser": { "binding": "BROWSER" }`) are optional: add either to
-	// unlock the skills that `require: [code]` or `[browser]`. Neither is bound by default.
+	// Worker Loader (`"worker_loaders"` above, currently in beta) and Browser Rendering
+	// (`"browser"` above) are both bound by default, unlocking the skills that `require: [code]`
+	// or `[browser]`. An install whose wrangler.jsonc predates them can still remove either -
+	// see docs/iris-lite-configuration.md's Bindings section.
 }
