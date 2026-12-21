@@ -4,6 +4,14 @@
 
 ### Fixed
 
+- Iris Lite: the Telegram bot no longer replies with a raw model token (such
+  as `<|start|>assistant<|channel|>`) instead of an answer, on the Workers AI
+  lane. gpt-oss's "Harmony" chat format uses special tokens to separate
+  channels inside one completion, and the model wire passes the model's text
+  straight through with no awareness of that format, so such a token can ride
+  along unparsed. Both places Iris Lite assembles final text for a person
+  (the HTTP API/history path and the Telegram path) now strip a leaked token
+  before it reaches them. See `docs/iris-lite-models.md`.
 - Iris Lite: a confirm-class shell command (such as `terraform destroy`) can
   no longer run in a conversation where approval isn't actually deliverable
   (a Telegram group, the HTTP API). `canAskApproval` was a boolean computed

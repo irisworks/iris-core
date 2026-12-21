@@ -36,7 +36,12 @@ Bring your own key is the default; Workers AI is the no-key-needed option.
 - The Workers AI path defaults to a tool-calling-capable model
   (`@cf/openai/gpt-oss-120b`, confirmed against the account), and a
   conversation on it is told to mention, once, that it is the limited,
-  no-key-needed option.
+  no-key-needed option. That model's "Harmony" chat format uses special
+  tokens (`<|start|>`, `<|channel|>`, `<|message|>`, ...) to separate channels
+  inside one completion; the model wire doesn't parse that format, so a token
+  the model emits as plain content instead of a real boundary can ride along
+  unparsed. Iris Lite strips a leaked token before a reply reaches a person,
+  as a backstop, not a real Harmony parser.
 
 ## Amazon Bedrock
 
