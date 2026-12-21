@@ -36,7 +36,7 @@ import {
 } from "../models/live-models";
 import { OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
 import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
-import { chatTarget, commandOf, deliverAnswer, runCommand, TelegramReplies } from "../transports/telegram/telegram-reply";
+import { chatTarget, commandOf, deliverAnswer, EMPTY_ANSWER_REPLY, runCommand, TelegramReplies } from "../transports/telegram/telegram-reply";
 import { availableSkills } from "../skills";
 import { runCodeBackend, runCodeTool } from "../tools/run-code";
 import { runSandboxCommand, SANDBOX_IDLE_MS, stopSandbox } from "../tools/sandbox";
@@ -439,7 +439,7 @@ export class IrisChannel extends DurableObject<Env> {
 	async waitForMessage(operationId: string, timeoutMs: number): Promise<{ status: "done" | "unanswered"; text?: string; reason?: string }> {
 		const result = await this.harness.wait(operationId, { signal: AbortSignal.timeout(timeoutMs) });
 		await this.#loadSecrets();
-		return { status: result.status, text: mask(result.text), reason: mask(result.reason) };
+		return { status: result.status, text: answeredText(result), reason: mask(result.reason) };
 	}
 
 	/** A non-blocking peek at one operation, for GET /sessions/:id/operations/:opId. */
@@ -449,7 +449,7 @@ export class IrisChannel extends DurableObject<Env> {
 		try {
 			const result = await this.harness.wait(operationId, { signal: AbortSignal.timeout(OPERATION_PEEK_TIMEOUT_MS) });
 			await this.#loadSecrets();
-			return result.status === "done" ? { status: "done", text: mask(result.text) } : { status: "error", reason: mask(result.reason) };
+			return result.status === "done" ? { status: "done", text: answeredText(result) } : { status: "error", reason: mask(result.reason) };
 		} catch {
 			// Neither queued/running nor settled within the peek window - an unknown or stale id. Pending is the honest "don't know yet" answer.
 			return { status: "pending" };
@@ -534,3 +534,16 @@ export class IrisChannel extends DurableObject<Env> {
 }
 
 const mask = (text: string | undefined) => (text === undefined ? undefined : redactKnownSecrets(text));
+
+/**
+ * A "done" operation's text for the API, with the same empty-answer fallback Telegram already gets
+ * (IRIS-347): a run can answer with no text at all - a tool call it never followed up, or a cut-off
+ * reasoning turn - and `result.text` is then `""`, not `undefined`. Left as-is, an API caller sees a bare
+ * empty string with no signal that anything went wrong; this gives it the same clear notice a Telegram
+ * user already gets instead.
+ */
+function answeredText(result: { status: string; text?: string }): string | undefined {
+	if (result.status !== "done") return mask(result.text);
+	const text = mask(result.text);
+	return text === undefined || text === "" ? EMPTY_ANSWER_REPLY : text;
+}
