@@ -8,6 +8,10 @@
   deployment. The client now uses a JSON schema validator built for the
   Workers runtime instead of the SDK's default (which built validators with
   `new Function(...)`, rejected there). See `docs/iris-lite-mcp.md`.
+- Iris Lite: the `bash` tool now reports a genuine sandbox infrastructure
+  failure (the container not finishing its start before the first command, for
+  example) as a normal tool result the agent can read and answer about,
+  instead of an uncaught error. See `docs/iris-lite-sandbox.md`.
 
 ## [1.14.0] - 2026-12-11
 

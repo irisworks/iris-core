@@ -157,8 +157,15 @@ function bashTool(run: NonNullable<IrisExtensionOptions["bash"]>, canAskApproval
 			if (policy.action === "confirm" && !canAskApproval) {
 				throw new Error(`Command requires user approval and was not run: ${policy.reason}. Approval is not available in this conversation.`);
 			}
-			const result = await run(command);
-			return { output: [{ type: "text", text: result.text }], isError: result.isError };
+			try {
+				const result = await run(command);
+				return { output: [{ type: "text", text: result.text }], isError: result.isError };
+			} catch (error) {
+				// A thrown error (not a normal command failure) ends the whole task as failed instead of a tool
+				// result the model can see and the user gets a reply about (IRIS-339) - report it as a result instead.
+				const message = error instanceof Error ? error.message : String(error);
+				return { output: [{ type: "text", text: `The command could not be run: ${message}` }], isError: true };
+			}
 		},
 	});
 }
