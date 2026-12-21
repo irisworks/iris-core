@@ -60,8 +60,8 @@ look up and update them without reading each conversation's own object.
   workspaces.
 
 Every route that takes a session id (`message`, `operations`, `stream`,
-`history`, `stop`, `reset`, `inject-turn`, `attachments`, `warm`, `abort`)
-answers `404 session not found` for an id that was never created, was
+`history`, `stop`, `reset`, `inject-turn`, `attachments`, `warm`, `abort`, and
+the `sessionId` field of `/sessions/upload`) answers `404 session not found` for an id that was never created, was
 deleted, or is still being deleted. Create the session with `POST /sessions`
 first; a typo in the id no longer starts a new conversation.
 

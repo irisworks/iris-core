@@ -25,6 +25,8 @@ const routes: Array<{ name: string; method: string; path: string; body?: string 
 	{ name: "reset", method: "POST", path: "reset" },
 	{ name: "inject-turn", method: "POST", path: "inject-turn", body: JSON.stringify({ text: "x" }) },
 	{ name: "attachments", method: "POST", path: "attachments", body: "x" },
+	{ name: "warm", method: "POST", path: "warm" },
+	{ name: "abort", method: "POST", path: "abort" },
 ];
 
 const call = (env: Env, route: (typeof routes)[number]) =>
@@ -53,6 +55,16 @@ describe("session routes check the registry first", () => {
 			expect(reached).toEqual([]);
 		});
 	}
+
+	it("also refuses a deleting or unknown sessionId on the base64 workspace upload", async () => {
+		const upload = (env: Env) =>
+			worker.fetch(new Request("https://example.com/sessions/upload", { method: "POST", headers: { Authorization: "Bearer s3cret" }, body: JSON.stringify({ filename: "a.txt", contentBase64: "eA==", sessionId: "nope" }) }), env);
+		for (const row of [undefined, { id: "nope", status: "deleting" as const }]) {
+			const { env, reached } = makeEnv(row);
+			expect((await upload(env)).status).toBe(404);
+			expect(reached).toEqual([]);
+		}
+	});
 
 	it("lets an active session through to its conversation", async () => {
 		const { env, reached } = makeEnv({ id: "nope", status: "active" });

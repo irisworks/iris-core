@@ -149,8 +149,9 @@ async function uploadWorkspaceAttachment(request: Request, env: Env, id: string)
 		return errorResponse(400, "bad_request", "invalid sessionId", id);
 	}
 	// Only a conversation's own workspace is read by its agent; without a sessionId the file goes to a shared one.
-	if (body.sessionId !== undefined && !(await env.IRIS_WORKSPACE.getByName("workspace").getSession(body.sessionId))) {
-		return errorResponse(404, "not_found", "session not found", id);
+	if (body.sessionId !== undefined) {
+		const missing = await requireSession(env, id, body.sessionId);
+		if (missing) return missing;
 	}
 
 	let file: Uint8Array;
@@ -172,8 +173,8 @@ async function controlPlaneSessionAction(
 	action: "warm" | "abort",
 ): Promise<Response> {
 	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST", id);
-	const workspace = env.IRIS_WORKSPACE.getByName("workspace");
-	if (!(await workspace.getSession(sessionId))) return errorResponse(404, "not_found", "session not found", id);
+	const missing = await requireSession(env, id, sessionId);
+	if (missing) return missing;
 	const channel = env.IRIS_CHANNEL.getByName(sessionId);
 	if (action === "warm") await channel.warm();
 	else await channel.abort();

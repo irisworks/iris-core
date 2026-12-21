@@ -230,7 +230,7 @@ describe("iris-lite router", () => {
 			const calls: string[] = [];
 			const actionEnv = {
 				IRIS_API_TOKEN: "s3cret",
-				IRIS_WORKSPACE: { getByName: () => ({ getSession: async () => ({ id }) }) },
+				IRIS_WORKSPACE: { getByName: () => ({ getSession: async () => ({ id, status: "active" }) }) },
 				IRIS_CHANNEL: {
 					getByName: (sessionId: string) => ({
 						warm: async () => calls.push(`warm:${sessionId}`),
