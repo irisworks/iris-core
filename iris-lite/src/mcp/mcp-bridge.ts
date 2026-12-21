@@ -62,7 +62,11 @@ async function connectServer(server: McpServerRow, secrets: McpSecretReader): Pr
 	// refuses ("Code generation from strings disallowed"). The cfworker validator does the same job without it.
 	const client = new Client({ name: "iris-lite", version: "1" }, { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() });
 	try {
-		const transport = new StreamableHTTPClientTransport(new URL(server.url), { fetch: await authorizedFetch(server, secrets) });
+		const transport = new StreamableHTTPClientTransport(new URL(server.url), {
+			fetch: await authorizedFetch(server, secrets),
+			// Pinned, not left to the SDK default: a server must not bounce the Worker (and its stored headers) to another origin, such as the metadata address.
+			redirectPolicy: "same-origin",
+		});
 		await withTimeout(client.connect(transport), CONNECT_TIMEOUT_MS, `connecting to MCP server "${server.name}"`);
 		const { tools } = await withTimeout(client.listTools(), CONNECT_TIMEOUT_MS, `listing tools from MCP server "${server.name}"`);
 		return { client, tools };

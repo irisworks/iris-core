@@ -29,8 +29,9 @@ The URL must point at a public host. `localhost`, loopback, private and
 link-local addresses (including the cloud metadata address `169.254.169.254`)
 and internal names such as `*.internal` or `*.local` are refused with `400`.
 `headers` are only accepted with an `https://` URL, so a token never travels in
-clear text; a plain `http://` server is allowed only with no headers. These
-checks run when the server is saved, not on a server that was stored earlier.
+clear text; a plain `http://` server is allowed only with no headers. A
+redirect to another origin is never followed. The host checks run when the server is
+saved, not on a server that was stored earlier.
 
 ## Where a header's value lives
 

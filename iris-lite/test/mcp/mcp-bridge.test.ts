@@ -74,6 +74,31 @@ describe("mcpBridge", () => {
 		expect(stub.calls).toEqual([{ text: "hello" }]);
 	});
 
+	it("does not follow a redirect to another origin, so a stored server cannot bounce the Worker to an internal address", async () => {
+		let hitsOnTarget = 0;
+		const target = createServer((_req, res) => {
+			hitsOnTarget++;
+			res.writeHead(200).end("{}");
+		});
+		await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+		const targetPort = (target.address() as { port: number }).port;
+		const redirector = createServer((_req, res) => res.writeHead(307, { location: `http://127.0.0.1:${targetPort}/mcp` }).end());
+		await new Promise<void>((resolve) => redirector.listen(0, "127.0.0.1", resolve));
+		servers.push(
+			{ close: () => new Promise<void>((resolve) => target.close(() => resolve())) },
+			{ close: () => new Promise<void>((resolve) => redirector.close(() => resolve())) },
+		);
+		const warn = console.warn;
+		console.warn = () => {};
+		try {
+			const { ready } = await mcpBridge([row("demo", `http://127.0.0.1:${(redirector.address() as { port: number }).port}/mcp`)], { get: async () => undefined });
+			expect(ready).toEqual([]);
+			expect(hitsOnTarget).toBe(0);
+		} finally {
+			console.warn = warn;
+		}
+	});
+
 	it("an unreachable server is skipped with a warning, never failing the whole bridge", async () => {
 		const reachable = await startStubServer();
 		servers.push(reachable);
