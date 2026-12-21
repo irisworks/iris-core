@@ -59,6 +59,34 @@ upgrade.
 | `LANGFUSE_TIMEOUT_MS` | `5000` | Bounds each export request. |
 | `LANGFUSE_CAPTURE_IO` | `true` | `false` sends no prompt, reply or tool payload - just names, timings, tokens and cost. |
 
+## Workers Logs and Traces (Cloudflare's own observability, not Langfuse)
+
+The template's `wrangler.jsonc` sets no `observability` key, so Cloudflare's own
+Workers Logs and Workers Traces are **off by default** - the dashboard's
+Workers & Pages > *your Worker* > Observability tab shows both disabled, and
+there is nothing to query there. This is separate from the Langfuse tracing
+section above, which is Iris's own per-turn trace of token, cost and
+tool-call detail and works independently.
+
+To see request-level logs or traces in the dashboard, add to `wrangler.jsonc`:
+
+```jsonc
+"observability": {
+  "enabled": true,
+  "head_sampling_rate": 1 // 1 = log every request; lower it to sample and cut cost
+}
+```
+
+Workers Logs/Traces are billed by log volume once enabled (see
+[Cloudflare's Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)) -
+that's why the template leaves it off rather than turning it on for every
+install. `head_sampling_rate` trades completeness for cost.
+
+For a quick look at what the Worker is doing right now, without enabling
+anything or paying for persisted storage, run `npx wrangler tail` (or
+`wrangler tail <name>` from outside the project) - it streams live logs for as
+long as it's running, regardless of the `observability` setting above.
+
 ## Bindings (set in `wrangler.jsonc`, not as variables)
 
 | Name | What it's for |
