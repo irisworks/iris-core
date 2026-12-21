@@ -1,3 +1,4 @@
+import { isPublicHost } from "../http/public-host";
 import { createAI } from "agents/models/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
@@ -102,6 +103,7 @@ export function isDirectBaseUrl(provider: string, value: string): boolean {
 	try {
 		const url = new URL(value);
 		if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return false;
+		if (!isPublicHost(url.hostname)) return false;
 		if (provider === "azure-foundry") return url.hostname.endsWith(".cognitiveservices.azure.com");
 		return provider === "custom";
 	} catch {

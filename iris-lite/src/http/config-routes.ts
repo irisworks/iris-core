@@ -41,7 +41,7 @@ export async function configModel(request: Request, env: Env, id: string): Promi
 	const baseUrl = body.baseUrl ?? ((await workspace.getSetting(MODEL_BASE_URL_SETTING)) as string | undefined);
 	const direct = provider === "azure-foundry" || provider === "custom";
 	if ((body.baseUrl !== undefined || direct) && baseUrl !== undefined && !isDirectBaseUrl(provider, baseUrl)) {
-		const requirement = provider === "azure-foundry" ? "a valid HTTPS Azure AI Foundry endpoint" : "a valid HTTPS endpoint for a direct provider";
+		const requirement = provider === "azure-foundry" ? "a valid HTTPS Azure AI Foundry endpoint" : "a valid HTTPS endpoint for a direct provider, on a public host (not localhost, a private or link-local address, or an internal name)";
 		return errorResponse(400, "bad_request", `baseUrl must be ${requirement}`, id);
 	}
 	// Switching provider drops the previous provider's stored model id and key unless this request replaces them.
