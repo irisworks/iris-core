@@ -23,7 +23,9 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 
 	const accountId = await prompt("Cloudflare account id: ");
 	const apiToken = await prompt("Cloudflare API token (Workers Scripts Edit, AI Gateway Edit): ");
-	const telegramBotToken = await prompt("Telegram bot token (from @BotFather): ");
+	const telegramBotToken = (await prompt("Telegram bot token (from @BotFather): ")).trim();
+	// On every run, before anything is stored: a typo on a re-run would otherwise replace the working token and silence the bot.
+	await claim.checkBotToken(telegramBotToken);
 
 	let modelProvider = await prompt("Model provider (anthropic/openai/workers-ai) [anthropic]: ");
 	modelProvider = modelProvider || "anthropic";

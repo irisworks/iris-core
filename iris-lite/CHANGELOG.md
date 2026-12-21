@@ -273,6 +273,7 @@
 
 ### Fixed
 
+- The installer now checks the Telegram bot token with `getMe` right after it is typed, on every run and before anything is stored or deployed (IRIS-317). Before, a typo on a re-run silently replaced the working token and the bot went quiet, and on a fresh install the token was only checked after the secrets were set and the Worker deployed.
 - The Telegram bot no longer stays silent when the model's final message has no text: the chat gets "I could not finish that. Please try again." and the Worker log says why (stop reason and message parts, never the text) (IRIS-316). A run that fails outright is not covered yet.
 - A message, history, stream, stop, reset, inject-turn or attachment call for a session id that was never created, or was deleted, now answers `404 session not found` (IRIS-321). Before, an unknown id ran a full turn in an unlisted conversation that `DELETE` could not remove, and a deleted id answered `500`.
 - A shell command that needs the owner's confirmation now runs once the owner approves it. The `bash` tool used to re-check the command after the approval hook had passed it and refuse it again, so approved commands never ran. In a conversation with no way to ask for approval it is still refused.
