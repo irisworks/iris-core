@@ -27,7 +27,7 @@ import { irisRegistry } from "./iris-registry";
 import { liveModels, MODEL_API_KEY_SECRET, MODEL_BASE_URL_SETTING, MODEL_PROVIDER_SETTING, MODEL_SETTING } from "../models/live-models";
 import { OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
 import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
-import { chatTarget, commandOf, replyFor, runCommand, TelegramReplies } from "../transports/telegram/telegram-reply";
+import { chatTarget, commandOf, deliverAnswer, runCommand, TelegramReplies } from "../transports/telegram/telegram-reply";
 import { availableSkills } from "../skills";
 import { runCodeBackend, runCodeTool } from "../tools/run-code";
 import { runSandboxCommand, SANDBOX_IDLE_MS, stopSandbox } from "../tools/sandbox";
@@ -249,9 +249,7 @@ export class IrisChannel extends DurableObject<Env> {
 		onAnswer: async (entryId, messages) => {
 			try {
 				await this.#loadSecrets(); // the registry is empty after a wake
-				const { text, emptyReason } = replyFor(messages);
-				if (emptyReason) console.warn(`telegram answer ${entryId} had no text (${emptyReason})`);
-				await this.#replies()?.deliver(entryId, text);
+				await deliverAnswer(this.#replies(), entryId, messages, console.warn);
 			} catch (error) {
 				console.error("could not send the reply", error); // never fail the run over a send
 			}
