@@ -28,6 +28,13 @@ export const MODEL_BASE_URL_SETTING = "model_base_url";
 export const MODEL_REGION_SETTING = "model_region";
 /** The `SecretStore` name `PUT /config/model` writes the key to. */
 export const MODEL_API_KEY_SECRET = "model-api-key";
+/**
+ * USD per million tokens for the `azure-foundry`/`custom` direct lane (#344): no pricing table
+ * covers a self-hosted or BYOK endpoint, so without these the lane's cost is always 0, even
+ * though the provider genuinely billed for it. Unset: cost stays 0, same as before.
+ */
+export const MODEL_COST_INPUT_SETTING = "model_cost_input_per_million";
+export const MODEL_COST_OUTPUT_SETTING = "model_cost_output_per_million";
 
 /** Settings/secret override from `PUT /config/model`, already read and decrypted. */
 export interface ModelOverride {
@@ -36,6 +43,9 @@ export interface ModelOverride {
 	baseUrl?: string;
 	region?: string;
 	apiKey?: string;
+	/** USD per million input/output tokens, direct lane only (#344). Unset: cost reports as 0. */
+	costPerMillionInput?: number;
+	costPerMillionOutput?: number;
 }
 
 const DEFAULT_MODEL: Record<string, string> = {
@@ -113,7 +123,13 @@ export function isDirectBaseUrl(provider: string, value: string): boolean {
 	}
 }
 
-function directProvider(provider: "azure-foundry" | "custom", modelId: string, baseUrl: string, apiKey: string): Provider<"openai-completions"> {
+function directProvider(
+	provider: "azure-foundry" | "custom",
+	modelId: string,
+	baseUrl: string,
+	apiKey: string,
+	cost: { input: number; output: number },
+): Provider<"openai-completions"> {
 	const model: Model<"openai-completions"> = {
 		id: modelId,
 		name: modelId,
@@ -121,7 +137,11 @@ function directProvider(provider: "azure-foundry" | "custom", modelId: string, b
 		provider,
 		baseUrl,
 		input: ["text"],
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		// No pricing table covers a self-hosted/BYOK endpoint (#344): 0 unless the operator set
+		// costPerMillionInput/Output via PUT /config/model. cacheRead/cacheWrite stay 0 either
+		// way - whether this lane even reports cache tokens isn't confirmed, so inventing a rate
+		// for them would be a guess, not a measurement.
+		cost: { input: cost.input, output: cost.output, cacheRead: 0, cacheWrite: 0 },
 		reasoning: false,
 		contextWindow: 128_000,
 		maxTokens: 16_384,
@@ -197,7 +217,11 @@ export function liveModels(
 		const source: ModelSource = apiKey ? (override?.apiKey !== undefined ? "api" : "env") : "missing";
 		if (!apiKey) return { ...modelKeyMissing(provider), source: "missing", selectedProvider: provider };
 		const models = createModels();
-		models.setProvider(directProvider(provider, modelId, baseUrl, apiKey));
+		const cost = {
+			input: override?.costPerMillionInput ?? 0,
+			output: override?.costPerMillionOutput ?? 0,
+		};
+		models.setProvider(directProvider(provider, modelId, baseUrl, apiKey, cost));
 		return { models, model: { provider, id: modelId }, source, selectedProvider: provider };
 	}
 

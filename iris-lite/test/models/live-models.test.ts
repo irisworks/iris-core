@@ -239,4 +239,24 @@ describe("liveModels - direct provider wiring", () => {
 		expect(seen[0]?.headers.authorization).toBe("Bearer sk-direct");
 		expect(aiFetch).not.toHaveBeenCalled();
 	});
+
+	// #344: without an operator-set rate, the direct lane's cost silently reports as 0 forever,
+	// even on a real paid deployment - costPerMillionInput/Output exists so it doesn't have to.
+	it("defaults the direct lane's cost rates to 0, and uses the override when given", () => {
+		const { model: unset, models: unsetModels } = liveModels(env({ IRIS_MODEL_API_KEY: "sk-direct" }), {
+			provider: "azure-foundry",
+			model: "deployment",
+			baseUrl: "https://account.cognitiveservices.azure.com/openai/v1",
+		});
+		expect(unsetModels.getModel(unset.provider, unset.id)?.cost).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+
+		const { model: set, models: setModels } = liveModels(env({ IRIS_MODEL_API_KEY: "sk-direct" }), {
+			provider: "azure-foundry",
+			model: "deployment",
+			baseUrl: "https://account.cognitiveservices.azure.com/openai/v1",
+			costPerMillionInput: 0.3,
+			costPerMillionOutput: 1.2,
+		});
+		expect(setModels.getModel(set.provider, set.id)?.cost).toEqual({ input: 0.3, output: 1.2, cacheRead: 0, cacheWrite: 0 });
+	});
 });

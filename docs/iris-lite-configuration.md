@@ -29,6 +29,8 @@ upgrade.
 | `IRIS_MODEL_BASE_URL` | - | Endpoint for `azure-foundry` and `custom`, used directly (not through AI Gateway). Can also be set with `PUT /config/model`'s `baseUrl`. Must be HTTPS on a public host: loopback, private and link-local addresses and internal names are refused. |
 | `IRIS_MODEL_REGION` | `us-east-1` | AWS region for `amazon-bedrock`; it must be the region the Bedrock API key was created in. Can also be set with `PUT /config/model`'s `region`, which wins over this variable. |
 
+`azure-foundry` and `custom` have no pricing table of their own - no usage tracker knows what a self-hosted or BYOK endpoint actually bills per token. Langfuse (and any other usage tracker) reports $0 cost for these two providers unless you also set `costPerMillionInput` and `costPerMillionOutput` (USD per million tokens) with `PUT /config/model` - there is no deploy-time variable for these, only the API. Both are optional and default to 0 (the old behavior); either one is rejected for any other provider.
+
 ## Telegram (see [Telegram](iris-lite-telegram))
 
 | Name | What it's for |

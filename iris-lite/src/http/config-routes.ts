@@ -6,6 +6,8 @@ import {
 	liveModels,
 	MODEL_API_KEY_SECRET,
 	MODEL_BASE_URL_SETTING,
+	MODEL_COST_INPUT_SETTING,
+	MODEL_COST_OUTPUT_SETTING,
 	MODEL_PROVIDER_SETTING,
 	MODEL_REGION_SETTING,
 	MODEL_SETTING,
@@ -18,7 +20,15 @@ const REAL_PROVIDERS = new Set(["anthropic", "openai", "workers-ai", "azure-foun
 export async function configModel(request: Request, env: Env, id: string): Promise<Response> {
 	if (request.method !== "PUT") return errorResponse(405, "method_not_allowed", "use PUT", id);
 
-	let body: { provider?: string; apiKey?: string; model?: string; baseUrl?: string; region?: string };
+	let body: {
+		provider?: string;
+		apiKey?: string;
+		model?: string;
+		baseUrl?: string;
+		region?: string;
+		costPerMillionInput?: number;
+		costPerMillionOutput?: number;
+	};
 	try {
 		body = (await readJsonBody(request)) as typeof body;
 	} catch {
@@ -32,6 +42,19 @@ export async function configModel(request: Request, env: Env, id: string): Promi
 		const value = body[field];
 		if (value !== undefined && (typeof value !== "string" || value.trim() === "")) {
 			return errorResponse(400, "bad_request", `${field} must be a non-empty string`, id);
+		}
+	}
+	// Only the azure-foundry/custom direct lane has no pricing table of its own (#344); a cost
+	// rate elsewhere would be silently ignored, which is worse than rejecting it outright.
+	for (const field of ["costPerMillionInput", "costPerMillionOutput"] as const) {
+		const value = body[field];
+		if (value === undefined) continue;
+		if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+			return errorResponse(400, "bad_request", `${field} must be a non-negative number`, id);
+		}
+		const provider = body.provider ?? ((await env.IRIS_WORKSPACE.getByName("workspace").getSetting(MODEL_PROVIDER_SETTING)) as string | undefined) ?? env.IRIS_MODEL_PROVIDER;
+		if (provider !== "azure-foundry" && provider !== "custom") {
+			return errorResponse(400, "bad_request", `${field} only applies to the azure-foundry or custom provider`, id);
 		}
 	}
 
@@ -54,16 +77,35 @@ export async function configModel(request: Request, env: Env, id: string): Promi
 	if (body.model !== undefined) await workspace.setSetting(MODEL_SETTING, body.model);
 	if (body.baseUrl !== undefined) await workspace.setSetting(MODEL_BASE_URL_SETTING, body.baseUrl);
 	if (body.region !== undefined) await workspace.setSetting(MODEL_REGION_SETTING, body.region);
+	if (body.costPerMillionInput !== undefined) await workspace.setSetting(MODEL_COST_INPUT_SETTING, body.costPerMillionInput);
+	if (body.costPerMillionOutput !== undefined) await workspace.setSetting(MODEL_COST_OUTPUT_SETTING, body.costPerMillionOutput);
 	// A key never lands in the plain settings table - only the encrypted secret.
 	if (body.apiKey !== undefined) await workspace.setSecret(MODEL_API_KEY_SECRET, body.apiKey, { source: "api" });
 
-	const [storedProvider, model, storedBaseUrl, storedRegion, apiKey] = await Promise.all([
+	const [storedProvider, model, storedBaseUrl, storedRegion, apiKey, costInput, costOutput] = await Promise.all([
 		workspace.getSetting(MODEL_PROVIDER_SETTING) as Promise<string | undefined>,
 		workspace.getSetting(MODEL_SETTING) as Promise<string | undefined>,
 		workspace.getSetting(MODEL_BASE_URL_SETTING) as Promise<string | undefined>,
 		workspace.getSetting(MODEL_REGION_SETTING) as Promise<string | undefined>,
 		workspace.getSecret(MODEL_API_KEY_SECRET),
+		workspace.getSetting(MODEL_COST_INPUT_SETTING) as Promise<number | undefined>,
+		workspace.getSetting(MODEL_COST_OUTPUT_SETTING) as Promise<number | undefined>,
 	]);
-	const { source } = liveModels(env, { provider: storedProvider, model, baseUrl: storedBaseUrl, region: storedRegion, apiKey });
-	return Response.json({ provider: storedProvider ?? env.IRIS_MODEL_PROVIDER ?? "anthropic", model, baseUrl: storedBaseUrl, region: storedRegion, source });
+	const { source } = liveModels(env, {
+		provider: storedProvider,
+		model,
+		baseUrl: storedBaseUrl,
+		region: storedRegion,
+		apiKey,
+		costPerMillionInput: costInput,
+		costPerMillionOutput: costOutput,
+	});
+	return Response.json({
+		provider: storedProvider ?? env.IRIS_MODEL_PROVIDER ?? "anthropic",
+		model,
+		baseUrl: storedBaseUrl,
+		region: storedRegion,
+		source,
+		...(costInput !== undefined || costOutput !== undefined ? { costPerMillionInput: costInput, costPerMillionOutput: costOutput } : {}),
+	});
 }

@@ -15,7 +15,9 @@ runtime's, so existing dashboards keep working.
   `LANGFUSE_TIMEOUT_MS` (5000 by default) bounds each request.
 - Each trace is named `iris-turn`. The conversation is the Langfuse session, every model
   call is a generation with its tokens and cost, and every tool call is a tool
-  observation with its input and result.
+  observation with its input and result. Cost is $0 for the `azure-foundry`/`custom` direct
+  lane unless you set `costPerMillionInput`/`costPerMillionOutput` - see
+  [Configuration](iris-lite-configuration).
 - `LANGFUSE_CAPTURE_IO=false` keeps names, timings, tokens and cost but sends no prompt,
   reply or tool payload.
 - The trace is sent right after the answer is delivered, so it never delays a reply. The
