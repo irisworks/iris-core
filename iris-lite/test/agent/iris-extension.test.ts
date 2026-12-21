@@ -338,6 +338,37 @@ describe("iris extension", () => {
 			expect(commands).toEqual(["terraform destroy"]);
 			await t.close();
 		});
+
+		// IRIS-339: a genuine runtime failure (the container race, a crashed exec, ...) throws out of the sandbox
+		// runner, not a normal `{isError: true}` result. The harness already turns an uncaught throw into a tool
+		// result rather than failing the whole turn - this only checks that the message is one the model and user
+		// can act on, matching the pattern `run-code.ts` already uses, instead of the generic harness wrapper.
+		it("reports a thrown sandbox failure as a clear tool result, and keeps answering afterward", async () => {
+			const requests: ApprovalRequest[] = [];
+			const t = await open(
+				{ transport: "api" },
+				{
+					bash: async () => {
+						throw new Error("The sandbox is enabled but no container is configured for this conversation.");
+					},
+					approval: { request: async (request) => void requests.push(request), close: async () => undefined },
+					script: [
+						call("bash", { command: "terraform destroy" }),
+						fauxAssistantMessage("done"),
+						fauxAssistantMessage("still here"),
+					],
+				},
+			);
+			const submission = await t.submit("run it");
+			await vi.waitFor(() => expect(requests).toHaveLength(1));
+			expect(await t.answerApproval(requests[0], true)).toBe("delivered");
+			expect((await submission.wait(ctx)).status).toBe("done");
+			const results = await t.toolResults();
+			expect(results[0]).toContain("The command could not be run");
+			expect(results[0]).toContain("no container is configured");
+			await t.turn("are you still there?");
+			await t.close();
+		});
 	});
 
 	describe("bash tool when approval is not given", () => {
