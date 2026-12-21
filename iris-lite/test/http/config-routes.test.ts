@@ -77,6 +77,15 @@ describe("PUT /config/model", () => {
 		}
 	});
 
+	it("rejects a custom base URL on a loopback, private, link-local or internal host, and stores nothing", async () => {
+		for (const baseUrl of ["https://127.0.0.1/v1", "https://169.254.169.254/v1", "https://10.0.0.1/v1", "https://localhost/v1", "https://db.internal/v1"]) {
+			const response = await put({ provider: "custom", model: "m", baseUrl });
+			expect(response.status).toBe(400);
+			expect(workspace.getSetting("model_base_url")).toBeUndefined();
+		}
+		expect((await put({ provider: "custom", model: "m", baseUrl: "https://llm.example.com/v1", apiKey: "k" })).status).toBe(200);
+	});
+
 	it("rejects non-string keys and models before changing any stored configuration", async () => {
 		await put({ provider: "anthropic", model: "claude-sonnet-5-5", apiKey: "existing-key" });
 

@@ -38,7 +38,11 @@ A user secret (a GitHub token, an email key) is an encrypted row in
   `PERPLEXITY-API-KEY`) and `transcribe_audio` (OpenAI Whisper, `OPENAI-API-KEY`, reading a file
   already stored in the conversation's workspace, e.g. a Telegram voice note). `send_email` and
   `transcribe_audio` are only offered once `IRIS_EMAIL_FROM` and a workspace are configured,
-  respectively; `github` and `search_web` are offered whenever secrets are.
+  respectively; `github` and `search_web` are offered whenever secrets are. A tool's earlier
+  failure in a conversation (a bad key, for example) is not its current result: the operator
+  constitution's rule 7 tells the agent to call the tool again when asked, not answer from a
+  past result in memory - a fixed key or any other change should be tried, not reported as
+  still broken from before.
 - `search_web` is not the only way the agent searches: `web_search` (see
   [Configuration](iris-lite-configuration)) runs through Cloudflare's Web
   Search API instead of Perplexity, needs no stored secret, and is always

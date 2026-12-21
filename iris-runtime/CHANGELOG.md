@@ -17,6 +17,13 @@
   figure the tool did not return. Found after a sandbox output-cap test where
   the agent fabricated precise-sounding byte and line counts that didn't match
   the actual truncation note. See `docs/iris-lite-sandbox.md`.
+- Iris Lite: the operator constitution now tells the agent that a tool's
+  earlier failure in a conversation is not its current result, and to call it
+  again when asked rather than answer from memory. Found after a fixed
+  `OPENAI-API-KEY` still got reported as "credit_balance_exhausted" from an
+  earlier real failure, twice, with the tool never actually called again.
+  Confirmed fixed live, with a real voice note transcribed correctly on the
+  first retry after replacing the key. See `docs/iris-lite-secrets.md`.
 
 ## [1.14.0] - 2026-12-11
 

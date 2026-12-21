@@ -56,6 +56,24 @@ describe("/mcp/servers", () => {
 		expect(await res.text()).toMatch(/stdio/i);
 	});
 
+	it("rejects a url on a loopback, private, link-local or internal host", async () => {
+		const { call } = setup();
+		for (const url of ["http://127.0.0.1", "http://169.254.169.254", "http://10.0.0.1/mcp", "https://localhost/mcp", "https://mcp.internal/mcp"]) {
+			const res = await call("PUT", "/mcp/servers/demo", { url });
+			expect(res.status).toBe(400);
+			expect(await res.text()).toMatch(/public host/);
+		}
+	});
+
+	it("sends headers only to an https url, but still accepts plain http without headers", async () => {
+		const { call } = setup();
+		const refused = await call("PUT", "/mcp/servers/demo", { url: "http://mcp.example.com/mcp", headers: { Authorization: "Bearer t" } });
+		expect(refused.status).toBe(400);
+		expect(await refused.text()).toMatch(/https/);
+		expect((await call("PUT", "/mcp/servers/demo", { url: "http://mcp.example.com/mcp" })).status).toBe(201);
+		expect((await call("PUT", "/mcp/servers/demo", { url: "https://mcp.example.com/mcp", headers: { Authorization: "Bearer t" } })).status).toBe(201);
+	});
+
 	it("rejects a missing or invalid url, and bad header shapes", async () => {
 		const { call } = setup();
 		expect((await call("PUT", "/mcp/servers/demo", {})).status).toBe(400);

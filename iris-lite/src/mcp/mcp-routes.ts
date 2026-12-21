@@ -1,3 +1,4 @@
+import { isPublicHost } from "../http/public-host";
 import { readCapped } from "../http/body";
 import type { Env } from "../env";
 import { errorResponse } from "../http/errors";
@@ -49,6 +50,9 @@ async function putMcpServer(request: Request, env: Env, id: string, name: string
 	if (url.protocol !== "http:" && url.protocol !== "https:") {
 		return errorResponse(400, "bad_request", `unsupported scheme "${url.protocol}" - only Streamable HTTP (http/https) MCP servers are supported, not stdio`, id);
 	}
+	if (!isPublicHost(url.hostname)) {
+		return errorResponse(400, "bad_request", "url must point at a public host, not localhost, a private or link-local address, or an internal name", id);
+	}
 	let headers: Record<string, string> = {};
 	if (body.headers !== undefined) {
 		if (typeof body.headers !== "object" || body.headers === null || Array.isArray(body.headers)) {
@@ -60,6 +64,8 @@ async function putMcpServer(request: Request, env: Env, id: string, name: string
 		for (const value of Object.values(headers)) {
 			if (typeof value !== "string" || !value) return errorResponse(400, "bad_request", "every header value must be a non-empty string", id);
 		}
+		// A header is usually a token: over plain http it would travel in clear text on every request.
+		if (names.length > 0 && url.protocol !== "https:") return errorResponse(400, "bad_request", "headers are only sent to an https url", id);
 	}
 
 	const ws = workspace(env);
