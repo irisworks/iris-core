@@ -51,9 +51,11 @@ tools, and schedules. The package is published-ready
 (`@irisworks/iris-lite`, built `dist`, a manual-only publish workflow) and the
 template deploys from a packed tarball in CI; a real npm publish still needs
 an npmjs.com account step (a second owner and 2FA on the `@irisworks` scope)
-that hasn't happened yet. The Deploy button's no-terminal claim page is still
-being built. See [Costs](iris-lite-costs#not-yet-supported) for what's
-intentionally out of scope for now.
+that hasn't happened yet. The Deploy button's no-terminal claim page is built
+and working - see [Installing](iris-lite-install) and
+[the Deploy button](iris-lite-deploy-button). See
+[Costs](iris-lite-costs#not-yet-supported) for what's intentionally out of
+scope for now.
 
 For the full architecture - decisions, and the phased build order - see
 [the Iris Lite architecture and build plan](https://github.com/irisworks/iris-core/blob/main/docs/plans/2026-12-10-iris-lite-architecture-and-build-plan.md)
