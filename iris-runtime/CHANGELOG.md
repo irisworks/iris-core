@@ -12,6 +12,11 @@
   failure (the container not finishing its start before the first command, for
   example) as a normal tool result the agent can read and answer about,
   instead of an uncaught error. See `docs/iris-lite-sandbox.md`.
+- Iris Lite: the operator constitution now tells the agent to report a tool's
+  result exactly as it came back, and never invent a count, size or other
+  figure the tool did not return. Found after a sandbox output-cap test where
+  the agent fabricated precise-sounding byte and line counts that didn't match
+  the actual truncation note. See `docs/iris-lite-sandbox.md`.
 
 ## [1.14.0] - 2026-12-11
 
