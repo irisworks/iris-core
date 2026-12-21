@@ -37,7 +37,13 @@ and it's what the install routes assume.
   exist specifically to keep a runaway loop or abuse from becoming a real
   bill.
 - **Model usage** is billed separately, by the provider you chose, or by
-  Workers AI if you didn't bring a key.
+  Workers AI if you didn't bring a key. Workers AI itself: 10,000 Neurons a
+  day free (resets daily at 00:00 UTC), then $0.011 per 1,000 Neurons -
+  going over the free daily allocation needs the Workers Paid plan. Some
+  frontier models need a paid billing method (Workers Paid or prepaid AI
+  Gateway credits) even within the free allocation. See
+  [Cloudflare's current Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+  for per-model Neuron rates, since they vary by model and change over time.
 
 These figures come from Cloudflare's own published pricing at the time this
 page was written - check [Cloudflare's current Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)
