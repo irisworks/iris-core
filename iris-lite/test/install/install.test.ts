@@ -29,7 +29,8 @@ function fakeClaim({ alreadyClaimed = false, link = "https://t.me/my_bot?start=a
 	const claimBot = vi.fn().mockResolvedValue({ link });
 	const printClaimQr = vi.fn().mockResolvedValue(undefined);
 	const pollUntilClaimed = vi.fn().mockResolvedValue({ telegram: { owner: "claimed" } });
-	return { getSetupStatus, claimBot, printClaimQr, pollUntilClaimed };
+	const checkBotToken = vi.fn().mockResolvedValue({ username: "my_bot" });
+	return { getSetupStatus, claimBot, printClaimQr, pollUntilClaimed, checkBotToken };
 }
 
 const STANDARD_ANSWERS = [
@@ -157,6 +158,43 @@ describe("runInstall", () => {
 		await expect(runInstall({ prompt, cf, wrangler, claim, log: vi.fn() })).rejects.toThrow(/unknown model provider/);
 		expect(cf.ensureGateway).not.toHaveBeenCalled();
 		expect(wrangler.bulkSecrets).not.toHaveBeenCalled();
+	});
+
+	describe("a bad Telegram bot token", () => {
+		it.each([
+			["a fresh install", []],
+			["a re-run on a working install", ["IRIS_API_TOKEN", "IRIS_ENCRYPTION_KEY", "TELEGRAM_BOT_TOKEN"]],
+		])("stops before anything is stored or deployed on %s", async (_name, existing) => {
+			const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
+			const cf = fakeCf({ id: "iris-lite" });
+			const wrangler = fakeWrangler(existing);
+			const claim = fakeClaim();
+			claim.checkBotToken.mockRejectedValue(new Error("Telegram rejected this bot token (Unauthorized)."));
+
+			await expect(runInstall({ prompt, cf, wrangler, claim, log: vi.fn() })).rejects.toThrow("Telegram rejected this bot token");
+
+			expect(claim.checkBotToken).toHaveBeenCalledWith("tg-tok-1");
+			expect(wrangler.listSecrets).not.toHaveBeenCalled();
+			expect(cf.ensureGateway).not.toHaveBeenCalled();
+			expect(wrangler.bulkSecrets).not.toHaveBeenCalled();
+			expect(wrangler.deploy).not.toHaveBeenCalled();
+		});
+
+		it("trims a pasted token before checking and storing it", async () => {
+			const { prompt } = fakePrompt(["acct-1", "cf-tok-1", "  tg-tok-1 \n", "workers-ai", ""]);
+			const wrangler = fakeWrangler([]);
+			const claim = fakeClaim();
+			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim, log: vi.fn() });
+			expect(claim.checkBotToken).toHaveBeenCalledWith("tg-tok-1");
+			expect(wrangler.bulkSecrets.mock.calls[0][0].TELEGRAM_BOT_TOKEN).toBe("tg-tok-1");
+		});
+
+		it("is checked in --dry-run too, since it only reads", async () => {
+			const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
+			const claim = fakeClaim();
+			claim.checkBotToken.mockRejectedValue(new Error("Telegram rejected this bot token (Unauthorized)."));
+			await expect(runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler([]), claim, log: vi.fn(), dryRun: true })).rejects.toThrow("rejected");
+		});
 	});
 
 	describe("--dry-run", () => {
