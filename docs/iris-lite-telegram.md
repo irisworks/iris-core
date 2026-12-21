@@ -36,7 +36,10 @@ a long quiet may take a moment longer. The conversation sends its own reply, so 
   several messages if it is long, in order. The chat shows "typing" while the agent works. The bot token and any secret
   the agent has used are masked in every message sent. A send that fails with 429 or a server error is retried
   with a delay; any other error is logged and dropped. Delivery is at-least-once: after a crash an answer
-  can arrive twice, but is not lost.
+  can arrive twice, but is not lost. If the model's final message has no text (for example it ended on a
+  tool call), the chat gets "I could not finish that. Please try again." instead of silence, and the Worker
+  log gets a line `telegram answer <n> had no text (stopReason=... parts=...)`. A run that fails
+  outright (the model errors) still sends nothing; see [Troubleshooting](iris-lite-troubleshooting).
 - **Commands.** `/reset` starts a new conversation, `/stop` stops the running work and `/compact`
   summarises the history. The model never sees them. A message sent while the agent is working joins
   that work after its current tool step.

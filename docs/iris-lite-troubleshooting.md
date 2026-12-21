@@ -41,6 +41,12 @@ Check `status.telegram` in order:
   claimed owner is answered. Every other chat, and every chat before the bot
   is claimed, gets silence by design (the route still answers Telegram with
   200, so it doesn't retry forever).
+- The owner gets "I could not finish that. Please try again.": the model's final message had no
+  text. The Worker log has `telegram answer <n> had no text (stopReason=... parts=...)`; `length`
+  means the model hit its output limit, which is common on the Workers AI model.
+- The owner gets nothing at all, and the log has no `had no text` line: the run failed outright
+  (a `model_error` or unreachable model URL). The same message sent through
+  `POST /sessions/:id/message` shows the reason.
 
 ## A conversation never answers (not a Telegram problem)
 
