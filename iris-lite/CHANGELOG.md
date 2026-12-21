@@ -273,6 +273,7 @@
 
 ### Fixed
 
+- A message, history, stream, stop, reset, inject-turn or attachment call for a session id that was never created, or was deleted, now answers `404 session not found` (IRIS-321). Before, an unknown id ran a full turn in an unlisted conversation that `DELETE` could not remove, and a deleted id answered `500`.
 - A shell command that needs the owner's confirmation now runs once the owner approves it. The `bash` tool used to re-check the command after the approval hook had passed it and refuse it again, so approved commands never ran. In a conversation with no way to ask for approval it is still refused.
 - The `browser` skill capability now also needs the `LOADER` binding, matching when the browser tool is actually offered.
 

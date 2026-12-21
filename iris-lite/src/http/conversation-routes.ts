@@ -11,6 +11,15 @@ export const RESET_PATH = /^\/sessions\/([\w-]{1,128})\/reset$/;
 export const INJECT_TURN_PATH = /^\/sessions\/([\w-]{1,128})\/inject-turn$/;
 
 /**
+ * 404 when the registry has no active row for this id. Without it a typo (or an id already deleted) reaches
+ * `IRIS_CHANNEL.getByName(id)`, which makes a fresh conversation nothing lists or deletes, or hits dropped tables (500).
+ */
+export async function requireSession(env: Env, requestId: string, sessionId: string): Promise<Response | undefined> {
+	const row = await env.IRIS_WORKSPACE.getByName("workspace").getSession(sessionId);
+	if (!row || row.status !== "active") return errorResponse(404, "not_found", "session not found", requestId);
+}
+
+/**
  * POST /sessions/:id/message. `operationId` is `requestId` (the caller's
  * X-Iris-Request-Id) - Pi's own idempotency key, so a retried request id
  * never runs twice. Sync (default): waits for the answer, 504 on timeout,
@@ -19,6 +28,8 @@ export const INJECT_TURN_PATH = /^\/sessions\/([\w-]{1,128})\/inject-turn$/;
  */
 export async function postMessage(request: Request, env: Env, requestId: string, sessionId: string): Promise<Response> {
 	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST", requestId);
+	const missing = await requireSession(env, requestId, sessionId);
+	if (missing) return missing;
 
 	let body: { text?: string; wait?: boolean };
 	try {
@@ -47,6 +58,8 @@ export async function postMessage(request: Request, env: Env, requestId: string,
 /** GET /sessions/:id/operations/:opId - a non-blocking peek, for async mode's result. */
 export async function getOperation(request: Request, env: Env, requestId: string, sessionId: string, operationId: string): Promise<Response> {
 	if (request.method !== "GET") return errorResponse(405, "method_not_allowed", "use GET", requestId);
+	const missing = await requireSession(env, requestId, sessionId);
+	if (missing) return missing;
 	const status = await env.IRIS_CHANNEL.getByName(sessionId).getOperation(operationId);
 	return Response.json(status);
 }
@@ -58,6 +71,8 @@ export async function getOperation(request: Request, env: Env, requestId: string
  */
 export async function streamSession(request: Request, env: Env, requestId: string, sessionId: string): Promise<Response> {
 	if (request.method !== "GET") return errorResponse(405, "method_not_allowed", "use GET", requestId);
+	const missing = await requireSession(env, requestId, sessionId);
+	if (missing) return missing;
 	// The RPC stub is itself thenable - the real ReadableStream only exists once awaited.
 	const body = await env.IRIS_CHANNEL.getByName(sessionId).streamEvents();
 	return new Response(body, {
@@ -73,6 +88,8 @@ export async function streamSession(request: Request, env: Env, requestId: strin
  */
 export async function getHistory(request: Request, env: Env, requestId: string, sessionId: string): Promise<Response> {
 	if (request.method !== "GET") return errorResponse(405, "method_not_allowed", "use GET", requestId);
+	const missing = await requireSession(env, requestId, sessionId);
+	if (missing) return missing;
 	const history = await env.IRIS_CHANNEL.getByName(sessionId).getHistory();
 	return Response.json({ history });
 }
@@ -80,6 +97,8 @@ export async function getHistory(request: Request, env: Env, requestId: string, 
 /** POST /sessions/:id/stop - Pi abort(). */
 export async function stopSession(request: Request, env: Env, requestId: string, sessionId: string): Promise<Response> {
 	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST", requestId);
+	const missing = await requireSession(env, requestId, sessionId);
+	if (missing) return missing;
 	const wasRunning = await env.IRIS_CHANNEL.getByName(sessionId).stopConversation();
 	return Response.json({ status: "ok", wasRunning });
 }
@@ -87,6 +106,8 @@ export async function stopSession(request: Request, env: Env, requestId: string,
 /** POST /sessions/:id/reset - Pi reset(); no handoff note by default, matching the plan. */
 export async function resetSession(request: Request, env: Env, requestId: string, sessionId: string): Promise<Response> {
 	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST", requestId);
+	const missing = await requireSession(env, requestId, sessionId);
+	if (missing) return missing;
 	await env.IRIS_CHANNEL.getByName(sessionId).resetConversation();
 	return Response.json({ status: "ok" });
 }
@@ -99,6 +120,8 @@ export async function resetSession(request: Request, env: Env, requestId: string
  */
 export async function injectTurn(request: Request, env: Env, requestId: string, sessionId: string): Promise<Response> {
 	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST", requestId);
+	const missing = await requireSession(env, requestId, sessionId);
+	if (missing) return missing;
 	let body: { text?: string };
 	try {
 		const text = await request.text();
