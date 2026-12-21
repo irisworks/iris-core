@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Iris Lite: MCP servers no longer fail with "not reachable" on a real
+  deployment. The client now uses a JSON schema validator built for the
+  Workers runtime instead of the SDK's default (which built validators with
+  `new Function(...)`, rejected there). See `docs/iris-lite-mcp.md`.
+
 ## [1.14.0] - 2026-12-11
 
 ### Added
