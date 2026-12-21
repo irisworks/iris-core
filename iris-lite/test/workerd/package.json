@@ -8,9 +8,11 @@
 	},
 	"devDependencies": {
 		"@cloudflare/workers-types": "^5.20261209.1",
+		"@modelcontextprotocol/sdk": "1.32.2",
 		"esbuild": "0.28.2",
 		"miniflare": "4.20260730.0",
 		"typescript": "^5.9.3",
-		"vitest": "^5.1.2"
+		"vitest": "^5.1.2",
+		"zod": "4.6.7"
 	}
 }
