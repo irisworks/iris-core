@@ -12,6 +12,7 @@ import {
 	MESSAGE_PATH,
 	OPERATION_PATH,
 	postMessage,
+	requireSession,
 	RESET_PATH,
 	resetSession,
 	STOP_PATH,
@@ -104,9 +105,11 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 const ATTACHMENTS_PATH = /^\/sessions\/([\w-]{1,128})\/attachments$/;
 const SESSION_ACTION_PATH = /^\/sessions\/([\w-]{1,128})\/(warm|abort)$/;
 
-// Raw body plus an X-Filename header. The registry touch is added with the sessions routes (M1.8).
+// Raw body plus an X-Filename header.
 async function uploadAttachment(request: Request, env: Env, id: string, sessionId: string): Promise<Response> {
 	if (request.method !== "POST") return errorResponse(405, "method_not_allowed", "use POST", id);
+	const missing = await requireSession(env, id, sessionId);
+	if (missing) return missing;
 	const sent = request.headers.get("X-Filename");
 	if (!sent) return errorResponse(400, "bad_request", "X-Filename header is required", id);
 	const bytes = await readCapped(request, DEFAULT_MAX_UPLOAD_BYTES);

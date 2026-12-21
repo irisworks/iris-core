@@ -80,6 +80,7 @@ describe("iris-lite router", () => {
 		const saved: unknown[] = [];
 		const channelEnv = {
 			IRIS_API_TOKEN: "s3cret",
+			IRIS_WORKSPACE: { getByName: () => ({ getSession: async (id: string) => (id === "ghost" ? undefined : { id, status: "active" }) }) },
 			IRIS_CHANNEL: {
 				getByName: (name: string) => ({
 					saveAttachment: async (file: string, bytes: Uint8Array) =>
@@ -106,6 +107,13 @@ describe("iris-lite router", () => {
 			}), channelEnv);
 			expect(response.status).toBe(201);
 			expect(saved.at(-1)).toMatchObject({ name: sessionId });
+		});
+
+		it("answers 404 for an id that is not in the registry, without touching the conversation", async () => {
+			const before = saved.length;
+			const response = await worker.fetch(new Request("https://example.com/sessions/ghost/attachments", { method: "POST", body: "x", headers: { Authorization: "Bearer s3cret", "X-Filename": "a" } }), channelEnv);
+			expect(response.status).toBe(404);
+			expect(saved).toHaveLength(before);
 		});
 
 		it("needs the bearer token, the POST method and an X-Filename", async () => {
