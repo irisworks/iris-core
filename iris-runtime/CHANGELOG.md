@@ -4,6 +4,16 @@
 
 ### Fixed
 
+- Iris Lite: a confirm-class shell command (such as `terraform destroy`) can
+  no longer run in a conversation where approval isn't actually deliverable
+  (a Telegram group, the HTTP API). `canAskApproval` was a boolean computed
+  once when the extension was built, always true, so the `bash` tool's own
+  backstop could never catch this - the only real gate was the async
+  approval-request path, and something there let one such command run once
+  in a group with no approval prompt and no refusal. Both the approval hook
+  and the `bash` tool now re-check, fresh on every call, whether this exact
+  conversation is the owner's private Telegram chat. See
+  `docs/iris-lite-sandbox.md`.
 - Iris Lite: MCP servers no longer fail with "not reachable" on a real
   deployment. The client now uses a JSON schema validator built for the
   Workers runtime instead of the SDK's default (which built validators with
