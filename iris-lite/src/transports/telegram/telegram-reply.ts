@@ -35,6 +35,25 @@ export function answerText(messages: readonly unknown[] | undefined): string {
 		.trim();
 }
 
+/** Sent when the model's final message has no text (a tool call it never followed up, or a cut-off reasoning turn), so the chat is never left silent. */
+export const EMPTY_ANSWER_REPLY = "I could not finish that. Please try again.";
+
+/**
+ * What to send for an answer: its text, or the fallback notice when there is none. `emptyReason` is set only for the
+ * fallback, for the Worker log: each assistant message's stop reason and part types, never the text itself.
+ */
+export function replyFor(messages: readonly unknown[] | undefined): { text: string; emptyReason?: string } {
+	const text = answerText(messages);
+	if (text) return { text };
+	const assistant = (messages ?? []).filter((m: any) => m?.role === "assistant");
+	const emptyReason = assistant.length
+		? assistant
+				.map((m: any) => `stopReason=${String(m.stopReason)} parts=${(Array.isArray(m.content) ? m.content : []).map((part: any) => String(part?.type)).join("+") || "none"}`)
+				.join("; ")
+		: "no assistant message";
+	return { text: EMPTY_ANSWER_REPLY, emptyReason };
+}
+
 export interface TelegramApiOptions {
 	token: string;
 	fetch?: typeof fetch;
