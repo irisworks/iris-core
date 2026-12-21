@@ -21,8 +21,12 @@ The script runs in a fresh isolate that has:
 
 - **No network.** Any `fetch` fails.
 - **No access to Iris's secrets or bindings.** It sees only this conversation's
-  files, through `node:fs`, which it can read and write like the agent's file
-  tools.
+  files, through `node:fs`/`node:fs/promises` - a smaller, async-only surface
+  than the agent's own file tools: `readFile`, `writeFile`, `mkdir`, `rm`,
+  `readdir`, `stat`, `lstat`, `readlink`, `symlink`, `chmod`, `access` and
+  `open` (for reading or writing a range, or streaming, past `readFile`'s 1
+  MiB cap). There is no `appendFile` or `rename` - write the whole file, or
+  `readFile` then `writeFile` to move content elsewhere.
 - **A time limit.** 60 seconds by default, and 180 seconds at most (the agent can
   ask for less or more with `timeoutSeconds`). A script that loops forever is
   stopped at the limit.
