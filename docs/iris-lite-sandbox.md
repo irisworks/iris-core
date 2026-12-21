@@ -14,12 +14,14 @@ Each conversation runs commands in its own Cloudflare Linux container, with
 outbound Internet disabled. The container does not share files with the
 conversation workspace or receive Iris credentials. Its filesystem is separate
 and may be lost when Cloudflare stops the container. Commands run for at most 30
-seconds and return at most 32 KiB of output. Output over the cap is reported
-as `Output truncated at 32768 bytes.` - nothing more precise than that, so a
-reply quoting an exact byte or line count beyond this message is the agent
-inventing a figure, not reading one from the tool. The operator constitution's
-rule 6 tells the agent to report a tool's result exactly as it came back and
-never invent such a figure.
+seconds and return at most 32 KiB of output. A command over the cap is killed
+the instant it goes over, so its output past that point was never read: the
+tool result says exactly how many bytes and lines were kept (both real,
+counted numbers), and says in the same sentence that the command's real total
+size and line count are unknown. A reply quoting an exact total beyond those
+kept counts is the agent inventing a figure, not reading one from the tool.
+The operator constitution's rule 6 tells the agent to report a tool's result
+exactly as it came back and never invent such a figure.
 
 The included image provides Bash, Git, Python, curl and Node.js. The command
 shell starts in `/workspace`, which belongs only to the container; it is not the

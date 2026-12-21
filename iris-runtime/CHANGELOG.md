@@ -37,6 +37,22 @@
   live: neither tool was offered with no keys set; only `send_email` appeared
   after setting `RESEND-API-KEY`, with `transcribe_audio` still correctly
   hidden. See `docs/iris-lite-secrets.md`.
+- Iris Lite: the `bash` tool's truncation note (what's actually known when a
+  command's output is cut) now reaches the agent at all. The harness's own
+  generic output cap keeps a tool result's *beginning* by default and drops
+  the rest - since the sandbox's own truncation note sat at the *end* of its
+  result, any output over about 2000 lines lost that note before the agent
+  ever saw it, leaving only raw command output with nothing saying the real
+  total is unknown. This is most likely the root cause of IRIS-338, where the
+  agent reported invented byte/line totals for a truncated command: two
+  earlier, prompt-only fixes for that report didn't stop it, because the real
+  tool-level diagnostic was never reaching the agent to begin with. The `bash`
+  tool now keeps its result's end instead, and reports the real kept byte and
+  line counts (not just the fixed cap) alongside an explicit "unknown beyond
+  this point" note. Confirmed live: asked DeepSeek-via-Azure-Foundry to run
+  `yes hello` (infinite output) and, even when pressed for "just an estimate,
+  a guess is fine", it declined to give one and correctly reported the real
+  captured counts. See `docs/iris-lite-sandbox.md`.
 
 ## [1.14.0] - 2026-12-11
 

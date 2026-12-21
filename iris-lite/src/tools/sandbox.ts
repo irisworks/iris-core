@@ -1,5 +1,5 @@
 const COMMAND_TIMEOUT_MS = 30_000;
-const MAX_OUTPUT_BYTES = 32 * 1024;
+export const MAX_OUTPUT_BYTES = 32 * 1024;
 
 export interface SandboxProcess {
 	stdout: ReadableStream<Uint8Array> | null;
@@ -75,10 +75,23 @@ export async function runSandboxCommand(container: SandboxContainer | undefined,
 		}
 		const exitCode = await process.exitCode;
 		const output = new TextDecoder().decode(bytes).trimEnd() || "(no output)";
+		// Kept here are the only true counts: what actually reached this result. The command was
+		// killed the instant it went over MAX_OUTPUT_BYTES, so the output it would have produced
+		// past that point - its real total size, total line count - was never read and is not
+		// knowable from here. Said so explicitly, next to the one number that is true, because a
+		// model handed only the cap has twice invented a precise-sounding total instead (IRIS-338).
+		const keptLines = truncated ? output.split("\n").length : undefined;
 		const notes = [
 			`Exit code: ${exitCode}`,
 			...(controller.signal.aborted ? [`Command timed out after ${COMMAND_TIMEOUT_MS / 1000} seconds.`] : []),
-			...(truncated ? [`Output truncated at ${MAX_OUTPUT_BYTES} bytes.`] : []),
+			...(truncated
+				? [
+						`Output truncated: the command was stopped after exactly ${MAX_OUTPUT_BYTES} bytes ` +
+							`(${keptLines} lines) were kept. Its total output past that point was never read - ` +
+							`its real total size and line count are unknown. Do not state or estimate them; say ` +
+							`they are unknown if asked.`,
+					]
+				: []),
 		];
 		return { text: `${output}\n\n${notes.join(" ")}`, isError: exitCode !== 0 || controller.signal.aborted };
 	} catch (error) {

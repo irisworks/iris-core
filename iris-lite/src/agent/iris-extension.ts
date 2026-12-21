@@ -8,6 +8,7 @@ import { commandApprovalHook, type ApprovalBackend } from "../tools/approval";
 import { CONSTITUTION } from "./constitution";
 import { fitToCap, MEMORY_CAP_BYTES, type MemoryBackend, type MemoryScope } from "./memory";
 import type { ScheduleRow } from "../tools/schedules";
+import { MAX_OUTPUT_BYTES } from "../tools/sandbox";
 import { githubTool, searchWebTool, sendEmailTool, transcribeAudioTool, type AudioReader } from "../tools/proxy-tools";
 import { redactTool, secretsTool, serviceFetchTool, type SecretListing } from "../secrets/secret-tools";
 import type { SecretReader } from "../tools/service-fetch";
@@ -149,6 +150,13 @@ function bashTool(run: NonNullable<IrisExtensionOptions["bash"]>, canAskApproval
 		description:
 			"Run a POSIX shell command in this conversation's isolated Linux container. The container has no Internet access and does not share files with Iris's workspace or receive Iris credentials. Commands the safety policy denies are not run, and commands it marks as risky wait for the owner's approval.",
 		parameters: obj({ command: str() }),
+		// The harness's own output cap (default: keep the first 2000 lines) sat in front of the sandbox's
+		// own 32 KiB cap and its truncation note - for any output bigger than ~2000 lines, the harness cut
+		// that note (always at the end of the sandbox's result) before the model ever saw it, leaving only
+		// the raw command output and nothing saying the total is unknown (IRIS-338). retain: "tail" keeps
+		// the end instead, so the note survives; the byte/line limits are raised past the sandbox's own cap
+		// so the harness itself never has to truncate what the sandbox already bounded.
+		outputLimits: { maxBytes: MAX_OUTPUT_BYTES + 1024, maxLines: MAX_OUTPUT_BYTES, retain: "tail" },
 		execute: async ({ command }) => {
 			const invalid = checkSandboxCommand(command);
 			if (invalid) throw new Error(invalid);
