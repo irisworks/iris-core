@@ -59,6 +59,12 @@ look up and update them without reading each conversation's own object.
   reads. Only `agentName: "main"` is supported, because Lite has no sub-agent
   workspaces.
 
+Every route that takes a session id (`message`, `operations`, `stream`,
+`history`, `stop`, `reset`, `inject-turn`, `attachments`, `warm`, `abort`)
+answers `404 session not found` for an id that was never created, was
+deleted, or is still being deleted. Create the session with `POST /sessions`
+first; a typo in the id no longer starts a new conversation.
+
 Every response carries an `X-Iris-Request-Id` header (the one you send, if it
 is up to 64 letters, digits, `_` or `-`, or a generated one). An unexpected
 error answers a generic message with that id, and the detail goes to the
