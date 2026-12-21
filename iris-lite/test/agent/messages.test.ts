@@ -31,4 +31,11 @@ describe("toHistory", () => {
 		const entries = [entry(1, [{ role: "assistant", content: [{ type: "text", text: "a" }, { type: "thinking", thinking: "skip" }, { type: "text", text: "b" }], timestamp: 0 }])];
 		expect(toHistory(entries)[0].text).toBe("ab");
 	});
+
+	// IRIS-324: a leaked Harmony-format special token (Workers AI's gpt-oss lane) must not
+	// reach the API history as raw, broken-looking text.
+	it("strips a leaked Harmony-format special token", () => {
+		const entries = [entry(1, [{ role: "assistant", content: [{ type: "text", text: "<|start|>assistant<|channel|>final<|message|>Hi there" }], timestamp: 0 }])];
+		expect(toHistory(entries)[0].text).toBe("assistantfinalHi there");
+	});
 });

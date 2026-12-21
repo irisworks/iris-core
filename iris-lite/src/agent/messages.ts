@@ -1,4 +1,5 @@
 import type { EntryRecord } from "@earendil-works/pi-durable";
+import { stripModelArtifacts } from "./model-artifacts";
 
 /** Matches core's own default: a sync message waits this long before answering 504. */
 export const DEFAULT_MESSAGE_TIMEOUT_MS = 120_000;
@@ -45,10 +46,12 @@ export function toHistory(entries: readonly EntryRecord[]): HistoryEntryWire[] {
 
 function textOf(message: { content: unknown }): string {
 	const content = message.content;
-	if (typeof content === "string") return content;
+	if (typeof content === "string") return stripModelArtifacts(content);
 	if (!Array.isArray(content)) return "";
-	return content
-		.filter((c): c is { type: "text"; text: string } => c?.type === "text")
-		.map((c) => c.text)
-		.join("");
+	return stripModelArtifacts(
+		content
+			.filter((c): c is { type: "text"; text: string } => c?.type === "text")
+			.map((c) => c.text)
+			.join(""),
+	);
 }
