@@ -18,13 +18,13 @@ Bring your own key is the default; Workers AI is the no-key-needed option.
 - With `anthropic`/`openai` and no key resolved, a turn fails cleanly with a
   `model_key_missing` error - never a quiet fallback to Workers AI. See
   [Troubleshooting](iris-lite-troubleshooting) if this happens unexpectedly.
-- `PUT /config/model` (`{ provider, apiKey?, model?, baseUrl? }`) changes it
-  without a redeploy: `provider`/`model`/`baseUrl` land in the plain settings, the key goes
+- `PUT /config/model` (`{ provider, apiKey?, model?, baseUrl?, region? }`) changes it
+  without a redeploy: `provider`/`model`/`baseUrl`/`region` land in the plain settings, the key goes
   through the encrypted secrets store as `model-api-key` - never the plain
   table. The response reports which key source is active (`env`, `api` or
   `missing`), which `GET /setup/status` also reports. The updated model is
   applied before the next turn, including in sessions already open; a running
-  turn is not interrupted.
+  turn is not interrupted. `region` only matters for `amazon-bedrock` - see below.
 - Azure AI Foundry (`azure-foundry`) and custom OpenAI-compatible endpoints
   (`custom`) use the direct lane, not Cloudflare AI Gateway. Configure these
   with `IRIS_MODEL_BASE_URL` or `PUT /config/model`'s `baseUrl`; Foundry URLs
@@ -42,10 +42,15 @@ Bring your own key is the default; Workers AI is the no-key-needed option.
 
 Iris Lite can call Amazon Bedrock through its Converse API. Set
 `IRIS_MODEL_PROVIDER=amazon-bedrock`, then configure `IRIS_MODEL_API_KEY` as a
-Worker secret and `IRIS_MODEL_REGION` to the AWS Region where the bearer API key
-was created. The default region is `us-east-1`; the default model is
-`us.anthropic.claude-sonnet-4-6`. Set `IRIS_MODEL` to use another Bedrock model
-available in that Region.
+Worker secret and the Region to the AWS Region where the bearer API key
+was created - either `PUT /config/model`'s `region` field, or the
+`IRIS_MODEL_REGION` Worker secret as the deploy-time default (an override from
+`PUT /config/model` wins when both are set). A Bedrock bearer key is itself
+region-scoped (presigned for one specific Region), so a mismatch here is the
+most common first-run mistake: it surfaces as `model_key_missing` naming the
+wrong Region, not an auth-style failure. The default region is `us-east-1`;
+the default model is `us.anthropic.claude-sonnet-4-6`. Set `IRIS_MODEL` to use
+another Bedrock model available in that Region.
 
 The Worker sends a bearer token directly to Bedrock with `fetch`; it does not
 use AWS SigV4 signing or the Node.js AWS SDK. The configured key must be a

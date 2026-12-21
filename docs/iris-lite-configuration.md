@@ -27,7 +27,7 @@ upgrade.
 | `IRIS_MODEL_API_KEY` | - | Required for every provider except `workers-ai`. Can also be set later with `PUT /config/model`, which stores it encrypted instead of as a plain variable. |
 | `IRIS_MODEL` | one default per provider | Overrides the provider's default model id. Required for `azure-foundry` and `custom`. |
 | `IRIS_MODEL_BASE_URL` | - | Endpoint for `azure-foundry` and `custom`, used directly (not through AI Gateway). Can also be set with `PUT /config/model`'s `baseUrl`. |
-| `IRIS_MODEL_REGION` | `us-east-1` | AWS region for `amazon-bedrock`; it must be the region the Bedrock API key was created in. |
+| `IRIS_MODEL_REGION` | `us-east-1` | AWS region for `amazon-bedrock`; it must be the region the Bedrock API key was created in. Can also be set with `PUT /config/model`'s `region`, which wins over this variable. |
 
 ## Telegram (see [Telegram](iris-lite-telegram))
 

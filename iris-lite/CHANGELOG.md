@@ -273,6 +273,7 @@
 
 ### Fixed
 
+- `PUT /config/model`'s `region` field now actually flows through for `amazon-bedrock`: it is stored and used the same way `provider`/`model`/`baseUrl` already are, wins over the deploy-time `IRIS_MODEL_REGION` secret, and is echoed back by the route. Before, it was silently accepted and discarded - the configured Region only ever came from `IRIS_MODEL_REGION`, which isn't settable through the API at all, so anyone using `PUT /config/model` as documented hit an opaque `model_error` with no clue the Region was wrong (a Bedrock bearer key is itself Region-scoped, so a mismatch looks like a bad key, not a bad Region) (IRIS-346).
 - The Telegram bot no longer stays silent when the model's final message has no text: the chat gets "I could not finish that. Please try again." and the Worker log says why (stop reason and message parts, never the text) (IRIS-316). A run that fails outright is not covered yet.
 - A message, history, stream, stop, reset, inject-turn or attachment call for a session id that was never created, or was deleted, now answers `404 session not found` (IRIS-321). Before, an unknown id ran a full turn in an unlisted conversation that `DELETE` could not remove, and a deleted id answered `500`.
 - A shell command that needs the owner's confirmation now runs once the owner approves it. The `bash` tool used to re-check the command after the approval hook had passed it and refuse it again, so approved commands never ran. In a conversation with no way to ask for approval it is still refused.
