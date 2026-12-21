@@ -75,8 +75,30 @@ describe("sandbox command runner", () => {
 		const result = await runSandboxCommand(fake.container, "yes");
 
 		expect(kill).toHaveBeenCalledWith(9);
-		expect(result.text).toContain("Output truncated at 32768 bytes.");
+		expect(result.text).toContain("stopped after exactly 32768 bytes (1 lines) were kept");
+		expect(result.text).toContain("real total size and line count are unknown");
 		expect(result.isError).toBe(true);
+	});
+
+	it("reports the real kept line count, not just the byte cap, when output has newlines", async () => {
+		const kill = vi.fn();
+		const fake = fakeContainer("");
+		const bytes = new Uint8Array(32 * 1024 + 1);
+		for (let i = 0; i < bytes.length; i++) bytes[i] = i % 100 === 0 ? 10 : 120; // a newline every 100 bytes
+		fake.exec.mockResolvedValue({
+			stdout: new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(bytes);
+					controller.close();
+				},
+			}),
+			exitCode: Promise.resolve(137),
+			kill,
+		});
+
+		const result = await runSandboxCommand(fake.container, "yes");
+
+		expect(result.text).toContain("stopped after exactly 32768 bytes (329 lines) were kept");
 	});
 
 	it("surfaces missing container configuration", async () => {
