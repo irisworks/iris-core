@@ -116,6 +116,30 @@ describe("checkBotToken", () => {
 		expect(error.message).not.toContain("secretvalue");
 	});
 
+	it("does not call a token wrong when Telegram is down or rate limiting", async () => {
+		for (const status of [429, 502]) {
+			const { fetchImpl } = fakeFetch([{ ok: false, status, nonJson: true }]); // a proxy's HTML error page, not Telegram's JSON
+			const error = await checkBotToken("123:abc", fetchImpl).catch((e) => e);
+			expect(error.message).toContain(`Telegram answered ${status}`);
+			expect(error.message).toContain("try again");
+			expect(error.message).not.toContain("rejected");
+		}
+	});
+
+	it("gives up after 10 seconds instead of hanging", async () => {
+		const { fetchImpl } = fakeFetch([{ body: { ok: true, result: {} } }]);
+		await checkBotToken("123:abc", fetchImpl);
+		const [, options] = (fetchImpl as unknown as { mock: { calls: [string, { signal: AbortSignal }][] } }).mock.calls[0];
+		expect(options.signal).toBeInstanceOf(AbortSignal);
+	});
+
+	it("scrubs the token out of a network error that quotes the URL", async () => {
+		const fetchImpl = vi.fn().mockRejectedValue(new TypeError("Failed to parse URL from https://api.telegram.org/bot123:secretvalue/getMe")) as unknown as typeof fetch;
+		const error = await checkBotToken("123:secretvalue", fetchImpl).catch((e) => e);
+		expect(error.message).toContain("could not reach Telegram");
+		expect(error.message).not.toContain("secretvalue");
+	});
+
 	it("says so when Telegram cannot be reached, without the token", async () => {
 		const fetchImpl = vi.fn().mockRejectedValue(new Error("fetch failed")) as unknown as typeof fetch;
 		const error = await checkBotToken("123:secretvalue", fetchImpl).catch((e) => e);

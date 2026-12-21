@@ -180,6 +180,15 @@ describe("runInstall", () => {
 			expect(wrangler.deploy).not.toHaveBeenCalled();
 		});
 
+		it("trims a pasted token before checking and storing it", async () => {
+			const { prompt } = fakePrompt(["acct-1", "cf-tok-1", "  tg-tok-1 \n", "workers-ai", ""]);
+			const wrangler = fakeWrangler([]);
+			const claim = fakeClaim();
+			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim, log: vi.fn() });
+			expect(claim.checkBotToken).toHaveBeenCalledWith("tg-tok-1");
+			expect(wrangler.bulkSecrets.mock.calls[0][0].TELEGRAM_BOT_TOKEN).toBe("tg-tok-1");
+		});
+
 		it("is checked in --dry-run too, since it only reads", async () => {
 			const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
 			const claim = fakeClaim();
