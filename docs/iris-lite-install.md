@@ -23,8 +23,10 @@ Cloudflare account to a claimed Telegram bot.
 
 - Sign in with a pasted Cloudflare API token (needs Workers Scripts Edit and
   AI Gateway Edit) - `wrangler login` is not required.
-- Asks for the Telegram bot token and a model provider (`anthropic`,
-  `openai` or `workers-ai`) with its key, and optionally a model id. The other
+- Asks for the Telegram bot token and checks it with Telegram (`getMe`) right
+  away, on every run, before storing or deploying anything. A wrong token
+  stops the script with "Telegram rejected this bot token" and changes nothing.
+  Also asks for a model provider (`anthropic`, `openai` or `workers-ai`) with its key, and optionally a model id. The other
   providers (`azure-foundry`, `custom`, `amazon-bedrock`) are set after install:
   see [Configuration](iris-lite-configuration) and [Models](iris-lite-models).
 - Generates `IRIS_API_TOKEN` and `IRIS_ENCRYPTION_KEY` once; a re-run never
