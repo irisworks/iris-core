@@ -20,6 +20,12 @@ The included image provides Bash, Git, Python, curl and Node.js. The command
 shell starts in `/workspace`, which belongs only to the container; it is not the
 conversation's file workspace.
 
+A command's exit code, timeout and output cap are reported as a normal tool
+result either way. A genuine infrastructure failure (the container not
+finishing its start before the first command, for example) is reported the
+same way - a clear message the agent can read and answer about - not as a
+silent failure.
+
 The [command approval](iris-lite-telegram) policy applies first. Commands it
 denies are refused, and commands that need confirmation wait for the owner's
 reply in Telegram and run once the owner approves. Approval is available only in

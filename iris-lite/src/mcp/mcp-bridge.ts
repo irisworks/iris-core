@@ -1,6 +1,7 @@
 import { registerSecretValue } from "@irisworks/iris-runtime/redact";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/cfworker";
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { McpServerRow } from "./mcp-store";
 
@@ -57,7 +58,9 @@ interface Connected {
 }
 
 async function connectServer(server: McpServerRow, secrets: McpSecretReader): Promise<Connected | undefined> {
-	const client = new Client({ name: "iris-lite", version: "1" });
+	// Ajv (the SDK's default validator) builds schemas with `new Function(...)`, which the Workers runtime
+	// refuses ("Code generation from strings disallowed"). The cfworker validator does the same job without it.
+	const client = new Client({ name: "iris-lite", version: "1" }, { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() });
 	try {
 		const transport = new StreamableHTTPClientTransport(new URL(server.url), { fetch: await authorizedFetch(server, secrets) });
 		await withTimeout(client.connect(transport), CONNECT_TIMEOUT_MS, `connecting to MCP server "${server.name}"`);
