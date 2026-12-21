@@ -186,6 +186,24 @@ describe("liveModels - the gateway wiring actually attaches the caller's key", (
 			expect(reply.errorMessage).toContain("model_key_missing");
 			expect(reply.errorMessage).toContain("IRIS_MODEL_REGION");
 		});
+
+		// IRIS-346: PUT /config/model's region field used to be silently dropped - only
+		// IRIS_MODEL_REGION ever reached bedrockModels(). These prove an override region is
+		// what's actually used (an override wins over env, and an invalid override region
+		// surfaces the same clear error bedrockModels() throws for an invalid env region).
+		it("an override region wins over IRIS_MODEL_REGION and is accepted when valid", () => {
+			expect(liveModels(bedrock({ IRIS_MODEL_API_KEY: "bk", IRIS_MODEL_REGION: "eu-west-1" }), { region: "ap-south-1" }).source).toBe("env");
+			expect(liveModels(bedrock({ IRIS_MODEL_API_KEY: "bk" }), { region: "ap-south-1" }).source).toBe("env");
+		});
+
+		it("an invalid override region is model_key_missing, not a throw, and names the config path", async () => {
+			const { model, models, source } = liveModels(bedrock({ IRIS_MODEL_API_KEY: "bk", IRIS_MODEL_REGION: "eu-west-1" }), { region: "nowhere" });
+			expect(source).toBe("missing");
+			const reply = await errorMessage(models, model);
+			expect(reply.errorMessage).toContain("model_key_missing");
+			expect(reply.errorMessage).toContain("PUT /config/model");
+			expect(reply.errorMessage).toContain("IRIS_MODEL_REGION");
+		});
 	});
 });
 

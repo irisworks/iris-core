@@ -7,6 +7,7 @@ import {
 	MODEL_API_KEY_SECRET,
 	MODEL_BASE_URL_SETTING,
 	MODEL_PROVIDER_SETTING,
+	MODEL_REGION_SETTING,
 	MODEL_SETTING,
 } from "../models/live-models";
 
@@ -17,7 +18,7 @@ const REAL_PROVIDERS = new Set(["anthropic", "openai", "workers-ai", "azure-foun
 export async function configModel(request: Request, env: Env, id: string): Promise<Response> {
 	if (request.method !== "PUT") return errorResponse(405, "method_not_allowed", "use PUT", id);
 
-	let body: { provider?: string; apiKey?: string; model?: string; baseUrl?: string };
+	let body: { provider?: string; apiKey?: string; model?: string; baseUrl?: string; region?: string };
 	try {
 		body = (await readJsonBody(request)) as typeof body;
 	} catch {
@@ -27,7 +28,7 @@ export async function configModel(request: Request, env: Env, id: string): Promi
 		return errorResponse(400, "bad_request", `provider must be one of ${[...REAL_PROVIDERS].join(", ")}`, id);
 	}
 	// An empty string would be saved and then shadow the deploy-time value, so it is not accepted.
-	for (const field of ["apiKey", "model", "baseUrl"] as const) {
+	for (const field of ["apiKey", "model", "baseUrl", "region"] as const) {
 		const value = body[field];
 		if (value !== undefined && (typeof value !== "string" || value.trim() === "")) {
 			return errorResponse(400, "bad_request", `${field} must be a non-empty string`, id);
@@ -52,15 +53,17 @@ export async function configModel(request: Request, env: Env, id: string): Promi
 	if (body.provider !== undefined) await workspace.setSetting(MODEL_PROVIDER_SETTING, body.provider);
 	if (body.model !== undefined) await workspace.setSetting(MODEL_SETTING, body.model);
 	if (body.baseUrl !== undefined) await workspace.setSetting(MODEL_BASE_URL_SETTING, body.baseUrl);
+	if (body.region !== undefined) await workspace.setSetting(MODEL_REGION_SETTING, body.region);
 	// A key never lands in the plain settings table - only the encrypted secret.
 	if (body.apiKey !== undefined) await workspace.setSecret(MODEL_API_KEY_SECRET, body.apiKey, { source: "api" });
 
-	const [storedProvider, model, storedBaseUrl, apiKey] = await Promise.all([
+	const [storedProvider, model, storedBaseUrl, storedRegion, apiKey] = await Promise.all([
 		workspace.getSetting(MODEL_PROVIDER_SETTING) as Promise<string | undefined>,
 		workspace.getSetting(MODEL_SETTING) as Promise<string | undefined>,
 		workspace.getSetting(MODEL_BASE_URL_SETTING) as Promise<string | undefined>,
+		workspace.getSetting(MODEL_REGION_SETTING) as Promise<string | undefined>,
 		workspace.getSecret(MODEL_API_KEY_SECRET),
 	]);
-	const { source } = liveModels(env, { provider: storedProvider, model, baseUrl: storedBaseUrl, apiKey });
-	return Response.json({ provider: storedProvider ?? env.IRIS_MODEL_PROVIDER ?? "anthropic", model, baseUrl: storedBaseUrl, source });
+	const { source } = liveModels(env, { provider: storedProvider, model, baseUrl: storedBaseUrl, region: storedRegion, apiKey });
+	return Response.json({ provider: storedProvider ?? env.IRIS_MODEL_PROVIDER ?? "anthropic", model, baseUrl: storedBaseUrl, region: storedRegion, source });
 }

@@ -98,10 +98,23 @@ describe("PUT /config/model", () => {
 	});
 
 	it("rejects empty strings, which would shadow the deploy-time values", async () => {
-		for (const body of [{ apiKey: "" }, { model: "  " }, { baseUrl: "" }]) {
+		for (const body of [{ apiKey: "" }, { model: "  " }, { baseUrl: "" }, { region: "" }]) {
 			expect((await put({ provider: "custom", ...body })).status).toBe(400);
 		}
 		expect(workspace.getSetting("model_provider")).toBeUndefined();
+	});
+
+	// IRIS-346: region used to be accepted and echoed back by this route but never stored or
+	// used - only the IRIS_MODEL_REGION Worker secret worked. It must now flow through the
+	// same as every other field here.
+	it("stores and echoes a Bedrock region, and a later PUT with no region leaves it in place", async () => {
+		const response = await put({ provider: "amazon-bedrock", apiKey: "bk", region: "ap-south-1" });
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ provider: "amazon-bedrock", region: "ap-south-1" });
+		expect(workspace.getSetting("model_region")).toBe("ap-south-1");
+
+		const again = await put({ model: "us.anthropic.claude-sonnet-4-6" });
+		expect(await again.json()).toMatchObject({ region: "ap-south-1" });
 	});
 
 	it("re-checks the stored base URL when the provider changes", async () => {

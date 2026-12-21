@@ -25,6 +25,7 @@ export type ModelSource = "env" | "api" | "missing";
 export const MODEL_PROVIDER_SETTING = "model_provider";
 export const MODEL_SETTING = "model";
 export const MODEL_BASE_URL_SETTING = "model_base_url";
+export const MODEL_REGION_SETTING = "model_region";
 /** The `SecretStore` name `PUT /config/model` writes the key to. */
 export const MODEL_API_KEY_SECRET = "model-api-key";
 
@@ -33,6 +34,7 @@ export interface ModelOverride {
 	provider?: string;
 	model?: string;
 	baseUrl?: string;
+	region?: string;
 	apiKey?: string;
 }
 
@@ -175,11 +177,12 @@ export function liveModels(
 		const bedrockKey = override?.apiKey ?? env.IRIS_MODEL_API_KEY;
 		if (!bedrockKey) return { ...modelKeyMissing(provider), source: "missing", selectedProvider: provider };
 		try {
-			const bedrock = bedrockModels({ modelId, region: env.IRIS_MODEL_REGION, apiKey: async () => bedrockKey });
+			const region = override?.region ?? env.IRIS_MODEL_REGION;
+			const bedrock = bedrockModels({ modelId, region, apiKey: async () => bedrockKey });
 			return { ...bedrock, source: override?.apiKey ? "api" : "env", selectedProvider: provider };
 		} catch (error) {
 			// A bad IRIS_MODEL_REGION must not throw out of IrisChannel's field initializer.
-			return { ...modelKeyMissing(`${provider}: ${(error as Error).message} (check IRIS_MODEL_REGION)`), source: "missing", selectedProvider: provider };
+			return { ...modelKeyMissing(`${provider}: ${(error as Error).message} (check region in PUT /config/model, or IRIS_MODEL_REGION)`), source: "missing", selectedProvider: provider };
 		}
 	}
 	if (provider === "azure-foundry" || provider === "custom") {
