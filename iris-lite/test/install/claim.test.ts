@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { claimBot, getSetupStatus, pollUntilClaimed } from "../../scripts/install/claim.mjs";
+import { checkBotToken, claimBot, getSetupStatus, pollUntilClaimed } from "../../scripts/install/claim.mjs";
 
 function fakeFetch(responses: { ok?: boolean; status?: number; body?: unknown; nonJson?: boolean }[]) {
 	const calls: { url: string; headers?: Record<string, string> }[] = [];
@@ -98,5 +98,28 @@ describe("pollUntilClaimed", () => {
 		});
 		await expect(pollUntilClaimed(URL, "tok-1", { fetchImpl, sleep, timeoutMs: 1500 })).rejects.toThrow(/timed out/);
 		vi.restoreAllMocks();
+	});
+});
+
+describe("checkBotToken", () => {
+	it("returns the bot's username for a real token", async () => {
+		const { fetchImpl, calls } = fakeFetch([{ body: { ok: true, result: { username: "my_bot" } } }]);
+		expect(await checkBotToken("123:abc", fetchImpl)).toEqual({ username: "my_bot" });
+		expect(calls[0].url).toBe("https://api.telegram.org/bot123:abc/getMe");
+	});
+
+	it("rejects a token Telegram refuses, with Telegram's reason and without the token", async () => {
+		const { fetchImpl } = fakeFetch([{ ok: false, status: 401, body: { ok: false, description: "Unauthorized" } }]);
+		const error = await checkBotToken("123:secretvalue", fetchImpl).catch((e) => e);
+		expect(error.message).toContain("Telegram rejected this bot token (Unauthorized)");
+		expect(error.message).toContain("Nothing was changed");
+		expect(error.message).not.toContain("secretvalue");
+	});
+
+	it("says so when Telegram cannot be reached, without the token", async () => {
+		const fetchImpl = vi.fn().mockRejectedValue(new Error("fetch failed")) as unknown as typeof fetch;
+		const error = await checkBotToken("123:secretvalue", fetchImpl).catch((e) => e);
+		expect(error.message).toContain("could not reach Telegram");
+		expect(error.message).not.toContain("secretvalue");
 	});
 });

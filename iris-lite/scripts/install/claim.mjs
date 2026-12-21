@@ -26,6 +26,24 @@ async function fetchJson(url, options, { fetchImpl = fetch, attempts = 5, delayM
 	}
 }
 
+/**
+ * Asks Telegram `getMe` whether the bot token is real, before the installer stores or deploys anything.
+ * The token is part of the URL, so it never goes into an error message.
+ */
+export async function checkBotToken(botToken, fetchImpl = fetch) {
+	let response;
+	try {
+		response = await fetchImpl(`https://api.telegram.org/bot${botToken}/getMe`);
+	} catch (error) {
+		throw new Error(`could not reach Telegram to check the bot token (${error.message}). Nothing was changed.`);
+	}
+	const body = await response.json().catch(() => ({}));
+	if (!response.ok || body.ok !== true) {
+		throw new Error(`Telegram rejected this bot token (${body.description ?? response.status}). Nothing was changed - check it with @BotFather and run the installer again.`);
+	}
+	return { username: body.result?.username };
+}
+
 /** `POST /telegram/claim` on the deployed Worker itself (not Cloudflare's API) - returns `{ link }`. */
 export async function claimBot(workerUrl, apiToken, fetchImpl = fetch, retryOptions = {}) {
 	const { response, body } = await fetchJson(
