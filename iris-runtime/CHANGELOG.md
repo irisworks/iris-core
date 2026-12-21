@@ -53,6 +53,11 @@
   `yes hello` (infinite output) and, even when pressed for "just an estimate,
   a guess is fine", it declined to give one and correctly reported the real
   captured counts. See `docs/iris-lite-sandbox.md`.
+- Iris Lite: the bearer-token auth check now rejects a lowercase or mixed-case
+  `bearer`/`BEARER` scheme, even with the correct token - a deliberate
+  decision (IRIS-309) to be stricter than the Authorization header spec
+  technically allows. Confirmed live: `bearer <token>` and `BEARER <token>`
+  both now answer 401 where they previously passed.
 
 ## [1.14.0] - 2026-12-11
 

@@ -32,6 +32,13 @@ describe("authorize", () => {
 		expect(response).toBeNull();
 	});
 
+	it("rejects a lowercase or mixed-case bearer scheme with the right token, by design (IRIS-309)", () => {
+		const lowercase = new Request("https://example.com/sessions", { headers: { Authorization: "bearer s3cret-token" } });
+		expect(authorize(lowercase, env)?.status).toBe(401);
+		const mixedCase = new Request("https://example.com/sessions", { headers: { Authorization: "BEARER s3cret-token" } });
+		expect(authorize(mixedCase, env)?.status).toBe(401);
+	});
+
 	it("answers 503 on a protected route when IRIS_API_TOKEN is not configured", () => {
 		const response = authorize(request("/sessions"), noTokenEnv);
 		expect(response?.status).toBe(503);

@@ -9,7 +9,9 @@ import { secretMatches } from "../secrets/secret-matches";
 // same gate, with the user pasting their own token into the page's form.
 const OPEN_PATHS = new Set(["/health", "/telegram/webhook", "/setup"]);
 
-const BEARER_RE = /^Bearer\s+(.+)$/i;
+// Case-sensitive on purpose (IRIS-309): a lowercase "bearer" is refused even with the right
+// token, by design - stricter than the Authorization header spec allows.
+const BEARER_RE = /^Bearer\s+(.+)$/;
 
 /** The bearer-token gate, checked before any route handler. `null` means the request may proceed. */
 export function authorize(request: Request, env: Env, id: string = requestId(request)): Response | null {
