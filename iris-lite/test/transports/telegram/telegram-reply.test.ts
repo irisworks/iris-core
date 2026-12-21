@@ -5,7 +5,7 @@ import { registerSecretValue } from "@irisworks/iris-runtime/redact";
 import { describe, expect, it, vi } from "vitest";
 import { fileTools } from "../../../src/tools/files";
 import { irisRegistry } from "../../../src/agent/iris-registry";
-import { answerText, callTelegram, chatTarget, commandOf, runCommand, TelegramReplies } from "../../../src/transports/telegram/telegram-reply";
+import { answerText, callTelegram, chatTarget, commandOf, deliverAnswer, EMPTY_ANSWER_REPLY, replyFor, runCommand, TelegramReplies } from "../../../src/transports/telegram/telegram-reply";
 import { fakeMemory } from "../../fake-memory";
 import { nodeWorkspace } from "../../node-workspace";
 
@@ -43,6 +43,63 @@ describe("helpers", () => {
 	});
 	it("takes the text parts of an assistant message", () => {
 		expect(answerText([{ role: "assistant", content: [{ type: "text", text: "Hi " }, { type: "toolCall" }, { type: "text", text: "there" }] }])).toBe("Hi there");
+	});
+});
+
+describe("replyFor", () => {
+	it("sends the answer's text as is, with no empty reason", () => {
+		expect(replyFor([{ role: "assistant", content: [{ type: "text", text: "Hi" }] }])).toEqual({ text: "Hi" });
+	});
+	it("falls back to the notice when the message has no text, and says why (never the text itself)", () => {
+		const toolOnly = { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", name: "memory" }] };
+		expect(replyFor([toolOnly])).toEqual({ text: EMPTY_ANSWER_REPLY, emptyReason: "stopReason=toolUse parts=toolCall" });
+		const cutOff = { role: "assistant", stopReason: "length", content: [{ type: "thinking", thinking: "secret plan" }, { type: "text", text: "  " }] };
+		const { emptyReason } = replyFor([cutOff]);
+		expect(emptyReason).toBe("stopReason=length parts=thinking+text");
+		expect(emptyReason).not.toContain("secret plan");
+	});
+	it("sends nothing for an answer the owner stopped, but still logs it", () => {
+		const stopped = { role: "assistant", stopReason: "aborted", content: [{ type: "toolCall" }] };
+		expect(replyFor([stopped])).toEqual({ text: "", emptyReason: "stopReason=aborted parts=toolCall" });
+	});
+	it("puts a provider's error message (redacted) in the log reason", () => {
+		registerSecretValue("sekrit-value-12345");
+		const failed = { role: "assistant", stopReason: "error", content: [], errorMessage: "401 bad key sekrit-value-12345" };
+		expect(replyFor([failed]).emptyReason).toBe("stopReason=error parts=none error=401 bad key [REDACTED-SECRET]");
+	});
+	it("handles no messages at all", () => {
+		expect(replyFor([])).toEqual({ text: EMPTY_ANSWER_REPLY, emptyReason: "no assistant message" });
+		expect(replyFor(undefined).emptyReason).toBe("no assistant message");
+	});
+	it("is delivered like any answer, once", async () => {
+		const f = fakeFetch();
+		const store = memoryStore();
+		const replies = new TelegramReplies(api(f), { chatId: 5 }, store);
+		await replies.deliver(3, replyFor([]).text);
+		await replies.deliver(3, replyFor([]).text); // Pi asking again after a restart
+		expect(f.calls).toHaveLength(1);
+		expect(f.calls[0].body.text).toBe(EMPTY_ANSWER_REPLY);
+		expect(store.get()).toBe(3);
+	});
+});
+
+describe("deliverAnswer", () => {
+	const toolOnly = [{ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall" }] }];
+	it("logs why and sends the notice for an empty answer", async () => {
+		const f = fakeFetch();
+		const warn = vi.fn();
+		await deliverAnswer(new TelegramReplies(api(f), { chatId: 5 }, memoryStore()), 4, toolOnly, warn);
+		expect(warn).toHaveBeenCalledWith("telegram answer 4 had no text (stopReason=toolUse parts=toolCall)");
+		expect(f.calls.map((c) => c.body.text)).toEqual([EMPTY_ANSWER_REPLY]);
+	});
+	it("sends a real answer without a warning, and nothing for a stopped one", async () => {
+		const f = fakeFetch();
+		const warn = vi.fn();
+		const replies = new TelegramReplies(api(f), { chatId: 5 }, memoryStore());
+		await deliverAnswer(replies, 1, [{ role: "assistant", content: [{ type: "text", text: "ok" }] }], warn);
+		await deliverAnswer(replies, 2, [{ role: "assistant", stopReason: "aborted", content: [] }], warn);
+		expect(f.calls).toHaveLength(1);
+		expect(warn).toHaveBeenCalledTimes(1); // only the stopped one is logged
 	});
 });
 
@@ -180,7 +237,7 @@ describe("reply hook on a real Harness", () => {
 		const models = createModels();
 		models.setProvider(faux.provider);
 		const model = faux.getModel();
-		const answers: { id: number; text: string }[] = [];
+		const answers: { id: number; text: string; messages: readonly unknown[] }[] = [];
 		let requests = 0;
 		const registry = await irisRegistry(
 			{
@@ -188,7 +245,7 @@ describe("reply hook on a real Harness", () => {
 				constitutionOverride: async () => undefined,
 				memory: fakeMemory(),
 				fileTools: fileTools(nodeWorkspace()),
-				onAnswer: (id, messages) => void answers.push({ id, text: answerText(messages) }),
+				onAnswer: (id, messages) => void answers.push({ id, text: answerText(messages), messages }),
 				onRequest: () => void requests++,
 			},
 			{},
@@ -205,6 +262,25 @@ describe("reply hook on a real Harness", () => {
 		await vi.waitFor(() => expect(t.answers).toHaveLength(1)); // afterRun runs just after the submission settles
 		expect(t.answers[0].text).toBe("**done**");
 		expect(t.requests()).toBe(2); // run start + after the tool round
+		await t.close();
+	});
+
+	it("gets the fallback notice when the run ends on a message with no text", async () => {
+		const t = await open([tool(), fauxAssistantMessage("")]); // the tool ran, then the model said nothing
+		await (await t.root.submit({ type: "input", content: "hi" }, ctx)).wait(ctx);
+		await vi.waitFor(() => expect(t.answers).toHaveLength(1));
+		expect(t.answers[0].text).toBe("");
+		expect(replyFor(t.answers[0].messages).text).toBe(EMPTY_ANSWER_REPLY);
+		await t.close();
+	});
+
+	it("an answer entry holds only the final message, so earlier text in the run cannot hide an empty ending", async () => {
+		const withText = fauxAssistantMessage([{ type: "text", text: "Let me check" }, fauxToolCall("memory", { scope: "chat", action: "read" } as never)], { stopReason: "toolUse" });
+		const t = await open([withText, fauxAssistantMessage("")]);
+		await (await t.root.submit({ type: "input", content: "hi" }, ctx)).wait(ctx);
+		await vi.waitFor(() => expect(t.answers).toHaveLength(1));
+		expect(t.answers[0].messages).toHaveLength(1);
+		expect(t.answers[0].text).toBe("");
 		await t.close();
 	});
 
