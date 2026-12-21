@@ -51,6 +51,13 @@ This also drives `requires: mcp:<server>` skills (see [Skills](iris-lite-skills)
 true only when that exact server configured and discovered successfully
 this wake, never merely "configured".
 
+Before 2026-12-21, every server was logged as "not reachable" on a real
+deployment regardless of the server's own health, because the client's
+default JSON schema validator builds validators with `new Function(...)`,
+which the Workers runtime refuses. The client now uses a validator built for
+that runtime, so a server logged as unreachable today means the server (or
+its URL or header) genuinely is.
+
 ## Safety
 
 - MCP tools are `replay: "unsafe"`: a call than an eviction interrupts is
