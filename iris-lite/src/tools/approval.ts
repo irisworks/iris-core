@@ -21,6 +21,15 @@ export interface ApprovalRequest {
 export interface ApprovalBackend {
 	request(request: ApprovalRequest): Promise<void>;
 	close(taskId: TaskId): Promise<void>;
+	/**
+	 * Whether this conversation can ask for approval at all, checked fresh for every confirm-class command
+	 * (IRIS-348): a risky command ran once in a Telegram group with no approval prompt and no refusal, with
+	 * `bashTool`'s own backstop never catching it because it trusted a boolean computed once at extension
+	 * build time instead of re-checking per call. `request()` already refuses correctly when actually asked,
+	 * but something between the model's tool call and that check let the command through at least once
+	 * without ever reaching it. This is independent, so a bug in the request/signal path cannot bypass it.
+	 */
+	canAsk(): Promise<boolean>;
 }
 
 const APPROVAL_RE = /^\s*(yes|approve)[.!]?\s*$/i;
@@ -40,6 +49,13 @@ export function commandApprovalHook(backend: ApprovalBackend) {
 			const decision = classifyCommand(command);
 			if (decision.action === "allow") return undefined;
 			if (decision.action === "deny") return { block: `Command denied by policy: ${decision.reason}` };
+
+			// Checked fresh, ahead of the signal/memo dance below (IRIS-348): refuse before anything is recorded for
+			// this call, instead of only learning it's unavailable inside request()'s own throw. Same wording
+			// request()'s own throw produces, so callers see one consistent message either way it is caught.
+			if (!(await backend.canAsk())) {
+				return { block: "Could not ask for approval: approval is not available in this conversation." };
+			}
 
 			// Each tool call is its own task, so this key (and the memos below) belong to this one call.
 			const key = String(api.taskId);

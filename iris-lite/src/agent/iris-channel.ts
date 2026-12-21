@@ -284,6 +284,7 @@ export class IrisChannel extends DurableObject<Env> {
 		approval: {
 			request: (request) => this.#requestApproval(request),
 			close: async (taskId) => this.#approvals.close(String(taskId)),
+			canAsk: () => this.#canAskApproval(),
 		},
 		limitedModel: this.#models.selectedProvider === "workers-ai",
 		// Recomputed with that wake's ready MCP servers in #irisWithMcp(), which is what irisRegistry actually gets.
@@ -398,18 +399,30 @@ export class IrisChannel extends DurableObject<Env> {
 		this.ctx.storage.deleteAll();
 	}
 
-	async #requestApproval(request: ApprovalRequest): Promise<void> {
-		if (this.ctx.storage.kv.get<string>("transport") !== "telegram") {
-			throw new Error("Command approval is available only in Telegram conversations.");
-		}
+	/** This conversation's chat id and the claimed owner's, for the approval-only-in-the-owner's-private-chat check. Undefined when either is unknowable (not Telegram, no destination, no claimed owner). */
+	async #approvalChatIds(): Promise<{ chatId: number; ownerChatId: unknown } | undefined> {
+		if (this.ctx.storage.kv.get<string>("transport") !== "telegram") return undefined;
 		const destination = chatTarget(this.ctx.id.name);
-		const replies = this.#replies();
-		if (!destination || !replies) throw new Error("Telegram is not configured to deliver command approval requests.");
+		if (!destination) return undefined;
 		const owner = await this.env.IRIS_WORKSPACE.getByName("workspace").getSetting("telegram_owner");
+		return { chatId: destination.chatId, ownerChatId: typeof owner === "object" && owner !== null ? Reflect.get(owner, "chatId") : undefined };
+	}
+
+	/** Whether this exact conversation is the claimed owner's private chat - the only place a command approval can be asked or answered (IRIS-348). Re-derived every call, never cached, so nothing upstream can go stale and let a confirm-class command through unchecked. */
+	async #canAskApproval(): Promise<boolean> {
+		const ids = await this.#approvalChatIds();
+		return ids !== undefined && ids.chatId > 0 && ids.ownerChatId === ids.chatId;
+	}
+
+	async #requestApproval(request: ApprovalRequest): Promise<void> {
+		const ids = await this.#approvalChatIds();
+		if (!ids) throw new Error("Command approval is available only in Telegram conversations.");
+		const replies = this.#replies();
+		if (!replies) throw new Error("Telegram is not configured to deliver command approval requests.");
 		await this.#loadSecrets();
 		await this.#approvals.request(request, {
-			chatId: destination.chatId,
-			ownerChatId: typeof owner === "object" && owner !== null ? Reflect.get(owner, "chatId") : undefined,
+			chatId: ids.chatId,
+			ownerChatId: ids.ownerChatId,
 			redact: redactKnownSecrets,
 			send: (text) => replies.approval(text),
 		});

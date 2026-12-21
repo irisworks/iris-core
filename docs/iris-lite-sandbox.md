@@ -37,7 +37,9 @@ The [command approval](iris-lite-telegram) policy applies first. Commands it
 denies are refused, and commands that need confirmation wait for the owner's
 reply in Telegram and run once the owner approves. Approval is available only in
 the owner's private Telegram chat; in any other conversation those commands are
-refused.
+refused. That check is made fresh for every single command, in the policy's own
+request path and again as a backstop right before the command would run, so a
+confirm-class command can't slip through in a group or over the API.
 
 ## Turning it on
 

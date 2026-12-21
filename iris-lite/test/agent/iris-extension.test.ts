@@ -326,7 +326,7 @@ describe("iris extension", () => {
 						commands.push(command);
 						return { text: "ran", isError: false };
 					},
-					approval: { request: async (request) => void requests.push(request), close: async () => undefined },
+					approval: { request: async (request) => void requests.push(request), close: async () => undefined, canAsk: async () => true },
 					script: [call("bash", { command: "terraform destroy" }), fauxAssistantMessage("done")],
 				},
 			);
@@ -351,7 +351,7 @@ describe("iris extension", () => {
 					bash: async () => {
 						throw new Error("The sandbox is enabled but no container is configured for this conversation.");
 					},
-					approval: { request: async (request) => void requests.push(request), close: async () => undefined },
+					approval: { request: async (request) => void requests.push(request), close: async () => undefined, canAsk: async () => true },
 					script: [
 						call("bash", { command: "terraform destroy" }),
 						fauxAssistantMessage("done"),
@@ -384,7 +384,7 @@ describe("iris extension", () => {
 						commands.push(command);
 						return { text: "ran", isError: false };
 					},
-					approval: { request: async (request) => void requests.push(request), close: async () => undefined },
+					approval: { request: async (request) => void requests.push(request), close: async () => undefined, canAsk: async () => true },
 					script: confirmScript(),
 				},
 			);
@@ -411,11 +411,40 @@ describe("iris extension", () => {
 							throw new Error("Command approval is available only in Telegram conversations.");
 						},
 						close: async () => undefined,
+						canAsk: async () => false,
 					},
 					script: confirmScript(),
 				},
 			);
 			await t.turn("run it");
+			expect(commands).toEqual([]);
+			expect((await t.toolResults()).join()).toContain("Could not ask for approval");
+			await t.close();
+		});
+
+		// IRIS-348: a risky command once ran in a Telegram group with no approval prompt and no refusal - canAsk()
+		// is now checked fresh for every confirm-class call, ahead of request(), so a false answer blocks before
+		// anything is ever requested, instead of trusting a boolean computed once when the extension was built.
+		it("never calls request() when canAsk() says no, and blocks the command instead of running it", async () => {
+			const commands: string[] = [];
+			let requestCalls = 0;
+			const t = await open(
+				{ transport: "api" },
+				{
+					bash: async (command) => {
+						commands.push(command);
+						return { text: "ran", isError: false };
+					},
+					approval: {
+						request: async () => void requestCalls++,
+						close: async () => undefined,
+						canAsk: async () => false,
+					},
+					script: confirmScript(),
+				},
+			);
+			await t.turn("run it");
+			expect(requestCalls).toBe(0);
 			expect(commands).toEqual([]);
 			expect((await t.toolResults()).join()).toContain("Could not ask for approval");
 			await t.close();
