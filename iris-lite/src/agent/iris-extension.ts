@@ -101,7 +101,7 @@ export function irisExtension(options: IrisExtensionOptions) {
 		tools: [
 			memoryTool,
 			...(options.schedules ? [scheduleTool(options.schedules)] : []),
-			...(options.bash ? [bashTool(options.bash, Boolean(options.approval))] : []),
+			...(options.bash ? [bashTool(options.bash, options.approval)] : []),
 			...(options.secrets ? [secretsTool(options.secrets), serviceFetchTool(options.secrets), githubTool(options.secrets), searchWebTool(options.secrets)] : []),
 			...(options.secrets && options.emailFrom ? [sendEmailTool(options.secrets, options.emailFrom)] : []),
 			...(options.secrets && options.audio ? [transcribeAudioTool(options.secrets, options.audio)] : []),
@@ -142,9 +142,11 @@ function renderSkillsIndex(skillsIndex: IrisExtensionOptions["skillsIndex"]): st
 	return `Skills extend what you can do beyond your built-in tools. Call activate_skill with a skill's name to load its full instructions, then read_skill_resource for any file it bundles.\n\n${lines}`;
 }
 
-// With an approval backend the beforeTool hook has already waited for the owner by the time this runs, so a
-// confirm-class command is only refused here when nothing could have asked.
-function bashTool(run: NonNullable<IrisExtensionOptions["bash"]>, canAskApproval: boolean) {
+// The beforeTool hook (commandApprovalHook) is meant to have already waited for the owner's approval by the
+// time this runs, for any confirm-class command. IRIS-348: a risky command still ran once with no approval
+// prompt and no refusal, so this re-checks canAsk() itself instead of trusting that the hook necessarily
+// caught it - a fresh, independent check every call, not a boolean computed once when the extension was built.
+function bashTool(run: NonNullable<IrisExtensionOptions["bash"]>, approval: IrisExtensionOptions["approval"]) {
 	return defineTool({
 		name: "bash",
 		description:
@@ -162,7 +164,7 @@ function bashTool(run: NonNullable<IrisExtensionOptions["bash"]>, canAskApproval
 			if (invalid) throw new Error(invalid);
 			const policy = classifyCommand(command);
 			if (policy.action === "deny") throw new Error(`Command denied: ${policy.reason}.`);
-			if (policy.action === "confirm" && !canAskApproval) {
+			if (policy.action === "confirm" && !(approval && (await approval.canAsk()))) {
 				throw new Error(`Command requires user approval and was not run: ${policy.reason}. Approval is not available in this conversation.`);
 			}
 			try {
