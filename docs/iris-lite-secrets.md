@@ -37,8 +37,10 @@ A user secret (a GitHub token, an email key) is an encrypted row in
   from the `IRIS_EMAIL_FROM` Worker variable), `search_web` (Perplexity `sonar-pro`,
   `PERPLEXITY-API-KEY`) and `transcribe_audio` (OpenAI Whisper, `OPENAI-API-KEY`, reading a file
   already stored in the conversation's workspace, e.g. a Telegram voice note). `send_email` and
-  `transcribe_audio` are only offered once `IRIS_EMAIL_FROM` and a workspace are configured,
-  respectively; `github` and `search_web` are offered whenever secrets are. A tool's earlier
+  `transcribe_audio` are each offered only once their own key (`RESEND-API-KEY`,
+  `OPENAI-API-KEY`) actually exists - not before, so the agent can't claim it can send an email
+  or transcribe audio and only find out it can't when it tries; `github` and `search_web` are
+  offered whenever secrets are. A tool's earlier
   failure in a conversation (a bad key, for example) is not its current result: the operator
   constitution's rule 7 tells the agent to call the tool again when asked, not answer from a
   past result in memory - a fixed key or any other change should be tried, not reported as

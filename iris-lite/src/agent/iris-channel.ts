@@ -40,6 +40,7 @@ import { chatTarget, commandOf, deliverAnswer, runCommand, TelegramReplies } fro
 import { availableSkills } from "../skills";
 import { runCodeBackend, runCodeTool } from "../tools/run-code";
 import { runSandboxCommand, SANDBOX_IDLE_MS, stopSandbox } from "../tools/sandbox";
+import { SERVICES } from "../tools/service-fetch";
 
 const WEB_SEARCH_PROVIDERS = new Set(["ceramic", "exa", "linkup"]);
 
@@ -359,7 +360,19 @@ export class IrisChannel extends DurableObject<Env> {
 		const workspace = this.env.IRIS_WORKSPACE.getByName("workspace");
 		const servers = await workspace.listMcpServers();
 		const { tools: mcpTools, ready } = await mcpBridge(servers, { get: (name) => workspace.getSecret(name) });
-		return { ...this.#iris, mcpTools, skillsIndex: availableSkills(this.env, ready).map((skill) => ({ name: skill.name, description: skill.description })) };
+		// send_email and transcribe_audio must not be offered as callable tools before their key
+		// exists (#342): the agent otherwise claims "I can send email" and only fails at the
+		// point of actually calling it, because #iris sets emailFrom/audio unconditionally.
+		const secretNames = new Set((await workspace.listSecrets()).map((s) => s.name));
+		const emailFrom = secretNames.has(SERVICES.resend.secret) ? this.#iris.emailFrom : undefined;
+		const audio = secretNames.has(SERVICES.openai.secret) ? this.#iris.audio : undefined;
+		return {
+			...this.#iris,
+			mcpTools,
+			emailFrom,
+			audio,
+			skillsIndex: availableSkills(this.env, ready).map((skill) => ({ name: skill.name, description: skill.description })),
+		};
 	}
 
 	readonly harness = new PiHarness({

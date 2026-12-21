@@ -30,6 +30,13 @@
   showed $0.00 cost for it, even on a real paid deployment. Confirmed fixed
   live, with a real DeepSeek-via-Azure-Foundry turn now showing a correct,
   non-zero cost in Langfuse. See `docs/iris-lite-configuration.md`.
+- Iris Lite: `send_email` and `transcribe_audio` are no longer offered as
+  callable tools before their key (`RESEND-API-KEY`, `OPENAI-API-KEY`)
+  actually exists. Previously both were always offered, so the agent could
+  claim "I can send email" and only fail once it actually tried. Confirmed
+  live: neither tool was offered with no keys set; only `send_email` appeared
+  after setting `RESEND-API-KEY`, with `transcribe_audio` still correctly
+  hidden. See `docs/iris-lite-secrets.md`.
 
 ## [1.14.0] - 2026-12-11
 
