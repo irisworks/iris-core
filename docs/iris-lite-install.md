@@ -51,7 +51,7 @@ Cloudflare account to a claimed Telegram bot.
   script asks for it (optional, press Enter to skip) and, if given, checks the
   claim status and claims the same way. If you skip, it prints the exact
   `curl` commands for `POST /telegram/claim` and `GET /setup/status` to run
-  yourself with your saved token. The token is never printed or logged.
+  yourself with your saved token. The token is never printed or logged. A pasted token the Worker rejects also falls back to those commands.
 - `--dry-run` reports what it would do, without doing any of it.
 - Safe to run again - that is also the upgrade path. See
   [Upgrading](iris-lite-upgrading).

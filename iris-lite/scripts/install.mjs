@@ -90,8 +90,18 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 		log("IRIS_API_TOKEN already existed from a previous run - its value cannot be read back.");
 		claimToken = (await prompt("Existing IRIS_API_TOKEN (optional - press Enter to skip the claim step): ")).trim() || undefined;
 	}
+	let status;
 	if (claimToken) {
-		const status = await claim.getSetupStatus(url, claimToken);
+		try {
+			status = await claim.getSetupStatus(url, claimToken);
+		} catch (error) {
+			// A pasted token can be stale or mistyped, and the deploy has already succeeded: don't fail the whole run over it.
+			if (newApiToken) throw error;
+			log(`the pasted IRIS_API_TOKEN was not accepted (${error.message}) - claim step skipped.`);
+			claimToken = undefined;
+		}
+	}
+	if (claimToken) {
 		if (status.telegram.owner === "claimed") {
 			log("the Telegram bot is already claimed");
 			claimed = true;

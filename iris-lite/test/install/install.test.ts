@@ -153,6 +153,22 @@ describe("runInstall", () => {
 			expect(JSON.stringify(log.mock.calls)).not.toContain("old-api-token");
 		});
 
+		it("prints the manual commands instead of failing the run when the pasted token is rejected", async () => {
+			const { prompt } = fakePrompt([...STANDARD_ANSWERS, "stale-token"]);
+			const claim = fakeClaim();
+			claim.getSetupStatus.mockRejectedValue(new Error("unauthorized"));
+			const log = vi.fn();
+
+			const result = await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false), wrangler: fakeWrangler(EXISTING), claim, log });
+
+			expect(result.claimed).toBe(false);
+			expect(claim.claimBot).not.toHaveBeenCalled();
+			const lines = log.mock.calls.map((call) => String(call[0]));
+			expect(lines.some((line) => line.includes("was not accepted (unauthorized)"))).toBe(true);
+			expect(lines).toContain(`  curl ${URL}/setup/status -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
+			expect(JSON.stringify(lines)).not.toContain("stale-token");
+		});
+
 		it("does not claim again when the pasted token shows the bot is already claimed", async () => {
 			const { prompt } = fakePrompt([...STANDARD_ANSWERS, "old-api-token"]);
 			const claim = fakeClaim({ alreadyClaimed: true });
