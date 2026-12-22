@@ -21,12 +21,20 @@ describe("/secrets", () => {
 		expect((await setup().call("GET", "/secrets", undefined, "Bearer no")).status).toBe(401);
 	});
 
-	it("PUT stores, GET lists metadata only, GET :name returns the value for an agentReadable row", async () => {
+	it("PUT with no flags hides the value from GET by default (agentReadable: false)", async () => {
 		const { call } = setup();
 		expect((await call("PUT", "/secrets/NOTE", { value: "hunter2hunter2" })).status).toBe(201);
 		const list = await (await call("GET", "/secrets")).text();
 		expect(list).toContain("NOTE");
 		expect(list).not.toContain("hunter2");
+		const body = await (await call("GET", "/secrets/NOTE")).json();
+		expect(body).toMatchObject({ name: "NOTE", agentReadable: false, proxyOnly: false });
+		expect(body).not.toHaveProperty("value");
+	});
+
+	it("PUT with agentReadable: true explicitly returns the value through GET :name", async () => {
+		const { call } = setup();
+		expect((await call("PUT", "/secrets/NOTE", { value: "hunter2hunter2", agentReadable: true })).status).toBe(201);
 		expect(await (await call("GET", "/secrets/NOTE")).json()).toMatchObject({ name: "NOTE", agentReadable: true, proxyOnly: false, value: "hunter2hunter2" });
 	});
 
