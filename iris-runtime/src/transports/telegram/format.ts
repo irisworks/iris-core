@@ -147,6 +147,21 @@ export function toTelegramHtml(text: string): string {
 	text = text.replace(/```[\w]*\n?([\s\S]*?)```/g, (_, code: string) => park(`<pre><code>${code.trim()}</code></pre>`));
 	// Inline code: `code` -> <code>code</code>
 	text = text.replace(/`([^`\n]+)`/g, (_, code: string) => park(`<code>${code}</code>`));
+	// A Markdown backslash escape (`\<`, `\*`, `\_`, `\&`, `` \` ``, `\\`) means the plain
+	// character, not markup (CommonMark's backslash-escape rule) - a model sometimes writes
+	// `\<`/`\>` this way, and the user would otherwise see the backslash. Parked (like a code
+	// span, not just string-replaced) so the emphasis/link passes below can't reach it: a plain
+	// string replace here would turn an escaped `\_not italic\_` into a bare `_not italic_` that
+	// the italic pass below would then wrap in `<i>` anyway (a single marker has no "both sides
+	// escaped" shape for a regex to notice, unlike **bold**'s pair). Parking removes the
+	// character from the stream entirely until everything else has had its one chance to match
+	// real, unescaped markup and missed these. Deliberately scoped to the punctuation this
+	// formatter's own escaping/markup cares about, not CommonMark's full escapable set:
+	// brackets/parens are left alone so an escaped `\[text\]\(url\)` can't have its brackets
+	// reappear and be misread as link syntax. Must run after code-span parking above (so code
+	// content like a literal `\n` or `\d` in an example is never touched) and before the
+	// link/bold/italic passes below (so a genuinely unescaped `**bold**` elsewhere keeps working).
+	text = text.replace(/\\(&lt;|&gt;|&amp;|[*_`\\])/g, (_, char: string) => park(char));
 	// Links: [text](url) -> real anchor for http(s) URLs; otherwise the model is
 	// usually referencing a file sent separately via the attach tool, so drop the
 	// bracket syntax rather than leave it showing literally.
@@ -157,17 +172,6 @@ export function toTelegramHtml(text: string): string {
 	text = text.replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
 	// Italic: _text_ (word boundaries to avoid matching underscores in identifiers)
 	text = text.replace(/(?<!\w)_([^_\n]+)_(?!\w)/g, "<i>$1</i>");
-	// A Markdown backslash escape (`\<`, `\*`, `\_`, `\&`, `` \` ``, `\\`) that survives this far
-	// means the plain character, not markup (CommonMark's backslash-escape rule) - a model
-	// sometimes writes `\<`/`\>` this way, and the user ends up seeing the backslash. Undoing it
-	// only now, after the emphasis/link passes above, means an escaped `\*\*not bold\*\*` can't
-	// be re-interpreted as real `<b>` (those passes already had their one chance to match
-	// literal, unescaped markup and missed it, same as real CommonMark). Deliberately scoped to
-	// the punctuation this formatter's own escaping/markup cares about, not CommonMark's full
-	// escapable set: brackets/parens are left alone so an escaped `\[text\]\(url\)` can't have
-	// its brackets reappear and then be misread as link syntax. Code spans are already parked
-	// above, so their own backslashes (e.g. literal `\n` or `\d` in an example) are untouched.
-	text = text.replace(/\\(&lt;|&gt;|&amp;|[*_`\\])/g, "$1");
 	return text.replace(CODE_RE, (_, i: string) => spans[Number(i)]);
 }
 
