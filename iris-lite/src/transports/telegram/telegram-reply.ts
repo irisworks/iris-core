@@ -130,6 +130,9 @@ export async function callTelegram(options: TelegramApiOptions, method: string, 
 	}
 }
 
+/** Tapped instead of typing; `callback_data` is what `approvalDecision` reads. Needs `callback_query` in the webhook's allowed_updates. */
+const APPROVAL_BUTTONS = { inline_keyboard: [[{ text: "✅ Approve", callback_data: "yes" }, { text: "❌ Deny", callback_data: "no" }]] };
+
 export interface ReplyStore {
 	get(): number | undefined;
 	set(entryId: number): void;
@@ -165,7 +168,7 @@ export class TelegramReplies {
 		const response = await (this.api.fetch ?? fetch)(`https://api.telegram.org/bot${this.api.token}/sendMessage`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ ...this.#to(), text: redactKnownSecrets(text), ...(html ? { parse_mode: "HTML" } : {}) }),
+			body: JSON.stringify({ ...this.#to(), text: redactKnownSecrets(text), ...(html ? { parse_mode: "HTML" } : {}), reply_markup: APPROVAL_BUTTONS }),
 			signal: AbortSignal.timeout(10_000),
 		});
 		if (!response.ok) throw new Error("Telegram rejected the approval request.");

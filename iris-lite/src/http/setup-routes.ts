@@ -50,7 +50,7 @@ export async function telegramClaim(request: Request, env: Env, id: string): Pro
 			await ws.setSecret(TELEGRAM_WEBHOOK_SECRET, secret, { proxyOnly: true });
 		}
 		const url = `${new URL(request.url).origin}/telegram/webhook`;
-		await callTelegram(botToken, "setWebhook", { url, secret_token: secret, allowed_updates: ["message"] });
+		await callTelegram(botToken, "setWebhook", { url, secret_token: secret, allowed_updates: ["message", "callback_query"] });
 		await ws.setSetting(WEBHOOK_URL_SETTING, url);
 
 		const token = await ws.beginTelegramClaim();

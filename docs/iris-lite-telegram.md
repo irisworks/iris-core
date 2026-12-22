@@ -53,6 +53,10 @@ a long quiet may take a moment longer. The conversation sends its own reply, so 
 
 ## Command approvals
 
+Each approval prompt has **Approve** and **Deny** buttons; replying `yes` or `no` to it still works.
+The buttons need the webhook registered with `callback_query`. A bot claimed before this change must be
+claimed again (`DELETE /telegram/claim`, then `POST /telegram/claim`).
+
 When a bash tool is available, Iris Lite applies the shared command policy before it runs a
 command. Requests to read secret files or cloud metadata are denied. Destructive commands that
 match the confirmation rules pause until the owner responds in Telegram. The bot token must be

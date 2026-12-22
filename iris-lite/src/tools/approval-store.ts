@@ -29,7 +29,7 @@ function browserPrompt(code: string, reason: string, note: string): string {
 		`<b>Iris says:</b> ${step ? escapeHtml(step) : "no description given, check the code below"}`,
 		`<b>Why it asks:</b> ${escapeHtml(reason)}`,
 		"",
-		"Reply to this message with <b>yes</b> or <b>no</b>. It expires in 24 hours.",
+		"Tap <b>Approve</b> or <b>Deny</b> below. It expires in 24 hours.",
 		...(note ? [escapeHtml(note.trim())] : []),
 		"",
 		"<b>Code</b> (tap to expand):",
@@ -92,7 +92,7 @@ export class ApprovalStore {
 			const messageId =
 				request.kind === "browser action"
 					? await delivery.send(browserPrompt(command, request.reason, redactionNote), true)
-					: await delivery.send(`Iris needs approval to run this command:\n${command}${redactionNote}\nReason: ${request.reason}\nReply yes to approve or no to deny. This request expires in 24 hours.`);
+					: await delivery.send(`Iris needs approval to run this command:\n${command}${redactionNote}\nReason: ${request.reason}\nTap Approve or Deny below (or reply yes or no). This request expires in 24 hours.`);
 			this.sql.exec("UPDATE iris_command_approvals SET notified = 1, approval_message_id = ? WHERE task_id = ?", messageId, taskId);
 		} catch {
 			this.close(taskId);
