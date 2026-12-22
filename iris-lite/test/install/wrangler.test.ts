@@ -15,23 +15,25 @@ function fakeRunner(responses: { code: number; stdout: string; stderr: string }[
 
 const ACCOUNT_ID = "acct-1";
 const API_TOKEN = "tok-1";
+const WORKER = "iris-lite-ann-test";
 const CF_ENV = { CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID, CLOUDFLARE_API_TOKEN: API_TOKEN };
 
 describe("listSecrets", () => {
 	it("parses wrangler's JSON output into a set of names", async () => {
 		const { runner } = fakeRunner([{ code: 0, stdout: JSON.stringify([{ name: "A", type: "secret_text" }, { name: "B", type: "secret_text" }]), stderr: "" }]);
-		await expect(listSecrets(ACCOUNT_ID, API_TOKEN, runner)).resolves.toEqual(new Set(["A", "B"]));
+		await expect(listSecrets(ACCOUNT_ID, API_TOKEN, WORKER, runner)).resolves.toEqual(new Set(["A", "B"]));
 	});
 
 	it("passes the account id and token through as the subprocess's own CLOUDFLARE_* env", async () => {
 		const { runner, calls } = fakeRunner([{ code: 0, stdout: "[]", stderr: "" }]);
-		await listSecrets(ACCOUNT_ID, API_TOKEN, runner);
+		await listSecrets(ACCOUNT_ID, API_TOKEN, WORKER, runner);
 		expect(calls[0].env).toEqual(CF_ENV);
+		expect(calls[0].args).toEqual(["secret", "list", "--name", WORKER]);
 	});
 
 	it("throws with wrangler's own stderr on a non-zero exit", async () => {
 		const { runner } = fakeRunner([{ code: 1, stdout: "", stderr: "not authenticated" }]);
-		await expect(listSecrets(ACCOUNT_ID, API_TOKEN, runner)).rejects.toThrow(/not authenticated/);
+		await expect(listSecrets(ACCOUNT_ID, API_TOKEN, WORKER, runner)).rejects.toThrow(/not authenticated/);
 	});
 
 	/**
@@ -51,25 +53,25 @@ describe("listSecrets", () => {
 			"",
 		].join("\n");
 		const { runner } = fakeRunner([{ code: 1, stdout: "", stderr }]);
-		await expect(listSecrets(ACCOUNT_ID, API_TOKEN, runner)).resolves.toEqual(new Set());
+		await expect(listSecrets(ACCOUNT_ID, API_TOKEN, WORKER, runner)).resolves.toEqual(new Set());
 	});
 
 	it("still throws on a non-zero exit that merely mentions 'not found' for an unrelated reason", async () => {
 		const { runner } = fakeRunner([{ code: 1, stdout: "", stderr: "Error: config file not found at wrangler.jsonc" }]);
-		await expect(listSecrets(ACCOUNT_ID, API_TOKEN, runner)).rejects.toThrow(/config file not found/);
+		await expect(listSecrets(ACCOUNT_ID, API_TOKEN, WORKER, runner)).rejects.toThrow(/config file not found/);
 	});
 });
 
 describe("bulkSecrets", () => {
 	it("pipes the secrets as JSON over stdin, never as a command-line argument, and passes the CLOUDFLARE_* env", async () => {
 		const { runner, calls } = fakeRunner([{ code: 0, stdout: "", stderr: "" }]);
-		await bulkSecrets({ IRIS_API_TOKEN: "s3cret" }, ACCOUNT_ID, API_TOKEN, runner);
-		expect(calls).toEqual([{ args: ["secret", "bulk"], stdin: JSON.stringify({ IRIS_API_TOKEN: "s3cret" }), env: CF_ENV }]);
+		await bulkSecrets({ IRIS_API_TOKEN: "s3cret" }, ACCOUNT_ID, API_TOKEN, WORKER, runner);
+		expect(calls).toEqual([{ args: ["secret", "bulk", "--name", WORKER], stdin: JSON.stringify({ IRIS_API_TOKEN: "s3cret" }), env: CF_ENV }]);
 	});
 
 	it("throws on a non-zero exit", async () => {
 		const { runner } = fakeRunner([{ code: 1, stdout: "", stderr: "boom" }]);
-		await expect(bulkSecrets({ A: "1" }, ACCOUNT_ID, API_TOKEN, runner)).rejects.toThrow(/boom/);
+		await expect(bulkSecrets({ A: "1" }, ACCOUNT_ID, API_TOKEN, WORKER, runner)).rejects.toThrow(/boom/);
 	});
 });
 
@@ -77,18 +79,19 @@ describe("deploy", () => {
 	it("parses the deployed *.workers.dev URL out of wrangler's own output, and passes the CLOUDFLARE_* env", async () => {
 		const stdout = "Deployed iris-lite-dev triggers (1.2 sec)\n  https://iris-lite-dev.example.workers.dev\n";
 		const { runner, calls } = fakeRunner([{ code: 0, stdout, stderr: "" }]);
-		await expect(deploy(ACCOUNT_ID, API_TOKEN, runner)).resolves.toEqual({ stdout, url: "https://iris-lite-dev.example.workers.dev" });
+		await expect(deploy(ACCOUNT_ID, API_TOKEN, WORKER, runner)).resolves.toEqual({ stdout, url: "https://iris-lite-dev.example.workers.dev" });
 		expect(calls[0].env).toEqual(CF_ENV);
+		expect(calls[0].args).toEqual(["deploy", "--name", WORKER]);
 	});
 
 	it("throws if the URL cannot be found in the output", async () => {
 		const { runner } = fakeRunner([{ code: 0, stdout: "Deployed, but no URL printed", stderr: "" }]);
-		await expect(deploy(ACCOUNT_ID, API_TOKEN, runner)).rejects.toThrow(/could not find the deployed Worker's URL/);
+		await expect(deploy(ACCOUNT_ID, API_TOKEN, WORKER, runner)).rejects.toThrow(/could not find the deployed Worker's URL/);
 	});
 
 	it("throws on a non-zero exit", async () => {
 		const { runner } = fakeRunner([{ code: 1, stdout: "", stderr: "deploy failed" }]);
-		await expect(deploy(ACCOUNT_ID, API_TOKEN, runner)).rejects.toThrow(/deploy failed/);
+		await expect(deploy(ACCOUNT_ID, API_TOKEN, WORKER, runner)).rejects.toThrow(/deploy failed/);
 	});
 });
 

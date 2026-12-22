@@ -10,6 +10,16 @@ import { generateApiToken, generateEncryptionKey } from "./install/keys.mjs";
 import * as claimReal from "./install/claim.mjs";
 
 const MODEL_PROVIDERS = new Set(["anthropic", "openai", "workers-ai"]);
+const DEFAULT_WORKER_NAME = "iris-lite-dev";
+// Cloudflare's own Worker name rule: lowercase letters, digits, dashes, at most 63.
+const WORKER_NAME_RE = /^[a-z0-9-]{1,63}$/;
+
+/** The value of `--name <worker>` / `--name=<worker>` in `argv`, if given. */
+export function workerNameFlag(argv) {
+	const index = argv.findIndex((arg) => arg === "--name" || arg.startsWith("--name="));
+	if (index === -1) return undefined;
+	return argv[index].includes("=") ? argv[index].slice("--name=".length) : argv[index + 1];
+}
 
 /**
  * The whole flow, with every external effect injected (`cf`, `wrangler`, `prompt`,
@@ -18,11 +28,13 @@ const MODEL_PROVIDERS = new Set(["anthropic", "openai", "workers-ai"]);
  * reports what would happen; the one read-only call, `wrangler.listSecrets`, still runs,
  * since knowing whether the keys would be generated is itself useful to print.
  */
-export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = false }) {
+export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = false, workerName: flagName = workerNameFlag(process.argv) }) {
 	log("iris-lite installer");
 
 	const accountId = await prompt("Cloudflare account id: ");
 	const apiToken = await prompt("Cloudflare API token (Workers Scripts Edit, AI Gateway Edit): ");
+	const workerName = flagName ?? ((await prompt(`Worker name - team rule iris-lite-<person>-<thing> [${DEFAULT_WORKER_NAME}]: `)).trim() || DEFAULT_WORKER_NAME);
+	if (!WORKER_NAME_RE.test(workerName)) throw new Error(`invalid Worker name "${workerName}" - use lowercase letters, digits and dashes, at most 63 characters`);
 	const telegramBotToken = (await prompt("Telegram bot token (from @BotFather): ")).trim();
 	// On every run, before anything is stored: a typo on a re-run would otherwise replace the working token and silence the bot.
 	await claim.checkBotToken(telegramBotToken);
@@ -34,7 +46,13 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	const modelApiKey = modelProvider === "workers-ai" ? undefined : await prompt(`${modelProvider} API key: `);
 	const modelId = (await prompt("Model id (optional - press Enter for the default): ")) || undefined;
 
-	const existingSecrets = await wrangler.listSecrets(accountId, apiToken);
+	const existingSecrets = await wrangler.listSecrets(accountId, apiToken, workerName);
+	// A re-run on a name this installer already set up (it has IRIS_API_TOKEN) is the normal upgrade path; anything else
+	// that already exists under this name is somebody else's Worker, which the deploy would replace.
+	if (!existingSecrets.has("IRIS_API_TOKEN") && (await cf.workerExists(accountId, apiToken, workerName))) {
+		log(`a Worker named "${workerName}" already exists on this account, but this installer never set it up - deploying would replace it.`);
+		if (!/^y(es)?$/i.test((await prompt("Continue and replace it? [y/N]: ")).trim())) throw new Error(`stopped: "${workerName}" already exists - pick another Worker name`);
+	}
 	// IRIS_API_TOKEN/IRIS_ENCRYPTION_KEY are generated once and never again: regenerating
 	// either on a re-run would make every secret already encrypted under the old key
 	// unreadable, and would invalidate the bearer token every existing client holds.
@@ -66,7 +84,7 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	};
 
 	if (dryRun) {
-		log(`--dry-run: would ${existingSecrets.size ? "update" : "create"} the AI Gateway "iris-lite" (GET first, create only if missing), set ${Object.keys(secretsToSet).length} secret(s) (${Object.keys(secretsToSet).join(", ")}), then wrangler deploy.`);
+		log(`--dry-run: would ${existingSecrets.size ? "update" : "create"} the AI Gateway "iris-lite" (GET first, create only if missing), set ${Object.keys(secretsToSet).length} secret(s) (${Object.keys(secretsToSet).join(", ")}), then wrangler deploy --name ${workerName}.`);
 		if (newApiToken) log("--dry-run: would generate a new IRIS_API_TOKEN (none set yet)");
 		if (newEncryptionKey) log("--dry-run: would generate a new IRIS_ENCRYPTION_KEY (none set yet)");
 		return { dryRun: true, secretsToSet: Object.keys(secretsToSet) };
@@ -75,10 +93,10 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	const { gateway, created } = await cf.ensureGateway(accountId, apiToken);
 	log(created ? `created the AI Gateway "${gateway.id}"` : `the AI Gateway "${gateway.id}" already exists`);
 
-	await wrangler.bulkSecrets(secretsToSet, accountId, apiToken);
+	await wrangler.bulkSecrets(secretsToSet, accountId, apiToken, workerName);
 	log(`set ${Object.keys(secretsToSet).length} secret(s)`);
 
-	const { url } = await wrangler.deploy(accountId, apiToken);
+	const { url } = await wrangler.deploy(accountId, apiToken, workerName);
 	log(`deployed: ${url}`);
 
 	// Cloudflare secrets are write-only: if IRIS_API_TOKEN already existed, this script

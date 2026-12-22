@@ -59,8 +59,8 @@ const WORKER_NOT_FOUND_RE = /Worker "[^"]+"[^\n]* not found\.[\s\S]*If this is a
  * first `deploy()` - trivially has no secrets, rather than being an error.
  * @param {Runner} [runner]
  */
-export async function listSecrets(accountId, apiToken, runner = realRunner) {
-	const result = await runner(["secret", "list"], { env: cloudflareEnv(accountId, apiToken) });
+export async function listSecrets(accountId, apiToken, workerName, runner = realRunner) {
+	const result = await runner(["secret", "list", "--name", workerName], { env: cloudflareEnv(accountId, apiToken) });
 	if (result.code !== 0) {
 		if (WORKER_NOT_FOUND_RE.test(result.stderr)) return new Set();
 		throw new Error(`wrangler secret list failed: ${result.stderr || result.stdout}`);
@@ -73,17 +73,17 @@ export async function listSecrets(accountId, apiToken, runner = realRunner) {
  * Sets every key in `secrets` in one call. Piped over stdin, so a secret value never touches disk or a command-line argument.
  * @param {Runner} [runner]
  */
-export async function bulkSecrets(secrets, accountId, apiToken, runner = realRunner) {
-	const result = await runner(["secret", "bulk"], { stdin: JSON.stringify(secrets), env: cloudflareEnv(accountId, apiToken) });
+export async function bulkSecrets(secrets, accountId, apiToken, workerName, runner = realRunner) {
+	const result = await runner(["secret", "bulk", "--name", workerName], { stdin: JSON.stringify(secrets), env: cloudflareEnv(accountId, apiToken) });
 	if (result.code !== 0) throw new Error(`wrangler secret bulk failed: ${result.stderr || result.stdout}`);
 }
 
 /**
- * Deploys the Worker - creates the Durable Objects and runs their migrations on first deploy. Returns the deployed `*.workers.dev` URL, parsed from wrangler's own output.
+ * Deploys the Worker under `workerName` (overriding the name in wrangler.jsonc) - creates the Durable Objects and runs their migrations on first deploy. Returns the deployed `*.workers.dev` URL, parsed from wrangler's own output.
  * @param {Runner} [runner]
  */
-export async function deploy(accountId, apiToken, runner = realRunner) {
-	const result = await runner(["deploy"], { env: cloudflareEnv(accountId, apiToken) });
+export async function deploy(accountId, apiToken, workerName, runner = realRunner) {
+	const result = await runner(["deploy", "--name", workerName], { env: cloudflareEnv(accountId, apiToken) });
 	if (result.code !== 0) throw new Error(`wrangler deploy failed: ${result.stderr || result.stdout}`);
 	const match = result.stdout.match(/https:\/\/\S+\.workers\.dev/);
 	if (!match) throw new Error(`could not find the deployed Worker's URL in wrangler's output:\n${result.stdout}`);
