@@ -552,12 +552,15 @@ export class IrisChannel extends DurableObject<Env> {
 			start: async (controller) => {
 				await this.#loadSecrets();
 				watch = await session.watch();
-				let previous: ConversationView | undefined;
+				// Primed with the current view, not undefined: diffView(undefined, view) treats every
+				// existing entry as new, so a connection replayed the whole conversation so far,
+				// including answers from before a reset (IRIS-322). A reconnect sees only what changes
+				// from here on, matching this method's own doc comment.
+				let previous: ConversationView | undefined = watch.value;
 				const emit = (view: ConversationView) => {
 					for (const event of diffView(previous, view)) controller.enqueue(encoder.encode(formatSse(redactEvent(event, redactKnownSecrets))));
 					previous = view;
 				};
-				emit(watch.value);
 				ping = setInterval(() => controller.enqueue(encoder.encode(SSE_PING)), 15_000);
 				// One at a time, in arrival order: the secrets load is async, and a later view must not overtake an earlier one.
 				let queue: Promise<void> = Promise.resolve();
