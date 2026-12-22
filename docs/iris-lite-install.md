@@ -23,6 +23,15 @@ Cloudflare account to a claimed Telegram bot.
 
 - Sign in with a pasted Cloudflare API token (needs Workers Scripts Edit and
   AI Gateway Edit) - `wrangler login` is not required.
+- Asks for the Worker name (or take `--name <worker>` and it does not ask).
+  The default is `iris-lite-dev`; on a shared account use the team rule
+  `iris-lite-<person>-<thing>`, so two people never replace each other's
+  deploy. Lowercase letters, digits and dashes, at most 63 characters. The
+  name is passed to every wrangler call (`secret list`, `secret bulk`,
+  `deploy --name`), so `wrangler.jsonc` stays untouched. If a Worker with that
+  name is already on the account but this installer never set it up (no
+  `IRIS_API_TOKEN` secret), it warns and asks before going on; a re-run on a
+  name it did set up does not ask.
 - Asks for the Telegram bot token and checks it with Telegram (`getMe`) right
   away, on every run and also under `--dry-run` (so a dry run needs to reach
   Telegram). The check comes before the script stores or deploys anything: a
@@ -42,7 +51,7 @@ Cloudflare account to a claimed Telegram bot.
   since Cloudflare never returns a secret's value again.
 - Creates the AI Gateway (checks first, so a re-run never tries to create
   one that already exists), sets the Worker's secrets, and runs
-  `wrangler deploy` - which also creates the Durable Objects and runs their
+  `wrangler deploy --name <worker>` - which also creates the Durable Objects and runs their
   migrations.
 - Claims the Telegram bot and prints the `t.me` link as a scannable
   terminal QR code, retrying briefly past the short delay a brand-new
