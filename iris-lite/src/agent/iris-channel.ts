@@ -102,6 +102,9 @@ export class IrisChannel extends DurableObject<Env> {
 		if (provider === undefined && model === undefined && baseUrl === undefined && region === undefined && apiKey === undefined) return;
 		const override = liveModels(this.env, { provider, model, baseUrl, region, apiKey, costPerMillionInput, costPerMillionOutput });
 		for (const p of override.models.getProviders()) this.#models.models.setProvider(p);
+		// The limited-model note (and anything else keyed on which provider is actually in use) must
+		// follow this override, not the deploy-time snapshot `liveModels(this.env)` took at construction.
+		this.#models.selectedProvider = override.selectedProvider;
 		const modelRef = { provider: override.model.provider, modelId: override.model.id };
 		const root = await this.harness.root({ agent: { model: modelRef } });
 		const applied = `${modelRef.provider}/${modelRef.modelId}`;
