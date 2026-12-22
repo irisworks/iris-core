@@ -7,7 +7,7 @@ description: Every Worker variable and secret Iris Lite reads, with its default 
 
 Set plain variables in `wrangler.jsonc`'s `vars` (or the Deploy-button form);
 set secrets with `wrangler secret put <NAME>`, the install script, or (for
-user secrets, not these) `PUT /secrets/:name`. See
+user secrets, not these) `PUT /secrets/:name`. If you gave the installer a Worker name other than `iris-lite-dev`, add `--name <worker>` to every `wrangler` command, or it acts on the name in `wrangler.jsonc`. See
 [Installing Iris Lite](iris-lite-install) for how these actually get set on a
 fresh deploy, and [Upgrading](iris-lite-upgrading) for what changes on an
 upgrade.
