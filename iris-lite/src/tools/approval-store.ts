@@ -12,7 +12,29 @@ export interface ApprovalDelivery {
 	ownerChatId: unknown;
 	redact(text: string): string;
 	/** Sends the prompt and returns its Telegram message id. */
-	send(text: string): Promise<number>;
+	send(text: string, html?: boolean): Promise<number>;
+}
+
+const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/**
+ * Telegram HTML: the model's own one-line description (its `// Step:` comment) and the policy's reason up front, the
+ * code collapsed below. The description is labelled as Iris's, because the model wrote it; the code is the fact.
+ */
+function browserPrompt(code: string, reason: string, note: string): string {
+	const step = /^\s*(?:async\s*\(\)\s*=>\s*\{\s*)?\/\/\s*Step:\s*(.+)$/m.exec(code)?.[1].trim().slice(0, 200);
+	return [
+		"🔐 <b>Iris needs your OK for a browser step</b>",
+		"",
+		`<b>Iris says:</b> ${step ? escapeHtml(step) : "no description given, check the code below"}`,
+		`<b>Why it asks:</b> ${escapeHtml(reason)}`,
+		"",
+		"Tap <b>Approve</b> or <b>Deny</b> below. It expires in 24 hours.",
+		...(note ? [escapeHtml(note.trim())] : []),
+		"",
+		"<b>Code</b> (tap to expand):",
+		`<blockquote expandable>${escapeHtml(code)}</blockquote>`,
+	].join("\n");
 }
 
 /** The one pending command approval of a conversation, and the Telegram updates already used to answer it. */
@@ -67,14 +89,25 @@ export class ApprovalStore {
 		if (row?.notified) return;
 
 		try {
-			const messageId = await delivery.send(
-				`Iris needs approval ${request.kind === "browser action" ? "for this browser action" : "to run this command"}:\n${command}${redactionNote}\nReason: ${request.reason}\nReply yes to approve or no to deny. This request expires in 24 hours.`,
-			);
+			const messageId =
+				request.kind === "browser action"
+					? await delivery.send(browserPrompt(command, request.reason, redactionNote), true)
+					: await delivery.send(`Iris needs approval to run this command:\n${command}${redactionNote}\nReason: ${request.reason}\nTap Approve or Deny below (or reply yes or no). This request expires in 24 hours.`);
 			this.sql.exec("UPDATE iris_command_approvals SET notified = 1, approval_message_id = ? WHERE task_id = ?", messageId, taskId);
 		} catch {
 			this.close(taskId);
 			throw new Error("Could not deliver the command approval request to Telegram.");
 		}
+	}
+
+	/** Whether a run is waiting on the owner right now. */
+	hasPending(): boolean {
+		return this.sql.exec("SELECT task_id FROM iris_command_approvals WHERE expires_at > ? LIMIT 1", Date.now()).toArray().length > 0;
+	}
+
+	/** A stopped or reset conversation has nothing left to approve; a leftover row would refuse the next request. */
+	clear(): void {
+		this.sql.exec("DELETE FROM iris_command_approvals");
 	}
 
 	close(taskId: string): void {

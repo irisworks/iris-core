@@ -148,8 +148,12 @@ export class IrisChannel extends DurableObject<Env> {
 			await runCommand(
 				command,
 				{
-					reset: () => session.reset(),
-					stop: () => session.abort(),
+					reset: async () => {
+						await session.abort();
+						this.#approvals.clear();
+						await session.reset();
+					},
+					stop: () => (this.#approvals.clear(), session.abort()),
 					compact: async () => (await this.harness.conversation("1")).compact(undefined, BACKGROUND_CONTEXT),
 				},
 				replies && ((text) => replies.notice(text)),
@@ -289,7 +293,8 @@ export class IrisChannel extends DurableObject<Env> {
 		const watchdogUntil = this.ctx.storage.kv.get<number>(RUN_WATCHDOG_UNTIL_KEY);
 		if (watchdogUntil !== undefined && now >= watchdogUntil) {
 			this.ctx.storage.kv.delete(RUN_WATCHDOG_UNTIL_KEY);
-			if ((await this.harness.pending()).length > 0) {
+			// A run waiting on the owner is not hung (it may wait 24 h); the model request after the answer re-arms this.
+			if (!this.#approvals.hasPending() && (await this.harness.pending()).length > 0) {
 				await this.harness.abort();
 				const sent = this.#replies()?.notice(EMPTY_ANSWER_REPLY);
 				if (sent) this.ctx.waitUntil(sent);
@@ -303,6 +308,7 @@ export class IrisChannel extends DurableObject<Env> {
 
 	/** Aborts the conversation's active agent turn. */
 	abort(): Promise<boolean> {
+		this.#approvals.clear();
 		return this.harness.abort();
 	}
 
@@ -501,7 +507,7 @@ export class IrisChannel extends DurableObject<Env> {
 			chatId: ids.chatId,
 			ownerChatId: ids.ownerChatId,
 			redact: redactKnownSecrets,
-			send: (text) => replies.approval(text),
+			send: (text, html) => replies.approval(text, html),
 		});
 	}
 
@@ -556,11 +562,13 @@ export class IrisChannel extends DurableObject<Env> {
 
 	/** Pi abort(): stops the session's in-flight run, cleanly. */
 	stopConversation(): Promise<boolean> {
+		this.#approvals.clear();
 		return this.harness.session().abort();
 	}
 
 	/** Pi reset(): starts a fresh context. Old entries stay stored behind the reset marker; messages() (getHistory) only sees what comes after it. */
 	resetConversation(handoff?: string): Promise<void> {
+		this.#approvals.clear();
 		return this.harness.session().reset(handoff);
 	}
 

@@ -4,6 +4,7 @@ import type { Env } from "../../env";
 import { errorResponse } from "../../http/errors";
 import { secretMatches } from "../../secrets/secret-matches";
 import { attachmentOf } from "./telegram-attachments";
+import { callTelegram } from "./telegram-reply";
 import { claimFromMessage, isClaimStart, TELEGRAM_OWNER_SETTING } from "./telegram-claim";
 
 export { TELEGRAM_OWNER_SETTING };
@@ -54,6 +55,11 @@ export async function telegramWebhook(request: Request, env: Env, id: string): P
 	if (!Number.isInteger(update?.update_id)) return errorResponse(400, "bad_request", "update_id is missing", id);
 	const message = update.message;
 	const owner = (await workspace.getSetting(TELEGRAM_OWNER_SETTING)) as { userId?: unknown } | undefined;
+	const tap = (update as { callback_query?: CallbackQuery }).callback_query;
+	if (tap) {
+		if (typeof owner?.userId === "number" && tap.from?.id === owner.userId) await answerTap(env, tap, String(update.update_id));
+		return ack();
+	}
 	// Updates we do not answer still get a 200: a non-2xx makes Telegram send the same update again.
 	// A "/start <token>" while nobody owns the bot goes to the claim logic first; the claiming message itself is not a turn.
 	if (message && typeof owner?.userId !== "number") await claimFromMessage(env, message);
@@ -80,6 +86,27 @@ export async function telegramWebhook(request: Request, env: Env, id: string): P
 	if (!text) return ack();
 	await channel.receiveTelegram(withReplyContext(text, message.reply_to_message), String(update.update_id));
 	return ack();
+}
+
+interface CallbackQuery {
+	id: string;
+	from?: { id?: number };
+	data?: string;
+	message?: Pick<TgMessage, "chat" | "message_thread_id" | "message_id">;
+}
+
+/** The owner tapped Approve or Deny: same path as a "yes"/"no" reply to that prompt, then the buttons are removed. */
+async function answerTap(env: Env, tap: CallbackQuery, operationId: string): Promise<void> {
+	const { message, data } = tap;
+	const name = message && conversationName(message);
+	if (!name || (data !== "yes" && data !== "no")) return;
+	const accepted = await env.IRIS_CHANNEL.getByName(name).respondToApproval(data, message.message_id, operationId);
+	const token = env.TELEGRAM_BOT_TOKEN;
+	if (!token) return;
+	const api = { token, attempts: 1 };
+	const text = accepted ? (data === "yes" ? "Approved" : "Denied") : "This request is no longer waiting";
+	await callTelegram(api, "answerCallbackQuery", { callback_query_id: tap.id, text });
+	await callTelegram(api, "editMessageReplyMarkup", { chat_id: message.chat.id, message_id: message.message_id });
 }
 
 const ack = () => new Response("ok");

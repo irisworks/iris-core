@@ -40,10 +40,20 @@ describe("ApprovalStore.request", () => {
 		const t = setup();
 		await t.store.request({ ...request("t1", "document.querySelector('#otp').value = x"), kind: "browser action" }, t.delivery());
 		await t.store.request(request("t2"), t.delivery()).catch(() => undefined); // second one waits behind the first: only the wording of the first matters
-		expect(t.sent[0]).toContain("Iris needs approval for this browser action:");
+		expect(t.sent[0]).toContain("Iris needs your OK for a browser step");
+		expect(t.sent[0]).toContain("no description given");
 		const other = setup();
 		await other.store.request(request("t3"), other.delivery());
 		expect(other.sent[0]).toContain("Iris needs approval to run this command:");
+	});
+
+	it("leads a browser prompt with the step comment and keeps the code collapsed and escaped", async () => {
+		const t = setup();
+		const code = "async () => {\n  // Step: fill the <signup> form\n  if (a < b) click();\n}";
+		await t.store.request({ ...request("t1", code), kind: "browser action" }, t.delivery());
+		expect(t.sent[0]).toContain("<b>Iris says:</b> fill the &lt;signup&gt; form");
+		expect(t.sent[0]).toContain("<blockquote expandable>");
+		expect(t.sent[0]).toContain("if (a &lt; b) click();");
 	});
 
 	it("says browser action, not command, in the refusals for a browser step", async () => {
@@ -55,6 +65,26 @@ describe("ApprovalStore.request", () => {
 		const shell = setup();
 		await shell.store.request(request("t4"), shell.delivery());
 		await expect(shell.store.request(request("t5"), shell.delivery())).rejects.toThrow("Another command is already waiting");
+	});
+
+	it("reports a pending approval until it is closed or expires, so the run watchdog leaves that run alone", async () => {
+		const t = setup();
+		expect(t.store.hasPending()).toBe(false);
+		await t.store.request(request("t1"), t.delivery());
+		expect(t.store.hasPending()).toBe(true);
+		t.store.close("t1");
+		expect(t.store.hasPending()).toBe(false);
+		await t.store.request({ ...request("t2"), expiresAt: Date.now() - 1 }, t.delivery());
+		expect(t.store.hasPending()).toBe(false);
+	});
+
+	it("forgets every pending request on clear, so a stopped conversation can ask again", async () => {
+		const t = setup();
+		await t.store.request(request("t1"), t.delivery());
+		t.store.clear();
+		expect(t.store.hasPending()).toBe(false);
+		await t.store.request(request("t2"), t.delivery());
+		expect(t.sent).toHaveLength(2);
 	});
 
 	it("allows only one pending request, until it is closed", async () => {

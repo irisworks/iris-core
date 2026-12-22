@@ -53,6 +53,10 @@ a long quiet may take a moment longer. The conversation sends its own reply, so 
 
 ## Command approvals
 
+Each approval prompt has **Approve** and **Deny** buttons; replying `yes` or `no` to it still works.
+The buttons need the webhook registered with `callback_query`. A bot claimed before this change must be
+claimed again (`DELETE /telegram/claim`, then `POST /telegram/claim`).
+
 When a bash tool is available, Iris Lite applies the shared command policy before it runs a
 command. Requests to read secret files or cloud metadata are denied. Destructive commands that
 match the confirmation rules pause until the owner responds in Telegram. The bot token must be
@@ -74,7 +78,8 @@ This pattern-based policy is an accidental-use guard, not a security boundary. I
 The `browser` tool uses the same approval. Before it runs the JavaScript the agent wrote, Iris
 checks the code text. If the code enters a password, enters a one-time code (OTP or 2FA), or
 confirms an order ("Place order", "Confirm purchase", "Buy now"), it pauses and asks the owner in
-Telegram, exactly like a risky command. The prompt shows the code and the reason. Long code is cut after
+Telegram, exactly like a risky command. The prompt leads with Iris's own one-line description of the step (the code's `// Step:` comment)
+and the reason, with the code collapsed below (tap to expand). Long code is cut after
 1,000 characters, and the part that triggered the check is added below, so you always see it. The code is shown as
 written, so a value typed into it, such as a password or OTP you gave Iris, appears in the chat. Everything else, such as browsing, reading pages and screenshots, runs without asking.
 

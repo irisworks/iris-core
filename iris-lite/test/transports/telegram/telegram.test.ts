@@ -68,6 +68,24 @@ describe("conversation names", () => {
 	});
 });
 
+describe("approval buttons", () => {
+	const tap = (extra: object = {}) => ({ update_id: 9, callback_query: { id: "cb1", from: { id: 42 }, data: "yes", message: { message_id: 8, chat: { id: 42, type: "private" } }, ...extra } });
+
+	it("answers the prompt that was tapped", async () => {
+		const t = setup({ approvalResponded: true });
+		expect((await t.post(tap())).status).toBe(200);
+		expect(t.approvalResponses).toEqual([{ text: "yes", replyToMessageId: 8, operationId: "9" }]);
+		expect(t.delivered).toEqual([]);
+	});
+
+	it("ignores a tap from anyone but the owner, or with other data", async () => {
+		const t = setup({ approvalResponded: true });
+		await t.post(tap({ from: { id: 99 } }));
+		await t.post(tap({ data: "maybe" }));
+		expect(t.approvalResponses).toEqual([]);
+	});
+});
+
 describe("POST /telegram/webhook", () => {
 	it("never hands a /start <token> message to the agent, even from the owner", async () => {
 		const t = setup();

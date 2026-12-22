@@ -58,7 +58,7 @@ describe("POST /telegram/claim", () => {
 		expect(link).toMatch(/^https:\/\/t\.me\/iris_bot\?start=[0-9a-f]{64}$/);
 		const secret = t.secrets.get(TELEGRAM_WEBHOOK_SECRET)!;
 		expect(secret).toMatch(/^[A-Za-z0-9_-]{1,256}$/);
-		expect(t.calls.find((c) => c.method === "setWebhook")?.body).toEqual({ url: "https://iris.example.com/telegram/webhook", secret_token: secret, allowed_updates: ["message"] });
+		expect(t.calls.find((c) => c.method === "setWebhook")?.body).toEqual({ url: "https://iris.example.com/telegram/webhook", secret_token: secret, allowed_updates: ["message", "callback_query"] });
 		// IRIS-328: stored proxyOnly - nothing outside the Worker's own webhook check ever needs
 		// to read it, so the owner's GET /secrets/:name must never return it either.
 		expect(t.secretOptions.get(TELEGRAM_WEBHOOK_SECRET)).toMatchObject({ proxyOnly: true });
