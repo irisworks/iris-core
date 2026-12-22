@@ -29,4 +29,12 @@ describe("stubModels", () => {
 		});
 		expect(reply.content).toEqual([{ type: "text", text: "ghp_abc12345" }]);
 	});
+
+	it('answers "empty-answer" with no text, so a test can reproduce IRIS-347\'s symptom', async () => {
+		const { models, model } = stubModels();
+		const reply = await models.completeSimple(models.getModel(model.provider, model.id)!, {
+			messages: [{ role: "user", content: "empty-answer", timestamp: Date.now() }],
+		});
+		expect(reply.content.filter((c) => c.type === "text" && c.text !== "")).toEqual([]);
+	});
 });

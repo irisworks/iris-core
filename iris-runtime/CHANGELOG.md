@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- Iris Lite: `POST /sessions/:id/message` and a polled operation no longer
+  show a bare empty string for a `"done"` operation whose run genuinely
+  answered with no text at all (a tool call it never followed up, a cut-off
+  reasoning turn). Telegram already substituted a clear notice for this case;
+  the HTTP API now gets the same one. See `docs/iris-lite-troubleshooting.md`.
 - Iris Lite: the Telegram bot no longer replies with a raw model token (such
   as `<|start|>assistant<|channel|>`) instead of an answer, on the Workers AI
   lane. gpt-oss's "Harmony" chat format uses special tokens to separate

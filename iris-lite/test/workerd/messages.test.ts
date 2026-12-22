@@ -28,6 +28,36 @@ describe("messages, stream, history, stop, reset, inject-turn - real HTTP", () =
 		expect(new Date(session.lastActiveAt).getTime()).toBeGreaterThanOrEqual(new Date(session.createdAt).getTime());
 	});
 
+	// IRIS-347: a run can answer with no text at all (a tool call it never followed up, a cut-off
+	// reasoning turn), and the API saw a bare empty string with no signal anything went wrong. Both
+	// the sync and the polled path now get the same clear fallback Telegram already had.
+	it("a sync message with no text gets the empty-answer fallback, not a bare empty string", async () => {
+		harness = await createHarness();
+		const { id } = await harness.createSession();
+
+		const sync = await harness.sendMessage(id, "empty-answer", { operationId: "req-empty-1" });
+		expect(sync.status).toBe("done");
+		expect(sync.text).toBe("I could not finish that. Please try again.");
+	});
+
+	it("a polled operation with no text gets the empty-answer fallback, not a bare empty string", async () => {
+		harness = await createHarness();
+		const { id } = await harness.createSession();
+
+		const asyncResult = await harness.sendMessage(id, "empty-answer", { wait: false });
+		expect(asyncResult.operationId).toBeTruthy();
+
+		let op: { status: string; text?: string } = { status: "pending" };
+		for (let attempt = 0; attempt < 20 && op.status === "pending"; attempt++) {
+			const poll = await harness.callRoute(`/sessions/${id}/operations/${asyncResult.operationId}`);
+			expect(poll.status).toBe(200);
+			op = await poll.json();
+			if (op.status === "pending") await new Promise((resolve) => setTimeout(resolve, 50));
+		}
+		expect(op.status).toBe("done");
+		expect(op.text).toBe("I could not finish that. Please try again.");
+	});
+
 	it("async message answers 202, then the operation settles to done when polled", async () => {
 		harness = await createHarness();
 		const { id } = await harness.createSession();

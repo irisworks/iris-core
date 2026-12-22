@@ -18,8 +18,11 @@ export function stubModels(): { models: MutableModels; model: PiModel } {
 	const answer: FauxResponseFactory = (context) => {
 		faux.appendResponses([answer]);
 		// "echo: <text>" is answered with <text>, so a test can make the model repeat a value (a secret) back.
+		// "empty-answer" is answered with no text at all, so a test can reproduce IRIS-347's symptom (a "done"
+		// operation whose final assistant message has no text) without needing a real, flaky model for it.
 		const last = context.messages.filter((m) => m.role === "user").at(-1)?.content;
 		const asked = typeof last === "string" ? last : last?.find((c) => c.type === "text")?.text;
+		if (asked === "empty-answer") return fauxAssistantMessage("");
 		return fauxAssistantMessage(asked?.startsWith("echo: ") ? asked.slice(6) : "Hello from the Iris Lite stub model.");
 	};
 	faux.setResponses([answer]);
