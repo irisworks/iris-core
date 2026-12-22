@@ -10,7 +10,7 @@ export const OPERATION_PEEK_TIMEOUT_MS = 50;
 export type OperationStatus =
 	| { status: "pending" }
 	| { status: "done"; text?: string }
-	| { status: "error"; reason?: string };
+	| { status: "error"; reason?: string; detail?: string };
 
 /** One history entry, in core's log.jsonl shape as closely as Pi's own entries allow. */
 export interface HistoryEntryWire {

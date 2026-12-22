@@ -16,8 +16,11 @@ Bring your own key is the default; Workers AI is the no-key-needed option.
   and to answer a missing-key request with an explicit error, never a silent
   charge.
 - With `anthropic`/`openai` and no key resolved, a turn fails cleanly with a
-  `model_key_missing` error - never a quiet fallback to Workers AI. See
-  [Troubleshooting](iris-lite-troubleshooting) if this happens unexpectedly.
+  `model_key_missing` error - never a quiet fallback to Workers AI. An `IRIS_MODEL`/`model` that
+  isn't in that provider's catalogue fails with `model_unknown` instead - a config mistake, not a
+  missing key (IRIS-329). Either way the real reason reaches `POST /sessions/:id/message`, a
+  polled operation and the stream's `failed` status event as `detail`, not just the bare category.
+  See [Troubleshooting](iris-lite-troubleshooting) if this happens unexpectedly.
 - `PUT /config/model` (`{ provider, apiKey?, model?, baseUrl?, region? }`) changes it
   without a redeploy: `provider`/`model`/`baseUrl`/`region` land in the plain settings, the key goes
   through the encrypted secrets store as `model-api-key` - never the plain

@@ -47,6 +47,13 @@ describe("liveModels - provider/source selection", () => {
 		expect(reply.errorMessage).toContain("unknown model");
 	});
 
+	it("an unknown model id is model_unknown, not model_key_missing - a config mistake, not a missing key (IRIS-329)", async () => {
+		const { model, models } = liveModels(env({ IRIS_MODEL_PROVIDER: "openai", IRIS_MODEL_API_KEY: "sk", IRIS_MODEL: "not-a-real-model" }));
+		const reply = await errorMessage(models, model);
+		expect(reply.errorMessage).toContain("model_unknown");
+		expect(reply.errorMessage).not.toContain("model_key_missing");
+	});
+
 	it("an unknown provider value is missing, not a crash", async () => {
 		const { model, models } = liveModels(env({ IRIS_MODEL_PROVIDER: "mistral" }));
 		const reply = await errorMessage(models, model);

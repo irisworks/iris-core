@@ -54,9 +54,16 @@ Check `status.telegram` in order:
   This notice is Telegram-only for now - the HTTP API surface (`POST /sessions/:id/message`, a
   polled operation) does not yet carry the stop reason through to append it there, only the
   empty-answer fallback above.
-- The owner gets nothing at all, and the log has no `had no text` line: the run failed outright
-  (a `model_error` or unreachable model URL). The same message sent through
-  `POST /sessions/:id/message` shows the reason.
+- The owner gets "I couldn't get an answer from the model...": the turn failed outright - a
+  missing/bad model key, an unrecognized model id, or the provider itself rejecting the request
+  (IRIS-329). The Worker log has `telegram operation <id> failed (<reason>: <detail>)` with the
+  real reason, including the provider's own error text when there is one; the same `detail` is on
+  `POST /sessions/:id/message`'s and a polled operation's response, and on the stream's `failed`
+  status event - never just the bare `model_error`/`model_key_missing` category.
+- A rejected message (for example a strongly-worded prompt injection the provider's own content
+  filter refuses) can leave the *conversation* stuck: the rejected input stays in the history, so
+  the next message fails the same way. `POST /sessions/:id/reset` starts a fresh context and
+  recovers it.
 
 ## A conversation never answers (not a Telegram problem)
 

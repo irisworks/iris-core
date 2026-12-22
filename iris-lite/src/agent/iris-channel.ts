@@ -34,9 +34,9 @@ import {
 	MODEL_REGION_SETTING,
 	MODEL_SETTING,
 } from "../models/live-models";
-import { OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
+import { DEFAULT_MESSAGE_TIMEOUT_MS, OPERATION_PEEK_TIMEOUT_MS, toHistory, type HistoryEntryWire, type OperationStatus } from "./messages";
 import { diffView, formatSse, redactEvent, SSE_PING } from "./stream";
-import { chatTarget, commandOf, deliverAnswer, EMPTY_ANSWER_REPLY, runCommand, TelegramReplies } from "../transports/telegram/telegram-reply";
+import { chatTarget, commandOf, deliverAnswer, EMPTY_ANSWER_REPLY, MODEL_ERROR_REPLY, runCommand, TelegramReplies } from "../transports/telegram/telegram-reply";
 import { availableSkills } from "../skills";
 import { runCodeBackend, runCodeTool } from "../tools/run-code";
 import { runSandboxCommand, SANDBOX_IDLE_MS, stopSandbox } from "../tools/sandbox";
@@ -160,6 +160,25 @@ export class IrisChannel extends DurableObject<Env> {
 		// A message during a run joins it after the current tool round; otherwise it starts one.
 		await this.#applyModelOverride();
 		await this.harness.submit(text, { operationId, whenBusy: "steer" });
+		// onAnswer (replyHook) only fires for a run that answers - a run that fails outright (model_error, no_model,
+		// ...) never reaches it, so without this the chat just stays silent (IRIS-329). Backgrounded: the webhook
+		// response must not wait on the model.
+		this.ctx.waitUntil(this.#notifyIfFailed(operationId));
+	}
+
+	/** Tells the chat, generically, when `operationId`'s turn ended without an answer; logs the real reason. */
+	async #notifyIfFailed(operationId: string): Promise<void> {
+		try {
+			const result = await this.harness.wait(operationId, { signal: AbortSignal.timeout(DEFAULT_MESSAGE_TIMEOUT_MS) });
+			if (result.status !== "unanswered") return;
+			const detail = await this.#failureDetail(result);
+			console.error(`telegram operation ${operationId} failed (${result.reason}${detail ? `: ${redactKnownSecrets(detail)}` : ""})`);
+			await this.#loadSecrets();
+			const sent = this.#replies()?.notice(MODEL_ERROR_REPLY);
+			if (sent) await sent;
+		} catch (error) {
+			console.error("could not check whether the telegram turn failed", error);
+		}
 	}
 
 	// The Telegram sender for this conversation; undefined for any other transport, or before the bot token is set.
@@ -494,10 +513,10 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	/** Waits up to `timeoutMs` for the operation to settle. The caller (router.ts) turns a thrown abort into a 504 - the run itself keeps going, readable later through getOperation. */
-	async waitForMessage(operationId: string, timeoutMs: number): Promise<{ status: "done" | "unanswered"; text?: string; reason?: string }> {
+	async waitForMessage(operationId: string, timeoutMs: number): Promise<{ status: "done" | "unanswered"; text?: string; reason?: string; detail?: string }> {
 		const result = await this.harness.wait(operationId, { signal: AbortSignal.timeout(timeoutMs) });
 		await this.#loadSecrets();
-		return { status: result.status, text: answeredText(result), reason: mask(result.reason) };
+		return { status: result.status, text: answeredText(result), reason: mask(result.reason), detail: mask(await this.#failureDetail(result)) };
 	}
 
 	/** A non-blocking peek at one operation, for GET /sessions/:id/operations/:opId. */
@@ -507,10 +526,31 @@ export class IrisChannel extends DurableObject<Env> {
 		try {
 			const result = await this.harness.wait(operationId, { signal: AbortSignal.timeout(OPERATION_PEEK_TIMEOUT_MS) });
 			await this.#loadSecrets();
-			return result.status === "done" ? { status: "done", text: answeredText(result) } : { status: "error", reason: mask(result.reason) };
+			return result.status === "done"
+				? { status: "done", text: answeredText(result) }
+				: { status: "error", reason: mask(result.reason), detail: mask(await this.#failureDetail(result)) };
 		} catch {
 			// Neither queued/running nor settled within the peek window - an unknown or stale id. Pending is the honest "don't know yet" answer.
 			return { status: "pending" };
+		}
+	}
+
+	/**
+	 * The real reason a run failed (IRIS-329): `PiHarness.wait()` only reports pi-durable's generic `reason`
+	 * category (`model_error`, `no_model`, ...), not the model's own error text - pi-durable tracks that
+	 * separately as `pi.live.runFailure.detail`, which this reads straight from the live view instead. A
+	 * conversation runs one turn at a time, so by the time an `unanswered` wait resolves, no later run has had
+	 * the chance to overwrite it; the `reason` match is a cheap extra guard against that race, not relied on alone.
+	 */
+	async #failureDetail(result: { status: string; reason?: string }): Promise<string | undefined> {
+		if (result.status !== "unanswered") return undefined;
+		const watch = await this.harness.session().watch();
+		try {
+			const runFailure = (watch.value.docs["pi.live"] as { runFailure?: { reason?: string; detail?: unknown } } | undefined)?.runFailure;
+			const detail = runFailure?.reason === result.reason ? runFailure?.detail : undefined;
+			return typeof detail === "string" ? detail : undefined;
+		} finally {
+			await watch.stop();
 		}
 	}
 

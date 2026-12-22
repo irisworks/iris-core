@@ -42,6 +42,13 @@ export const EMPTY_ANSWER_REPLY = "I could not finish that. Please try again.";
 /** Appended when the model's final message has real text but was cut off by its own output-token limit (IRIS-326), so the reader knows it's not the whole answer. */
 export const TRUNCATED_ANSWER_SUFFIX = "\n\n[cut short - reached the output limit]";
 
+/**
+ * Sent when a turn fails outright (a missing/bad model key, an unrecognized model, a provider rejection) so
+ * the chat is never left silently stuck (IRIS-329). Generic on purpose - the real reason is for the owner's
+ * logs, never the chat, since it can include a raw provider message.
+ */
+export const MODEL_ERROR_REPLY = "I couldn't get an answer from the model. Please try again; if it keeps happening, ask the owner to check the Worker logs.";
+
 function describeAssistant(m: any): string {
 	const parts = (Array.isArray(m.content) ? m.content : []).map((part: any) => String(part?.type)).join("+") || "none";
 	const error = typeof m.errorMessage === "string" ? ` error=${redactKnownSecrets(m.errorMessage).slice(0, 200)}` : "";

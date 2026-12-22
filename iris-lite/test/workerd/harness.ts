@@ -41,6 +41,7 @@ export interface SyncMessageResult {
 	sessionId: string;
 	status: "done" | "unanswered";
 	reason?: string;
+	detail?: string;
 }
 
 export interface AsyncMessageResult {

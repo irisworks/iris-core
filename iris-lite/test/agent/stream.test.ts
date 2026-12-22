@@ -22,6 +22,15 @@ describe("diffView", () => {
 		expect(diffView(before, failed)).toContainEqual({ kind: "status", data: { status: "failed", reason: "model_error" } });
 	});
 
+	it("carries the failure's own detail, when it has one (IRIS-329)", () => {
+		const before = view({ docs: { "pi.live": { run: { taskId: 1 } } } });
+		const failed = view({ docs: { "pi.live": { runFailure: { reason: "model_error", detail: "model_unknown: unknown model \"x\" for openai" } } } });
+		expect(diffView(before, failed)).toContainEqual({
+			kind: "status",
+			data: { status: "failed", reason: "model_error", detail: 'model_unknown: unknown model "x" for openai' },
+		});
+	});
+
 	it("emits a thinking delta as the content grows", () => {
 		const before = view({ docs: { "pi.live": { generation: { message: { content: [{ type: "thinking", thinking: "Hmm" }] } } } } });
 		const after = view({ docs: { "pi.live": { generation: { message: { content: [{ type: "thinking", thinking: "Hmm, let me" }] } } } } });

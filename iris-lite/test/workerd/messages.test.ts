@@ -220,6 +220,29 @@ describe("messages, stream, history, stop, reset, inject-turn - real HTTP", () =
 		expect(firstTurn).toMatchObject({ status: "unanswered", reason: "model_error" });
 	});
 
+	it("a failed turn's real reason reaches the API, not just the generic model_error category (IRIS-329)", async () => {
+		harness = await createHarness();
+		const { id } = await harness.createSession();
+		await harness.callRoute("/config/model", {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ provider: "anthropic" }),
+		});
+
+		const result = await harness.sendMessage(id, "hello");
+		expect(result).toMatchObject({ status: "unanswered", reason: "model_error" });
+		expect(result.detail).toContain("model_key_missing");
+
+		const operationId = "peek-329";
+		await harness.sendMessage(id, "hello again", { operationId, wait: false });
+		let polled: { status: string; detail?: string } = { status: "pending" };
+		for (let i = 0; i < 20 && polled.status !== "error"; i++) {
+			polled = await (await harness.callRoute(`/sessions/${id}/operations/${operationId}`)).json();
+		}
+		expect(polled).toMatchObject({ status: "error", reason: "model_error" });
+		expect(polled.detail).toContain("model_key_missing");
+	});
+
 	// IRIS-334: the limited-model note followed liveModels(env)'s deploy-time snapshot, not the
 	// provider actually in use after a runtime override - a Worker deployed on workers-ai that was
 	// switched away kept telling every new conversation it was still on the limited model, and the
