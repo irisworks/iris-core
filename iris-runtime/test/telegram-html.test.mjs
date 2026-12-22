@@ -76,6 +76,39 @@ test("toTelegramHtml: the code-span sentinel can't be forged from message text",
 	assert.equal(toTelegramHtml("@@ICODE0@@ plain"), " plain");
 });
 
+// --- backslash escapes (IRIS-325) ------------------------------------------
+// A model sometimes writes Markdown's own backslash escape (`\<` meaning a plain `<`, not
+// markup) instead of the character itself. Before this fix the backslash reached Telegram
+// unchanged, so the user saw e.g. "\< \> &" instead of "< > &".
+
+test("toTelegramHtml: a backslash-escaped angle bracket or ampersand is unescaped, then HTML-escaped", () => {
+	assert.equal(toTelegramHtml("\\< \\> \\&"), "&lt; &gt; &amp;");
+});
+
+test("toTelegramHtml: a backslash-escaped asterisk or underscore shows the plain character, not markup", () => {
+	assert.equal(toTelegramHtml("\\*not bold\\*"), "*not bold*");
+	assert.equal(toTelegramHtml("\\_not italic\\_"), "_not italic_");
+});
+
+test("toTelegramHtml: a fully backslash-escaped bold marker never becomes <b>", () => {
+	// \*\*text\*\* is four separate single-character escapes, not real ** markup.
+	assert.equal(toTelegramHtml("\\*\\*not bold\\*\\*"), "**not bold**");
+});
+
+test("toTelegramHtml: a backslash-escaped backslash or backtick is unescaped", () => {
+	assert.equal(toTelegramHtml("a\\\\b"), "a\\b");
+	assert.equal(toTelegramHtml("price: \\`100"), "price: `100");
+});
+
+test("toTelegramHtml: real emphasis still wins when there is no escape", () => {
+	assert.equal(toTelegramHtml("**bold** and \\*not bold\\*"), "<b>bold</b> and *not bold*");
+});
+
+test("toTelegramHtml: a code span's own backslashes are untouched", () => {
+	assert.equal(toTelegramHtml("regex: `\\d+\\n`"), "regex: <code>\\d+\\n</code>");
+	assert.equal(toTelegramHtml("```\n\\d+\\n\n```"), "<pre><code>\\d+\\n</code></pre>");
+});
+
 // --- chunking -------------------------------------------------------------
 
 const balanced = (html) => {

@@ -4,12 +4,43 @@
 // iris-lite/. No dependencies beyond Node, wrangler, and qrcode-terminal
 // (see docs/plans/iris-lite-m3.1-plan.md for why that one is reused rather
 // than hand-rolled).
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import * as cloudflareReal from "./install/cloudflare.mjs";
 import * as wranglerReal from "./install/wrangler.mjs";
 import { generateApiToken, generateEncryptionKey } from "./install/keys.mjs";
 import * as claimReal from "./install/claim.mjs";
 
 const MODEL_PROVIDERS = new Set(["anthropic", "openai", "workers-ai"]);
+
+/**
+ * Wraps each claim step so an error after the deploy names the failed step, says the Worker
+ * is already deployed, and what to do next. `claim` is reassigned to the wrapped copy.
+ */
+export function afterDeploy(claim, url) {
+	return Object.fromEntries(
+		Object.entries(claim).map(([step, fn]) => [
+			step,
+			async (...args) => {
+				try {
+					return await fn(...args);
+				} catch (error) {
+					// A re-run cannot claim (IRIS_API_TOKEN already exists, so the installer skips the claim), so point at the setup page.
+					// Node's fetch failure is just "fetch failed"; the reason (ETIMEDOUT, ECONNREFUSED...) is in error.cause.
+					const reason = error.cause?.code ?? error.cause?.message;
+					const detail = (reason ? `${error.message} (${reason})` : error.message).replace(/\.$/, "");
+					throw new Error(`${step} failed: ${detail}. The Worker is already deployed at ${url} but may not be claimed yet. Open ${url}/setup and paste your IRIS_API_TOKEN to claim the bot.`, { cause: error });
+				}
+			},
+		]),
+	);
+}
+
+/** Sets the shorter per-address attempt timeout unless the user already configured one via NODE_OPTIONS or a node flag. */
+export function setNetworkAttemptTimeout(env = process.env, execArgv = process.execArgv) {
+	const flag = "network-family-autoselection-attempt-timeout";
+	if (`${env.NODE_OPTIONS ?? ""} ${execArgv.join(" ")}`.includes(flag)) return;
+	setDefaultAutoSelectFamilyAttemptTimeout(2000);
+}
 
 /**
  * The whole flow, with every external effect injected (`cf`, `wrangler`, `prompt`,
@@ -80,6 +111,8 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 
 	const { url } = await wrangler.deploy(accountId, apiToken);
 	log(`deployed: ${url}`);
+	const rawClaim = claim;
+	claim = afterDeploy(claim, url); // fresh-token path: a failure names the step and says to claim at /setup
 
 	// Cloudflare secrets are write-only: if IRIS_API_TOKEN already existed, this script cannot
 	// read it back, so on a re-run it asks for it (optional) to run the same claim/status flow.
@@ -96,16 +129,18 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 		log(`  curl ${url}/setup/status -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
 	};
 	if (claimToken) {
+		// A pasted token handles its own errors below and needs the HTTP status the wrapper would hide, so it uses the raw helpers.
+		const steps = newApiToken ? claim : rawClaim;
 		try {
-			const status = await claim.getSetupStatus(url, claimToken);
+			const status = await steps.getSetupStatus(url, claimToken);
 			if (status.telegram.owner === "claimed") {
 				log("the Telegram bot is already claimed");
 				claimed = true;
 			} else {
-				const { link } = await claim.claimBot(url, claimToken);
+				const { link } = await steps.claimBot(url, claimToken);
 				log(`claim link: ${link}`);
-				await claim.printClaimQr(link, log);
-				await claim.pollUntilClaimed(url, claimToken);
+				await steps.printClaimQr(link, log);
+				await steps.pollUntilClaimed(url, claimToken);
 				log("claimed - send a message to the bot on Telegram to try it");
 				claimed = true;
 			}
@@ -181,6 +216,8 @@ async function realPrompt(question) {
 }
 
 async function main() {
+	// Node 22 on WSL2 times out fetching workers.dev while curl works; a shorter per-address attempt timeout fixes it.
+	setNetworkAttemptTimeout();
 	const dryRun = process.argv.includes("--dry-run");
 	try {
 		await runInstall({
