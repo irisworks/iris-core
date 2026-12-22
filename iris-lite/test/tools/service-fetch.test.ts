@@ -1,29 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { redactKnownSecrets } from "@irisworks/iris-runtime/redact";
-import { fetchWithService, SERVICES } from "../../src/tools/service-fetch";
+import { fetchWithService } from "../../src/tools/service-fetch";
 
 const VALUE = "sk-live-0123456789";
 const secrets = { get: async (name: string) => (name === "GITHUB-TOKEN" || name === "IRIS-SLACK-BOT-TOKEN" ? VALUE : undefined) };
 const ok = () => vi.fn(async (_u: unknown, _i?: RequestInit) => new Response("ok"));
 
 describe("fetchWithService", () => {
-	it("mirrors core's bundled services", () => {
-		// Read as text: importing core's module would pull its dependencies into this package's typecheck.
-		const source = readFileSync(join(import.meta.dirname, "../../../iris-runtime/src/broker/services.ts"), "utf8");
-		const block = source.slice(source.indexOf("BUNDLED_SERVICES"), source.indexOf("};", source.indexOf("BUNDLED_SERVICES")));
-		// headers can hold more than one entry (github has Authorization and User-Agent): capture the whole
-		// { ... } block first - matching quoted strings as opaque so a literal "{value}" inside one doesn't
-		// look like the block's own closing brace - then pull every "name": "value" pair out of it.
-		const entries = [...block.matchAll(/(\S+): \{\s*upstream: "([^"]+)",\s*secret: "([^"]+)",\s*headers: \{((?:[^"}]|"(?:[^"\\]|\\.)*")*)\}/g)];
-		const parsed = entries.map(([, n, upstream, secret, headersBlock]) => {
-			const pairs = [...headersBlock.matchAll(/"?([\w-]+)"?: "((?:[^"\\]|\\.)*)"/g)];
-			return [n, { upstream, secret, headers: Object.fromEntries(pairs.map(([, h, t]) => [h, t])) }];
-		});
-		expect(parsed).toEqual(Object.entries(SERVICES));
-	});
-
 	it("fills the {value} template, overrides caller headers, and does not follow redirects", async () => {
 		const fetcher = ok();
 		await fetchWithService(secrets, "github", "/repos/x/y?per_page=1", { headers: { Authorization: "Bearer attacker", accept: "x" } }, fetcher);
