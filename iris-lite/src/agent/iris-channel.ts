@@ -237,11 +237,14 @@ export class IrisChannel extends DurableObject<Env> {
 	}
 
 	/**
-	 * Arms a short watchdog after a command-approval decision resumes a paused run (IRIS-349: a tool call's own
-	 * denial, fed back to the model as a blocked result, can leave the model's follow-up reply stuck forever -
-	 * no text ever arrives, not even the usual empty-answer fallback, because the run never reaches a "done"
-	 * state at all to trigger it). 90s is generous for one short follow-up turn; it is not armed on every
-	 * submission, only here, so a genuinely long multi-tool turn elsewhere is never cut short by it.
+	 * Arms (or refreshes) a short watchdog every time the model actually starts a request (IRIS-349: a run can
+	 * hang forever with no text ever arriving, not even the usual empty-answer fallback, because it never
+	 * reaches a "done" state at all to trigger it - seen both right after a command-approval denial's own
+	 * follow-up reply, and on a plain message once an unrelated pending approval resolved). Tied to an actual
+	 * request, not to submission: a message only queued behind a pending approval, which can genuinely wait up
+	 * to 24h, never starts this clock, only the attempt that is actually under way does. 90s is generous for
+	 * one model turn; the alarm only acts if something is still genuinely pending when it fires, so a turn that
+	 * finishes normally first is never affected by it.
 	 */
 	async #armRunWatchdog(): Promise<void> {
 		this.ctx.storage.kv.put(RUN_WATCHDOG_UNTIL_KEY, Date.now() + RUN_WATCHDOG_MS);
@@ -315,6 +318,10 @@ export class IrisChannel extends DurableObject<Env> {
 			}
 		},
 		onRequest: () => {
+			// Refreshed on every actual model request, never while merely queued behind a pending human
+			// approval (IRIS-349): the run can genuinely wait up to 24h for that, and only an attempt that
+			// is actively under way should ever be judged stuck.
+			this.ctx.waitUntil(this.#armRunWatchdog());
 			const now = Date.now();
 			if (now - this.#typingAt < 4000) return; // Telegram shows "typing" for ~5 s
 			this.#typingAt = now;
@@ -441,12 +448,9 @@ export class IrisChannel extends DurableObject<Env> {
 		? Lifecycle.install(this).use(this.#browser.browser).use(this.harness)
 		: Lifecycle.install(this).use(this.harness);
 
-	readonly #approvals = new ApprovalStore(this.ctx.storage.sql, async (taskId, key, approved) => {
-		const result = await this.harness.signal(taskId, CommandApproval, key, { approved });
-		// Only on a genuine wake (IRIS-349): a duplicate, already-closed or unmatched signal resumes nothing.
-		if (result === "delivered") await this.#armRunWatchdog();
-		return result;
-	});
+	readonly #approvals = new ApprovalStore(this.ctx.storage.sql, (taskId, key, approved) =>
+		this.harness.signal(taskId, CommandApproval, key, { approved }),
+	);
 
 	/** Wipes every table in this object - pi's own, iris_memory, the workspace files. Called by IrisWorkspace.deleteSession(); idempotent, since wiping an already-empty object is a no-op. */
 	deleteConversation(): void {
