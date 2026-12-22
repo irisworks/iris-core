@@ -111,7 +111,8 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 
 	const { url } = await wrangler.deploy(accountId, apiToken);
 	log(`deployed: ${url}`);
-	claim = afterDeploy(claim, url);
+	const rawClaim = claim;
+	claim = afterDeploy(claim, url); // fresh-token path: a failure names the step and says to claim at /setup
 
 	// Cloudflare secrets are write-only: if IRIS_API_TOKEN already existed, this script cannot
 	// read it back, so on a re-run it asks for it (optional) to run the same claim/status flow.
@@ -128,16 +129,18 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 		log(`  curl ${url}/setup/status -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
 	};
 	if (claimToken) {
+		// A pasted token handles its own errors below and needs the HTTP status the wrapper would hide, so it uses the raw helpers.
+		const steps = newApiToken ? claim : rawClaim;
 		try {
-			const status = await claim.getSetupStatus(url, claimToken);
+			const status = await steps.getSetupStatus(url, claimToken);
 			if (status.telegram.owner === "claimed") {
 				log("the Telegram bot is already claimed");
 				claimed = true;
 			} else {
-				const { link } = await claim.claimBot(url, claimToken);
+				const { link } = await steps.claimBot(url, claimToken);
 				log(`claim link: ${link}`);
-				await claim.printClaimQr(link, log);
-				await claim.pollUntilClaimed(url, claimToken);
+				await steps.printClaimQr(link, log);
+				await steps.pollUntilClaimed(url, claimToken);
 				log("claimed - send a message to the bot on Telegram to try it");
 				claimed = true;
 			}
