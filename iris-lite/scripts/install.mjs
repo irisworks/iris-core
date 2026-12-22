@@ -4,12 +4,33 @@
 // iris-lite/. No dependencies beyond Node, wrangler, and qrcode-terminal
 // (see docs/plans/iris-lite-m3.1-plan.md for why that one is reused rather
 // than hand-rolled).
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import * as cloudflareReal from "./install/cloudflare.mjs";
 import * as wranglerReal from "./install/wrangler.mjs";
 import { generateApiToken, generateEncryptionKey } from "./install/keys.mjs";
 import * as claimReal from "./install/claim.mjs";
 
 const MODEL_PROVIDERS = new Set(["anthropic", "openai", "workers-ai"]);
+
+/**
+ * Wraps each claim step so an error after the deploy names the failed step, says the Worker
+ * is already deployed, and what to do next. `claim` is reassigned to the wrapped copy.
+ */
+export function afterDeploy(claim, url) {
+	return Object.fromEntries(
+		Object.entries(claim).map(([step, fn]) => [
+			step,
+			async (...args) => {
+				try {
+					return await fn(...args);
+				} catch (error) {
+					const hint = error.message === "fetch failed" ? " On WSL2 with Node 22, try NODE_OPTIONS=--network-family-autoselection-attempt-timeout=2000." : "";
+					throw new Error(`${step} failed: ${error.message}. The Worker is already deployed at ${url} but is not claimed yet. Re-run the installer to finish.${hint}`, { cause: error });
+				}
+			},
+		]),
+	);
+}
 
 /**
  * The whole flow, with every external effect injected (`cf`, `wrangler`, `prompt`,
@@ -80,6 +101,7 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 
 	const { url } = await wrangler.deploy(accountId, apiToken);
 	log(`deployed: ${url}`);
+	claim = afterDeploy(claim, url);
 
 	// Cloudflare secrets are write-only: if IRIS_API_TOKEN already existed, this script
 	// has no way to read its value back, so it cannot authenticate to call its own
@@ -153,6 +175,8 @@ async function realPrompt(question) {
 }
 
 async function main() {
+	// Node 22 on WSL2 times out fetching workers.dev while curl works; a shorter per-address attempt timeout fixes it.
+	setDefaultAutoSelectFamilyAttemptTimeout?.(2000);
 	const dryRun = process.argv.includes("--dry-run");
 	try {
 		await runInstall({

@@ -77,6 +77,16 @@ describe("runInstall", () => {
 		expect(log.mock.calls.some((call) => String(call[0]).includes(result.apiToken as string))).toBe(true);
 	});
 
+	it("names the failed step, the deployed url and the next action when a claim step fails after the deploy", async () => {
+		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
+		const claim = fakeClaim();
+		claim.getSetupStatus.mockRejectedValue(new TypeError("fetch failed"));
+
+		const failure = runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler([]), claim, log: vi.fn() });
+
+		await expect(failure).rejects.toThrow(/getSetupStatus failed: fetch failed\. The Worker is already deployed at https:\/\/iris-lite-dev\.example\.workers\.dev.*Re-run the installer.*autoselection-attempt-timeout=2000/);
+	});
+
 	/**
 	 * The actual regression test: a real live run found that a later step (the coordinator hit
 	 * a transient post-deploy propagation delay, but a flaky network or a Telegram API hiccup
