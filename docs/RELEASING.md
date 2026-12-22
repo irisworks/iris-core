@@ -208,6 +208,8 @@ npm install @irisworks/iris-lite@X.Y.Z
 npx wrangler deploy
 ```
 
+If the Worker was installed under a custom name, add `--name <worker>` to `wrangler deploy`, or it deploys the name in `wrangler.jsonc`.
+
 **If a release's own CHANGELOG entry says it adds or renames a Durable
 Object class**, `wrangler.jsonc`'s own `migrations` array needs a new entry
 too, or the deploy either drops the new feature's storage or throws at

@@ -12,13 +12,15 @@ import * as claimReal from "./install/claim.mjs";
 const MODEL_PROVIDERS = new Set(["anthropic", "openai", "workers-ai"]);
 const DEFAULT_WORKER_NAME = "iris-lite-dev";
 // Cloudflare's own Worker name rule: lowercase letters, digits, dashes, at most 63.
-const WORKER_NAME_RE = /^[a-z0-9-]{1,63}$/;
+const WORKER_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
 /** The value of `--name <worker>` / `--name=<worker>` in `argv`, if given. */
 export function workerNameFlag(argv) {
 	const index = argv.findIndex((arg) => arg === "--name" || arg.startsWith("--name="));
 	if (index === -1) return undefined;
-	return argv[index].includes("=") ? argv[index].slice("--name=".length) : argv[index + 1];
+	const value = argv[index].includes("=") ? argv[index].slice("--name=".length) : argv[index + 1];
+	if (!value || value.startsWith("-")) throw new Error("missing value for --name");
+	return value;
 }
 
 /**
@@ -28,13 +30,19 @@ export function workerNameFlag(argv) {
  * reports what would happen; the one read-only call, `wrangler.listSecrets`, still runs,
  * since knowing whether the keys would be generated is itself useful to print.
  */
-export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = false, workerName: flagName = workerNameFlag(process.argv) }) {
+export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = false, workerName: flagName = /** @type {string | undefined} */ (undefined) }) {
 	log("iris-lite installer");
 
 	const accountId = await prompt("Cloudflare account id: ");
 	const apiToken = await prompt("Cloudflare API token (Workers Scripts Edit, AI Gateway Edit): ");
 	const workerName = flagName ?? ((await prompt(`Worker name - team rule iris-lite-<person>-<thing> [${DEFAULT_WORKER_NAME}]: `)).trim() || DEFAULT_WORKER_NAME);
 	if (!WORKER_NAME_RE.test(workerName)) throw new Error(`invalid Worker name "${workerName}" - use lowercase letters, digits and dashes, at most 63 characters`);
+	// Right after the name is validated, so a refused name wastes no further input. The installer cannot tell its own
+	// earlier Worker from somebody else's under the same name, so every existing Worker needs a yes.
+	if (await cf.workerExists(accountId, apiToken, workerName)) {
+		const answer = await prompt(`A Worker named "${workerName}" already exists on this account. If it is yours this is an upgrade; if it belongs to someone else it will be replaced. Continue? (y/N): `);
+		if (!/^y(es)?$/i.test(answer.trim())) throw new Error(`stopped: "${workerName}" already exists - pick another Worker name`);
+	}
 	const telegramBotToken = (await prompt("Telegram bot token (from @BotFather): ")).trim();
 	// On every run, before anything is stored: a typo on a re-run would otherwise replace the working token and silence the bot.
 	await claim.checkBotToken(telegramBotToken);
@@ -47,12 +55,6 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	const modelId = (await prompt("Model id (optional - press Enter for the default): ")) || undefined;
 
 	const existingSecrets = await wrangler.listSecrets(accountId, apiToken, workerName);
-	// A re-run on a name this installer already set up (it has IRIS_API_TOKEN) is the normal upgrade path; anything else
-	// that already exists under this name is somebody else's Worker, which the deploy would replace.
-	if (!existingSecrets.has("IRIS_API_TOKEN") && (await cf.workerExists(accountId, apiToken, workerName))) {
-		log(`a Worker named "${workerName}" already exists on this account, but this installer never set it up - deploying would replace it.`);
-		if (!/^y(es)?$/i.test((await prompt("Continue and replace it? [y/N]: ")).trim())) throw new Error(`stopped: "${workerName}" already exists - pick another Worker name`);
-	}
 	// IRIS_API_TOKEN/IRIS_ENCRYPTION_KEY are generated once and never again: regenerating
 	// either on a re-run would make every secret already encrypted under the old key
 	// unreadable, and would invalidate the bearer token every existing client holds.
@@ -172,6 +174,7 @@ async function realPrompt(question) {
 
 async function main() {
 	const dryRun = process.argv.includes("--dry-run");
+	const workerName = workerNameFlag(process.argv);
 	try {
 		await runInstall({
 			prompt: realPrompt,
@@ -180,6 +183,7 @@ async function main() {
 			claim: claimReal,
 			log: (message) => console.log(message),
 			dryRun,
+			workerName,
 		});
 	} finally {
 		// stdin's own "data" listener (LineReader) otherwise keeps the event loop - and the

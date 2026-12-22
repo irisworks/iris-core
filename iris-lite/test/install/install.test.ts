@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { runInstall } from "../../scripts/install.mjs";
+import { runInstall, workerNameFlag } from "../../scripts/install.mjs";
 
 function fakePrompt(answers: string[]) {
 	const asked: string[] = [];
@@ -227,32 +227,53 @@ describe("runInstall", () => {
 			expect(wrangler.deploy).toHaveBeenCalledWith("acct-1", "cf-tok-1", "iris-lite-bob-x");
 		});
 
-		it.each(["Iris_Lite", "has space", "a".repeat(64)])("rejects %j before touching anything", async (name) => {
+		it.each(["Iris_Lite", "has space", "a".repeat(64), "-lead", "trail-"])("rejects %j before touching anything", async (name) => {
 			const { prompt } = fakePrompt(answers(name));
+			const cf = fakeCf({ id: "iris-lite" });
 			const wrangler = fakeWrangler([]);
-			await expect(runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim: fakeClaim(), log: vi.fn() })).rejects.toThrow(/invalid Worker name/);
+			await expect(runInstall({ prompt, cf, wrangler, claim: fakeClaim(), log: vi.fn() })).rejects.toThrow(/invalid Worker name/);
+			expect(cf.workerExists).not.toHaveBeenCalled();
 			expect(wrangler.listSecrets).not.toHaveBeenCalled();
 		});
 
-		it("stops when the name belongs to a Worker this installer never set up, unless confirmed", async () => {
+		it("asks before replacing an existing Worker, straight after the name and before the other questions", async () => {
 			const stop = fakePrompt(answers("", "n"));
 			const wrangler = fakeWrangler([]);
 			await expect(runInstall({ prompt: stop.prompt, cf: fakeCf({ id: "iris-lite" }, false, true), wrangler, claim: fakeClaim(), log: vi.fn() })).rejects.toThrow(/already exists/);
+			expect(stop.asked).toHaveLength(4); // account id, token, name, confirmation
+			expect(stop.asked[3]).toContain("already exists on this account");
 			expect(wrangler.bulkSecrets).not.toHaveBeenCalled();
 
-			const go = fakePrompt(answers("", "y"));
+			const go = fakePrompt(["acct-1", "cf-tok-1", "", "y", "tg-tok-1", "workers-ai", ""]);
 			const wrangler2 = fakeWrangler([]);
 			await runInstall({ prompt: go.prompt, cf: fakeCf({ id: "iris-lite" }, false, true), wrangler: wrangler2, claim: fakeClaim(), log: vi.fn() });
 			expect(wrangler2.deploy).toHaveBeenCalledTimes(1);
 		});
 
-		it("a re-run on a name it already set up does not warn or ask", async () => {
-			const { prompt } = fakePrompt(answers(""));
-			const cf = fakeCf({ id: "iris-lite" }, false, true);
+		it("asks even on a re-run of a Worker it set up itself, since it cannot tell whose it is", async () => {
+			const { prompt, asked } = fakePrompt(["acct-1", "cf-tok-1", "", "y", "tg-tok-1", "workers-ai", ""]);
 			const wrangler = fakeWrangler(["IRIS_API_TOKEN", "IRIS_ENCRYPTION_KEY"]);
-			await runInstall({ prompt, cf, wrangler, claim: fakeClaim(), log: vi.fn() });
-			expect(cf.workerExists).not.toHaveBeenCalled();
+			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false, true), wrangler, claim: fakeClaim(), log: vi.fn() });
+			expect(asked[3]).toContain("already exists on this account");
 			expect(wrangler.deploy).toHaveBeenCalledTimes(1);
+		});
+
+		it("asks nothing extra when no Worker has that name", async () => {
+			const { prompt, asked } = fakePrompt(answers(""));
+			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler([]), claim: fakeClaim(), log: vi.fn() });
+			expect(asked).toHaveLength(6);
+		});
+	});
+
+	describe("workerNameFlag", () => {
+		it("reads --name <worker> and --name=<worker>", () => {
+			expect(workerNameFlag(["--name", "a-b"])).toBe("a-b");
+			expect(workerNameFlag(["--name=a-b"])).toBe("a-b");
+			expect(workerNameFlag(["--dry-run"])).toBeUndefined();
+		});
+
+		it.each([["--name"], ["--name", "--dry-run"], ["--name="]])("throws when the value is missing: %j", (...argv) => {
+			expect(() => workerNameFlag(argv)).toThrow("missing value for --name");
 		});
 	});
 

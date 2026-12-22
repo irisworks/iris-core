@@ -29,9 +29,9 @@ Cloudflare account to a claimed Telegram bot.
   deploy. Lowercase letters, digits and dashes, at most 63 characters. The
   name is passed to every wrangler call (`secret list`, `secret bulk`,
   `deploy --name`), so `wrangler.jsonc` stays untouched. If a Worker with that
-  name is already on the account but this installer never set it up (no
-  `IRIS_API_TOKEN` secret), it warns and asks before going on; a re-run on a
-  name it did set up does not ask. Later `wrangler` commands on a Worker with
+  name is already on the account, it asks before going on, every time (an
+  upgrade of your own Worker or a replacement of someone else's look the same
+  to it), straight after the name and before the other questions. Later `wrangler` commands on a Worker with
   a custom name need `--name <worker>` too (for example
   `npx wrangler deploy --name <worker>` to upgrade, or
   `wrangler secret put <NAME> --name <worker>`), or they act on the name in
