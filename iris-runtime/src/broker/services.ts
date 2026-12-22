@@ -31,7 +31,7 @@ export const BUNDLED_SERVICES: Record<string, GatewayService> = {
 	github: {
 		upstream: "https://api.github.com",
 		secret: "GITHUB-TOKEN",
-		headers: { Authorization: "Bearer {value}" },
+		headers: { Authorization: "Bearer {value}", "User-Agent": "Iris (+https://github.com/irisworks/iris-core)" },
 	},
 	anthropic: {
 		upstream: "https://api.anthropic.com",

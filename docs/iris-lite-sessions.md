@@ -6,7 +6,9 @@ description: Creating, listing, messaging and deleting conversations through the
 # Sessions API
 
 Every route needs a bearer token (`Authorization: Bearer <IRIS_API_TOKEN>`)
-except `GET /health`. See [Installing Iris Lite](iris-lite-install) for where
+except `GET /health` and `GET /setup` (`HEAD` works too). Any other method on
+those two, `OPTIONS` included, answers `405 method_not_allowed`, with or
+without a token. See [Installing Iris Lite](iris-lite-install) for where
 `IRIS_API_TOKEN` comes from, and [Configuration](iris-lite-configuration) for
 every variable and secret.
 
