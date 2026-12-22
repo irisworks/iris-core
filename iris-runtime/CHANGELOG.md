@@ -4,14 +4,24 @@
 
 ### Fixed
 
-- Iris Lite: denying a confirm-class command (replying `no` to a Telegram
-  approval prompt) can no longer leave the conversation stuck forever with no
-  reply at all - not even the usual empty-answer fallback. The model's own
-  follow-up reply, after being handed the tool's "denied" result, could hang
-  indefinitely with no timeout anywhere in that path. A short watchdog (90s)
-  now arms right after a command-approval decision resumes a paused run; if
-  the run is still going when it fires, it is aborted and the user gets the
-  same "I could not finish that. Please try again." notice. See
+- The broker's `github` gateway service now sends a default `User-Agent`
+  (`Iris (+https://github.com/irisworks/iris-core)`), the same way every
+  other injected header overrides a caller-supplied one. GitHub's API
+  refuses any request with no `User-Agent` (`403 Forbidden ...  Please make
+  sure your request has a User-Agent header`), so the first `/proxy/github/...`
+  call always failed until the caller added one itself. Iris Lite's own
+  `service_fetch`/`github` tool (`iris-lite/src/tools/service-fetch.ts`)
+  mirrors this same service map and gets the identical fix.
+- Iris Lite: a run can no longer hang forever with no reply at all - not even
+  the usual empty-answer fallback. Seen both right after denying a
+  confirm-class command (replying `no` to a Telegram approval prompt) and on
+  a plain message that was only queued behind an unrelated pending approval.
+  Neither case had a timeout anywhere in the path to the model's own
+  follow-up reply. A short watchdog (90s) now re-arms every time the model
+  actually starts a request - never while a message is merely queued behind
+  a pending approval, which can genuinely wait up to 24h; if a request is
+  still going when it fires, the run is aborted and the user gets the same
+  "I could not finish that. Please try again." notice. See
   `docs/iris-lite-sandbox.md`.
 - Iris Lite: `POST /sessions/:id/message` and a polled operation no longer
   show a bare empty string for a `"done"` operation whose run genuinely

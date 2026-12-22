@@ -45,7 +45,9 @@ export async function telegramClaim(request: Request, env: Env, id: string): Pro
 		let secret: string | undefined = await ws.getSecret(TELEGRAM_WEBHOOK_SECRET);
 		if (!secret) {
 			secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url") as string; // 43 chars of A-Za-z0-9_-
-			await ws.setSecret(TELEGRAM_WEBHOOK_SECRET, secret);
+			// The Worker's own proof that a webhook call really came from Telegram - nothing outside
+			// the Worker ever needs to read it back, so it is never owner-readable either.
+			await ws.setSecret(TELEGRAM_WEBHOOK_SECRET, secret, { proxyOnly: true });
 		}
 		const url = `${new URL(request.url).origin}/telegram/webhook`;
 		await callTelegram(botToken, "setWebhook", { url, secret_token: secret, allowed_updates: ["message"] });

@@ -4,6 +4,7 @@
 // iris-lite/. No dependencies beyond Node, wrangler, and qrcode-terminal
 // (see docs/plans/iris-lite-m3.1-plan.md for why that one is reused rather
 // than hand-rolled).
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import * as cloudflareReal from "./install/cloudflare.mjs";
 import * as wranglerReal from "./install/wrangler.mjs";
 import { generateApiToken, generateEncryptionKey } from "./install/keys.mjs";
@@ -21,6 +22,36 @@ export function workerNameFlag(argv) {
 	const value = argv[index].includes("=") ? argv[index].slice("--name=".length) : argv[index + 1];
 	if (!value || value.startsWith("-")) throw new Error("missing value for --name");
 	return value;
+}
+
+/**
+ * Wraps each claim step so an error after the deploy names the failed step, says the Worker
+ * is already deployed, and what to do next. `claim` is reassigned to the wrapped copy.
+ */
+export function afterDeploy(claim, url) {
+	return Object.fromEntries(
+		Object.entries(claim).map(([step, fn]) => [
+			step,
+			async (...args) => {
+				try {
+					return await fn(...args);
+				} catch (error) {
+					// A re-run cannot claim (IRIS_API_TOKEN already exists, so the installer skips the claim), so point at the setup page.
+					// Node's fetch failure is just "fetch failed"; the reason (ETIMEDOUT, ECONNREFUSED...) is in error.cause.
+					const reason = error.cause?.code ?? error.cause?.message;
+					const detail = (reason ? `${error.message} (${reason})` : error.message).replace(/\.$/, "");
+					throw new Error(`${step} failed: ${detail}. The Worker is already deployed at ${url} but may not be claimed yet. Open ${url}/setup and paste your IRIS_API_TOKEN to claim the bot.`, { cause: error });
+				}
+			},
+		]),
+	);
+}
+
+/** Sets the shorter per-address attempt timeout unless the user already configured one via NODE_OPTIONS or a node flag. */
+export function setNetworkAttemptTimeout(env = process.env, execArgv = process.execArgv) {
+	const flag = "network-family-autoselection-attempt-timeout";
+	if (`${env.NODE_OPTIONS ?? ""} ${execArgv.join(" ")}`.includes(flag)) return;
+	setDefaultAutoSelectFamilyAttemptTimeout(2000);
 }
 
 /**
@@ -100,28 +131,52 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 
 	const { url } = await wrangler.deploy(accountId, apiToken, workerName);
 	log(`deployed: ${url}`);
+	const rawClaim = claim;
+	claim = afterDeploy(claim, url); // fresh-token path: a failure names the step and says to claim at /setup
 
-	// Cloudflare secrets are write-only: if IRIS_API_TOKEN already existed, this script
-	// has no way to read its value back, so it cannot authenticate to call its own
-	// POST /telegram/claim or GET /setup/status. Only attempt the claim/status flow when
-	// a fresh token was just generated - the common case (a first run), and the only
-	// one where the token is actually known here.
+	// Cloudflare secrets are write-only: if IRIS_API_TOKEN already existed, this script cannot
+	// read it back, so on a re-run it asks for it (optional) to run the same claim/status flow.
+	// The installer never logs the token (the terminal still shows it while typed, like the other prompts); skipping prints the exact commands to run by hand instead.
 	let claimed = false;
-	if (newApiToken) {
-		const status = await claim.getSetupStatus(url, newApiToken);
-		if (status.telegram.owner === "claimed") {
-			log("the Telegram bot is already claimed");
-			claimed = true;
-		} else {
-			const { link } = await claim.claimBot(url, newApiToken);
-			log(`claim link: ${link}`);
-			await claim.printClaimQr(link, log);
-			await claim.pollUntilClaimed(url, newApiToken);
-			log("claimed - send a message to the bot on Telegram to try it");
-			claimed = true;
+	let claimToken = newApiToken;
+	if (!claimToken) {
+		log("IRIS_API_TOKEN already existed from a previous run - its value cannot be read back.");
+		claimToken = (await prompt("Existing IRIS_API_TOKEN (optional - press Enter to skip the claim step): ")).trim() || undefined;
+	}
+	const printManualCommands = () => {
+		log("To claim the bot, or check whether it is claimed, run these with your saved token:");
+		log(`  curl -X POST ${url}/telegram/claim -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
+		log(`  curl ${url}/setup/status -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
+	};
+	if (claimToken) {
+		// A pasted token handles its own errors below and needs the HTTP status the wrapper would hide, so it uses the raw helpers.
+		const steps = newApiToken ? claim : rawClaim;
+		try {
+			const status = await steps.getSetupStatus(url, claimToken);
+			if (status.telegram.owner === "claimed") {
+				log("the Telegram bot is already claimed");
+				claimed = true;
+			} else {
+				const { link } = await steps.claimBot(url, claimToken);
+				log(`claim link: ${link}`);
+				await steps.printClaimQr(link, log);
+				await steps.pollUntilClaimed(url, claimToken);
+				log("claimed - send a message to the bot on Telegram to try it");
+				claimed = true;
+			}
+		} catch (error) {
+			// A pasted token can be stale or mistyped, and the deploy has already succeeded: don't fail the whole run over it.
+			if (newApiToken) throw error;
+			log(
+				error.status === 401 || error.status === 403
+					? `the pasted IRIS_API_TOKEN was not accepted (${error.message}) - claim step skipped.`
+					: `could not check or claim the bot with the pasted IRIS_API_TOKEN (${error.message}) - claim step skipped.`,
+			);
+			printManualCommands();
 		}
 	} else {
-		log("IRIS_API_TOKEN already existed from a previous run - cannot read its value back to check claim status. If the bot isn't answering, check GET /setup/status yourself with your saved token.");
+		log("claim step skipped.");
+		printManualCommands();
 	}
 
 	return { gateway, created, secretsSet: Object.keys(secretsToSet), apiToken: newApiToken, encryptionKey: newEncryptionKey, url, claimed };
@@ -148,7 +203,14 @@ export class LineReader {
 			this.#buffer += chunk;
 			this.#drain();
 		});
+		// At EOF nothing more will arrive: answer whatever is still waiting with "" so an unattended re-run does not hang.
+		input.on("end", () => {
+			this.#ended = true;
+			this.#drain();
+			for (const resolve of this.#resolvers.splice(0)) resolve("");
+		});
 	}
+	#ended = false;
 	#drain() {
 		let newline;
 		while ((newline = this.#buffer.indexOf("\n")) !== -1 && this.#resolvers.length) {
@@ -160,6 +222,7 @@ export class LineReader {
 	question(prompt) {
 		this.output.write(prompt);
 		return new Promise((resolve) => {
+			if (this.#ended && !this.#buffer.includes("\n")) return resolve("");
 			this.#resolvers.push(resolve);
 			this.#drain();
 		});
@@ -173,6 +236,8 @@ async function realPrompt(question) {
 }
 
 async function main() {
+	// Node 22 on WSL2 times out fetching workers.dev while curl works; a shorter per-address attempt timeout fixes it.
+	setNetworkAttemptTimeout();
 	const dryRun = process.argv.includes("--dry-run");
 	const workerName = workerNameFlag(process.argv);
 	try {

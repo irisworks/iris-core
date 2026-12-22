@@ -10,16 +10,27 @@
 // code - a correct, fully-working no-terminal claim, just without the QR
 // bitmap this ticket also asked for.
 export function setupPage(): Response {
-	return new Response(HTML, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+	// A fresh nonce per response: the page's one inline <style nonce="${nonce}"> and <script nonce="${nonce}"> are the only code allowed to run.
+	const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+	return new Response(html(nonce), {
+		headers: {
+			"Content-Type": "text/html; charset=utf-8",
+			"Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+			"X-Frame-Options": "DENY",
+			"X-Content-Type-Options": "nosniff",
+			"Referrer-Policy": "no-referrer",
+			"Cache-Control": "no-store",
+		},
+	});
 }
 
-const HTML = `<!DOCTYPE html>
+const html = (nonce: string) => `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>iris-lite setup</title>
-<style>
+<style nonce="${nonce}">
   body { font: 16px/1.5 system-ui, sans-serif; max-width: 32rem; margin: 3rem auto; padding: 0 1rem; color: #1a1a1a; }
   input { width: 100%; padding: 0.6rem; font-size: 1rem; box-sizing: border-box; margin: 0.5rem 0 1rem; }
   button { padding: 0.6rem 1.2rem; font-size: 1rem; cursor: pointer; }
@@ -38,7 +49,7 @@ const HTML = `<!DOCTYPE html>
   <button type="submit">Claim</button>
 </form>
 <div id="result"></div>
-<script>
+<script nonce="${nonce}">
 const form = document.getElementById("f");
 const result = document.getElementById("result");
 
@@ -49,32 +60,56 @@ async function api(path, token, init) {
   return body;
 }
 
+let poll;
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
+  clearInterval(poll);
   const token = document.getElementById("token").value;
-  result.innerHTML = "Claiming…";
+  result.textContent = "Claiming…";
+  const note = (cls, text) => {
+    const p = document.createElement("p");
+    p.className = cls;
+    p.textContent = text;
+    result.replaceChildren(p);
+  };
   try {
     const status = await api("/setup/status", token);
     if (status.telegram.owner === "claimed") {
-      result.innerHTML = '<p class="done">Already claimed. This page can be closed.</p>';
+      note("done", "Already claimed. This page can be closed.");
       return;
     }
     const { link } = await api("/telegram/claim", token, { method: "POST" });
-    result.innerHTML =
-      '<p>Open this link in Telegram and send any message to finish:</p>' +
-      '<p class="link"><a href="' + link + '" target="_blank" rel="noopener">' + link + '</a></p>' +
-      '<p id="poll">Waiting for the claim…</p>';
-    const poll = setInterval(async () => {
+    const intro = document.createElement("p");
+    intro.textContent = "Open this link in Telegram and send any message to finish:";
+    const box = document.createElement("p");
+    box.className = "link";
+    const a = document.createElement("a");
+    a.textContent = String(link);
+    if (!["https://t.me/", "https://telegram.me/"].some((p) => a.textContent.startsWith(p))) {
+      note("error", "Unexpected claim link");
+      return;
+    }
+    a.href = a.textContent;
+    a.target = "_blank";
+    a.rel = "noopener";
+    box.append(a);
+    const waiting = document.createElement("p");
+    waiting.id = "poll";
+    waiting.textContent = "Waiting for the claim…";
+    result.replaceChildren(intro, box, waiting);
+    poll = setInterval(async () => {
       try {
         const s = await api("/setup/status", token);
         if (s.telegram.owner === "claimed") {
           clearInterval(poll);
-          document.getElementById("poll").innerHTML = '<span class="done">Claimed! This page can be closed.</span>';
+          waiting.className = "done";
+          waiting.textContent = "Claimed! This page can be closed.";
         }
       } catch { /* a transient poll failure is not fatal - it just tries again */ }
     }, 3000);
   } catch (err) {
-    result.innerHTML = '<p class="error">' + (err instanceof Error ? err.message : String(err)) + '</p>';
+    clearInterval(poll);
+    note("error", err instanceof Error ? err.message : String(err));
   }
 });
 </script>
