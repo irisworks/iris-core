@@ -33,6 +33,9 @@ binding from your own `wrangler.jsonc`, add it back to unlock the matching skill
 
 A skill with no `requires` is always offered.
 
+The `browser` tool asks the owner in Telegram before a login, OTP or order-confirmation step;
+see [Browser steps](iris-lite-telegram#browser-steps).
+
 ## What's bundled
 
 Two instruction-only skills ship in v1:
