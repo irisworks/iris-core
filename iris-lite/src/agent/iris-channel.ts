@@ -289,7 +289,8 @@ export class IrisChannel extends DurableObject<Env> {
 		const watchdogUntil = this.ctx.storage.kv.get<number>(RUN_WATCHDOG_UNTIL_KEY);
 		if (watchdogUntil !== undefined && now >= watchdogUntil) {
 			this.ctx.storage.kv.delete(RUN_WATCHDOG_UNTIL_KEY);
-			if ((await this.harness.pending()).length > 0) {
+			// A run waiting on the owner is not hung (it may wait 24 h); the model request after the answer re-arms this.
+			if (!this.#approvals.hasPending() && (await this.harness.pending()).length > 0) {
 				await this.harness.abort();
 				const sent = this.#replies()?.notice(EMPTY_ANSWER_REPLY);
 				if (sent) this.ctx.waitUntil(sent);

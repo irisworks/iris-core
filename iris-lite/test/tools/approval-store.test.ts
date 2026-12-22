@@ -67,6 +67,17 @@ describe("ApprovalStore.request", () => {
 		await expect(shell.store.request(request("t5"), shell.delivery())).rejects.toThrow("Another command is already waiting");
 	});
 
+	it("reports a pending approval until it is closed or expires, so the run watchdog leaves that run alone", async () => {
+		const t = setup();
+		expect(t.store.hasPending()).toBe(false);
+		await t.store.request(request("t1"), t.delivery());
+		expect(t.store.hasPending()).toBe(true);
+		t.store.close("t1");
+		expect(t.store.hasPending()).toBe(false);
+		await t.store.request({ ...request("t2"), expiresAt: Date.now() - 1 }, t.delivery());
+		expect(t.store.hasPending()).toBe(false);
+	});
+
 	it("allows only one pending request, until it is closed", async () => {
 		const t = setup();
 		await t.store.request(request("t1"), t.delivery());
