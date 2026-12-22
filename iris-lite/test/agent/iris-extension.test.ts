@@ -578,6 +578,24 @@ describe("iris extension", () => {
 			expect(await t.toolResults()).toEqual([expect.stringContaining("PUT /secrets/RESEND-API-KEY")]);
 			await t.close();
 		});
+
+		// IRIS-331: after IRIS_ENCRYPTION_KEY changes, a secret written under the old key is
+		// decryptable: false (SecretStore.list() already reports this), but the secrets tool's own
+		// per-secret line left it out - looking identical to a healthy one. The agent must not tell
+		// the user an undecryptable secret is usable.
+		it("tells the model a secret is not decryptable, not just proxyOnly/agentReadable", async () => {
+			const sql = fakeSqlStorage();
+			const writtenUnderOldKey = new SecretStore(sql, Buffer.alloc(32, 1).toString("base64"));
+			await writtenUnderOldKey.set("KL1", "value-1");
+			const readUnderNewKey = new SecretStore(sql, Buffer.alloc(32, 2).toString("base64"));
+			const t = await open({ transport: "api" }, { secrets: { list: async () => await readUnderNewKey.list(), get: (n: string) => readUnderNewKey.get(n) }, script: [call("secrets", {}), fauxAssistantMessage("done")] });
+			await t.turn("list your secrets");
+			const seen = (await t.toolResults()).join("\n");
+			expect(seen).toContain("KL1");
+			expect(seen).toContain("decryptable: false");
+			expect(seen).toContain("PUT /secrets/KL1");
+			await t.close();
+		});
 	});
 
 	describe("proxy tools", () => {
