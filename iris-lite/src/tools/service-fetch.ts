@@ -6,8 +6,8 @@ export interface GatewayService {
 	headers: Record<string, string>;
 }
 
-// Mirrors BUNDLED_SERVICES in core's broker/services.ts (test/service-fetch.test.ts fails if they drift): that
-// module is not an export of @irisworks/iris-runtime and reads the filesystem, which a Worker has not got.
+// Copied from BUNDLED_SERVICES in core's broker/services.ts, which @irisworks/iris-runtime does not export (it reads
+// the filesystem, which a Worker has not got). Nothing syncs the two.
 export const SERVICES: Record<string, GatewayService> = {
 	resend: { upstream: "https://api.resend.com", secret: "RESEND-API-KEY", headers: { Authorization: "Bearer {value}" } },
 	github: { upstream: "https://api.github.com", secret: "GITHUB-TOKEN", headers: { Authorization: "Bearer {value}", "User-Agent": "Iris (+https://github.com/irisworks/iris-core)" } },
