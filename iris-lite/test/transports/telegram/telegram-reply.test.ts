@@ -5,7 +5,7 @@ import { registerSecretValue } from "@irisworks/iris-runtime/redact";
 import { describe, expect, it, vi } from "vitest";
 import { fileTools } from "../../../src/tools/files";
 import { irisRegistry } from "../../../src/agent/iris-registry";
-import { answerText, callTelegram, chatTarget, commandOf, deliverAnswer, EMPTY_ANSWER_REPLY, replyFor, runCommand, TelegramReplies } from "../../../src/transports/telegram/telegram-reply";
+import { answerText, callTelegram, chatTarget, commandOf, deliverAnswer, EMPTY_ANSWER_REPLY, replyFor, runCommand, TelegramReplies, TRUNCATED_ANSWER_SUFFIX } from "../../../src/transports/telegram/telegram-reply";
 import { fakeMemory } from "../../fake-memory";
 import { nodeWorkspace } from "../../node-workspace";
 
@@ -62,24 +62,42 @@ describe("replyFor", () => {
 	});
 	it("falls back to the notice when the message has no text, and says why (never the text itself)", () => {
 		const toolOnly = { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", name: "memory" }] };
-		expect(replyFor([toolOnly])).toEqual({ text: EMPTY_ANSWER_REPLY, emptyReason: "stopReason=toolUse parts=toolCall" });
+		expect(replyFor([toolOnly])).toEqual({ text: EMPTY_ANSWER_REPLY, logReason: "stopReason=toolUse parts=toolCall" });
 		const cutOff = { role: "assistant", stopReason: "length", content: [{ type: "thinking", thinking: "secret plan" }, { type: "text", text: "  " }] };
-		const { emptyReason } = replyFor([cutOff]);
-		expect(emptyReason).toBe("stopReason=length parts=thinking+text");
-		expect(emptyReason).not.toContain("secret plan");
+		const { logReason } = replyFor([cutOff]);
+		expect(logReason).toBe("stopReason=length parts=thinking+text");
+		expect(logReason).not.toContain("secret plan");
+	});
+	// IRIS-326: a long answer can run out of the model's own output-token budget mid-sentence.
+	// Unlike the empty case above, there IS real text here - it just isn't the whole answer.
+	it("appends a cut-short notice and logs it when there is real text but the model hit its output limit", () => {
+		const cutMidSentence = { role: "assistant", stopReason: "length", content: [{ type: "text", text: "The history of tea begins" }] };
+		expect(replyFor([cutMidSentence])).toEqual({
+			text: `The history of tea begins${TRUNCATED_ANSWER_SUFFIX}`,
+			logReason: "stopReason=length parts=text",
+		});
+	});
+	it("does not append the cut-short notice for a normal, complete answer", () => {
+		const complete = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "All done." }] };
+		expect(replyFor([complete])).toEqual({ text: "All done." });
+	});
+	it("only checks the LAST assistant message for a length cutoff (an earlier tool-calling round is not the final answer)", () => {
+		const toolRound = { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", name: "memory" }] };
+		const finalAnswer = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Saved." }] };
+		expect(replyFor([toolRound, finalAnswer])).toEqual({ text: "Saved." });
 	});
 	it("sends nothing for an answer the owner stopped, but still logs it", () => {
 		const stopped = { role: "assistant", stopReason: "aborted", content: [{ type: "toolCall" }] };
-		expect(replyFor([stopped])).toEqual({ text: "", emptyReason: "stopReason=aborted parts=toolCall" });
+		expect(replyFor([stopped])).toEqual({ text: "", logReason: "stopReason=aborted parts=toolCall" });
 	});
 	it("puts a provider's error message (redacted) in the log reason", () => {
 		registerSecretValue("sekrit-value-12345");
 		const failed = { role: "assistant", stopReason: "error", content: [], errorMessage: "401 bad key sekrit-value-12345" };
-		expect(replyFor([failed]).emptyReason).toBe("stopReason=error parts=none error=401 bad key [REDACTED-SECRET]");
+		expect(replyFor([failed]).logReason).toBe("stopReason=error parts=none error=401 bad key [REDACTED-SECRET]");
 	});
 	it("handles no messages at all", () => {
-		expect(replyFor([])).toEqual({ text: EMPTY_ANSWER_REPLY, emptyReason: "no assistant message" });
-		expect(replyFor(undefined).emptyReason).toBe("no assistant message");
+		expect(replyFor([])).toEqual({ text: EMPTY_ANSWER_REPLY, logReason: "no assistant message" });
+		expect(replyFor(undefined).logReason).toBe("no assistant message");
 	});
 	it("is delivered like any answer, once", async () => {
 		const f = fakeFetch();
@@ -99,7 +117,7 @@ describe("deliverAnswer", () => {
 		const f = fakeFetch();
 		const warn = vi.fn();
 		await deliverAnswer(new TelegramReplies(api(f), { chatId: 5 }, memoryStore()), 4, toolOnly, warn);
-		expect(warn).toHaveBeenCalledWith("telegram answer 4 had no text (stopReason=toolUse parts=toolCall)");
+		expect(warn).toHaveBeenCalledWith("telegram answer 4 had no text or was cut short (stopReason=toolUse parts=toolCall)");
 		expect(f.calls.map((c) => c.body.text)).toEqual([EMPTY_ANSWER_REPLY]);
 	});
 	it("sends a real answer without a warning, and nothing for a stopped one", async () => {
@@ -110,6 +128,16 @@ describe("deliverAnswer", () => {
 		await deliverAnswer(replies, 2, [{ role: "assistant", stopReason: "aborted", content: [] }], warn);
 		expect(f.calls).toHaveLength(1);
 		expect(warn).toHaveBeenCalledTimes(1); // only the stopped one is logged
+	});
+	// IRIS-326: a complete-but-truncated answer is still delivered (unlike the empty case), but logged.
+	it("sends the cut-short answer with its notice, and logs it", async () => {
+		const f = fakeFetch();
+		const warn = vi.fn();
+		const replies = new TelegramReplies(api(f), { chatId: 5 }, memoryStore());
+		const cutShort = [{ role: "assistant", stopReason: "length", content: [{ type: "text", text: "The history of tea begins" }] }];
+		await deliverAnswer(replies, 6, cutShort, warn);
+		expect(f.calls.map((c) => c.body.text)).toEqual([`The history of tea begins${TRUNCATED_ANSWER_SUFFIX}`]);
+		expect(warn).toHaveBeenCalledWith("telegram answer 6 had no text or was cut short (stopReason=length parts=text)");
 	});
 });
 
