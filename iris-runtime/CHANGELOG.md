@@ -4,6 +4,15 @@
 
 ### Fixed
 
+- Iris Lite: denying a confirm-class command (replying `no` to a Telegram
+  approval prompt) can no longer leave the conversation stuck forever with no
+  reply at all - not even the usual empty-answer fallback. The model's own
+  follow-up reply, after being handed the tool's "denied" result, could hang
+  indefinitely with no timeout anywhere in that path. A short watchdog (90s)
+  now arms right after a command-approval decision resumes a paused run; if
+  the run is still going when it fires, it is aborted and the user gets the
+  same "I could not finish that. Please try again." notice. See
+  `docs/iris-lite-sandbox.md`.
 - Iris Lite: `POST /sessions/:id/message` and a polled operation no longer
   show a bare empty string for a `"done"` operation whose run genuinely
   answered with no text at all (a tool call it never followed up, a cut-off

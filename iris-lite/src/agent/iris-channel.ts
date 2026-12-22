@@ -44,6 +44,10 @@ import { SERVICES } from "../tools/service-fetch";
 
 const WEB_SEARCH_PROVIDERS = new Set(["ceramic", "exa", "linkup"]);
 
+const SANDBOX_IDLE_UNTIL_KEY = "sandbox_idle_until";
+const RUN_WATCHDOG_UNTIL_KEY = "run_watchdog_until";
+const RUN_WATCHDOG_MS = 90_000;
+
 // { provider } when IRIS_WEB_SEARCH_PROVIDER names one web_search accepts, otherwise {}: an
 // unset or unrecognized value falls through to the Web Search API's own default (ceramic)
 // rather than failing the tool.
@@ -216,17 +220,57 @@ export class IrisChannel extends DurableObject<Env> {
 
 	/** Runs a command in the sandbox, with the idle stop re-armed before and after so a long command is never cut off. */
 	async #runInSandbox(command: string): Promise<{ text: string; isError: boolean }> {
-		await this.ctx.storage.setAlarm(Date.now() + SANDBOX_IDLE_MS);
+		await this.#armSandboxIdle();
 		try {
 			return await runSandboxCommand(this.ctx.container, command);
 		} finally {
-			await this.ctx.storage.setAlarm(Date.now() + SANDBOX_IDLE_MS);
+			await this.#armSandboxIdle();
 		}
 	}
 
-	/** The idle stop: nothing else uses this object's alarm. */
+	async #armSandboxIdle(): Promise<void> {
+		this.ctx.storage.kv.put(SANDBOX_IDLE_UNTIL_KEY, Date.now() + SANDBOX_IDLE_MS);
+		await this.#scheduleEarliestAlarm();
+	}
+
+	/**
+	 * Arms a short watchdog after a command-approval decision resumes a paused run (IRIS-349: a tool call's own
+	 * denial, fed back to the model as a blocked result, can leave the model's follow-up reply stuck forever -
+	 * no text ever arrives, not even the usual empty-answer fallback, because the run never reaches a "done"
+	 * state at all to trigger it). 90s is generous for one short follow-up turn; it is not armed on every
+	 * submission, only here, so a genuinely long multi-tool turn elsewhere is never cut short by it.
+	 */
+	async #armRunWatchdog(): Promise<void> {
+		this.ctx.storage.kv.put(RUN_WATCHDOG_UNTIL_KEY, Date.now() + RUN_WATCHDOG_MS);
+		await this.#scheduleEarliestAlarm();
+	}
+
+	/** This object has one alarm; both the sandbox idle stop and the run watchdog share it, whichever is sooner. */
+	async #scheduleEarliestAlarm(): Promise<void> {
+		const due = [this.ctx.storage.kv.get<number>(SANDBOX_IDLE_UNTIL_KEY), this.ctx.storage.kv.get<number>(RUN_WATCHDOG_UNTIL_KEY)].filter(
+			(value): value is number => typeof value === "number",
+		);
+		if (due.length) await this.ctx.storage.setAlarm(Math.min(...due));
+	}
+
+	/** Handles whichever of this object's alarm purposes is due (see #armSandboxIdle and #armRunWatchdog). */
 	async alarm(): Promise<void> {
-		await stopSandbox(this.ctx.container);
+		const now = Date.now();
+		const sandboxUntil = this.ctx.storage.kv.get<number>(SANDBOX_IDLE_UNTIL_KEY);
+		if (sandboxUntil !== undefined && now >= sandboxUntil) {
+			this.ctx.storage.kv.delete(SANDBOX_IDLE_UNTIL_KEY);
+			await stopSandbox(this.ctx.container);
+		}
+		const watchdogUntil = this.ctx.storage.kv.get<number>(RUN_WATCHDOG_UNTIL_KEY);
+		if (watchdogUntil !== undefined && now >= watchdogUntil) {
+			this.ctx.storage.kv.delete(RUN_WATCHDOG_UNTIL_KEY);
+			if ((await this.harness.pending()).length > 0) {
+				await this.harness.abort();
+				const sent = this.#replies()?.notice(EMPTY_ANSWER_REPLY);
+				if (sent) this.ctx.waitUntil(sent);
+			}
+		}
+		await this.#scheduleEarliestAlarm();
 	}
 
 	/** Wakes the conversation object without submitting a message. */
@@ -390,9 +434,12 @@ export class IrisChannel extends DurableObject<Env> {
 		? Lifecycle.install(this).use(this.#browser.browser).use(this.harness)
 		: Lifecycle.install(this).use(this.harness);
 
-	readonly #approvals = new ApprovalStore(this.ctx.storage.sql, (taskId, key, approved) =>
-		this.harness.signal(taskId, CommandApproval, key, { approved }),
-	);
+	readonly #approvals = new ApprovalStore(this.ctx.storage.sql, async (taskId, key, approved) => {
+		const result = await this.harness.signal(taskId, CommandApproval, key, { approved });
+		// Only on a genuine wake (IRIS-349): a duplicate, already-closed or unmatched signal resumes nothing.
+		if (result === "delivered") await this.#armRunWatchdog();
+		return result;
+	});
 
 	/** Wipes every table in this object - pi's own, iris_memory, the workspace files. Called by IrisWorkspace.deleteSession(); idempotent, since wiping an already-empty object is a no-op. */
 	deleteConversation(): void {
