@@ -10,7 +10,7 @@ export interface GatewayService {
 // module is not an export of @irisworks/iris-runtime and reads the filesystem, which a Worker has not got.
 export const SERVICES: Record<string, GatewayService> = {
 	resend: { upstream: "https://api.resend.com", secret: "RESEND-API-KEY", headers: { Authorization: "Bearer {value}" } },
-	github: { upstream: "https://api.github.com", secret: "GITHUB-TOKEN", headers: { Authorization: "Bearer {value}" } },
+	github: { upstream: "https://api.github.com", secret: "GITHUB-TOKEN", headers: { Authorization: "Bearer {value}", "User-Agent": "Iris (+https://github.com/irisworks/iris-core)" } },
 	anthropic: { upstream: "https://api.anthropic.com", secret: "ANTHROPIC-API-KEY", headers: { "x-api-key": "{value}" } },
 	openai: { upstream: "https://api.openai.com", secret: "OPENAI-API-KEY", headers: { Authorization: "Bearer {value}" } },
 	slack: { upstream: "https://slack.com/api", secret: "IRIS-SLACK-BOT-TOKEN", headers: { Authorization: "Bearer {value}" } },
