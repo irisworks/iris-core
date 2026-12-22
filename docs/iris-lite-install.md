@@ -83,3 +83,8 @@ page calls `POST /telegram/claim` for you and shows the `t.me` link as text you 
 click or copy (there is no QR code on this page). Open the link in Telegram and send
 `/start`; the page then says the bot is claimed. If you prefer, call
 `POST /telegram/claim` yourself with `curl` (see [Telegram](iris-lite-telegram)).
+The page is served with a strict Content-Security-Policy (inline code only with a
+per-response nonce, no other origins), `X-Frame-Options: DENY` so no other site can
+embed it, `nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
+It shows everything the Worker returns as plain text, and links only to `t.me` or
+`telegram.me` (any other claim link shows "Unexpected claim link").
