@@ -4,6 +4,14 @@
 
 ### Fixed
 
+- The broker's `github` gateway service now sends a default `User-Agent`
+  (`Iris (+https://github.com/irisworks/iris-core)`), the same way every
+  other injected header overrides a caller-supplied one. GitHub's API
+  refuses any request with no `User-Agent` (`403 Forbidden ...  Please make
+  sure your request has a User-Agent header`), so the first `/proxy/github/...`
+  call always failed until the caller added one itself. Iris Lite's own
+  `service_fetch`/`github` tool (`iris-lite/src/tools/service-fetch.ts`)
+  mirrors this same service map and gets the identical fix.
 - Iris Lite: denying a confirm-class command (replying `no` to a Telegram
   approval prompt) can no longer leave the conversation stuck forever with no
   reply at all - not even the usual empty-answer fallback. The model's own
