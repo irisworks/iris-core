@@ -39,7 +39,11 @@ reply in Telegram and run once the owner approves. Approval is available only in
 the owner's private Telegram chat; in any other conversation those commands are
 refused. That check is made fresh for every single command, in the policy's own
 request path and again as a backstop right before the command would run, so a
-confirm-class command can't slip through in a group or over the API.
+confirm-class command can't slip through in a group or over the API. Once the
+owner approves or denies, a short watchdog gives the model's own follow-up
+reply up to 90 seconds; if that reply never comes, the run is stopped and the
+owner gets the same clear notice an unanswered run gives elsewhere, instead of
+being left in silence.
 
 ## Turning it on
 
