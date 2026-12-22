@@ -62,4 +62,21 @@ describe("LineReader", () => {
 		reader.question("Account id: ");
 		expect(output.written).toEqual(["Account id: "]);
 	});
+
+	it("resolves a pending question with an empty string when stdin ends, so an unattended run does not hang", async () => {
+		const input = fakeInput();
+		const reader = new LineReader(input, fakeOutput());
+		const pending = reader.question("Q: ");
+		input.emit("end");
+		expect(await pending).toBe("");
+	});
+
+	it("answers a question asked after stdin already ended with an empty string, after any lines still buffered", async () => {
+		const input = fakeInput();
+		const reader = new LineReader(input, fakeOutput());
+		input.emit("data", "foo\n");
+		input.emit("end");
+		expect(await reader.question("Q1: ")).toBe("foo");
+		expect(await reader.question("Q2: ")).toBe("");
+	});
 });
