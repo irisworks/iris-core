@@ -47,7 +47,9 @@ async function putSecret(request: Request, env: Env, id: string, name: string): 
 		if (flag !== undefined && typeof flag !== "boolean") return errorResponse(400, "bad_request", "proxyOnly and agentReadable must be booleans", id);
 	}
 	const proxyOnly = body.proxyOnly === true;
-	// A proxyOnly value is never shown to the model, so it is never agentReadable either.
-	await workspace(env).setSecret(name, body.value, { proxyOnly, agentReadable: !proxyOnly && body.agentReadable !== false, source: "api" });
+	// A proxyOnly value is never shown to the model, so it is never agentReadable either. Hidden by
+	// default otherwise too: the owner's own GET returns a value only when agentReadable is set
+	// explicitly to true - a bare PUT with no flags is not an invitation to read the value back.
+	await workspace(env).setSecret(name, body.value, { proxyOnly, agentReadable: !proxyOnly && body.agentReadable === true, source: "api" });
 	return Response.json({ ok: true }, { status: 201 });
 }
