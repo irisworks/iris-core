@@ -13,7 +13,9 @@ again. Which exact steps depend on which route you installed with - see
   `package.json`, commit, and push - it redeploys automatically.
 - **Script**: re-run `node scripts/install.mjs` after bumping the dependency
   (it's safe to run again; existing secrets are never regenerated), or just
-  `npm install @irisworks/iris-lite@X.Y.Z && npx wrangler deploy` directly.
+  `npm install @irisworks/iris-lite@X.Y.Z && npx wrangler deploy` directly
+  (add `--name <worker>` if you gave the installer a Worker name other than
+  `iris-lite-dev`, or this deploys a different Worker).
 
 ```bash
 cd iris-lite   # your template repo's own iris-lite/ folder
