@@ -39,32 +39,38 @@ export function answerText(messages: readonly unknown[] | undefined): string {
 /** Sent when the model's final message has no text (a tool call it never followed up, or a cut-off reasoning turn), so the chat is never left silent. */
 export const EMPTY_ANSWER_REPLY = "I could not finish that. Please try again.";
 
-/**
- * What to send for an answer: its text, or the fallback notice when there is none. `emptyReason` is set whenever there
- * is no text, for the Worker log: each assistant message's stop reason, part types and error message, never the text.
- * An answer the owner stopped (`/stop`) sends nothing: that is not a failure to report.
- */
-export function replyFor(messages: readonly unknown[] | undefined): { text: string; emptyReason?: string } {
-	const text = answerText(messages);
-	if (text) return { text };
-	const assistant = (messages ?? []).filter((m: any) => m?.role === "assistant");
-	const emptyReason = assistant.length
-		? assistant
-				.map((m: any) => {
-					const parts = (Array.isArray(m.content) ? m.content : []).map((part: any) => String(part?.type)).join("+") || "none";
-					const error = typeof m.errorMessage === "string" ? ` error=${redactKnownSecrets(m.errorMessage).slice(0, 200)}` : "";
-					return `stopReason=${String(m.stopReason)} parts=${parts}${error}`;
-				})
-				.join("; ")
-		: "no assistant message";
-	const stopped = assistant.length > 0 && assistant.every((m: any) => m.stopReason === "aborted");
-	return { text: stopped ? "" : EMPTY_ANSWER_REPLY, emptyReason };
+/** Appended when the model's final message has real text but was cut off by its own output-token limit (IRIS-326), so the reader knows it's not the whole answer. */
+export const TRUNCATED_ANSWER_SUFFIX = "\n\n[cut short - reached the output limit]";
+
+function describeAssistant(m: any): string {
+	const parts = (Array.isArray(m.content) ? m.content : []).map((part: any) => String(part?.type)).join("+") || "none";
+	const error = typeof m.errorMessage === "string" ? ` error=${redactKnownSecrets(m.errorMessage).slice(0, 200)}` : "";
+	return `stopReason=${String(m.stopReason)} parts=${parts}${error}`;
 }
 
-/** The reply hook's whole job: log why an answer was empty, then send what `replyFor` chose. */
+/**
+ * What to send for an answer: its text (with a short notice appended if the model's own output limit cut it off
+ * mid-answer, IRIS-326), or the fallback notice when there is no text at all. `logReason` is set whenever either of
+ * those happens, for the Worker log: each assistant message's stop reason, part types and error message, never the
+ * text. An answer the owner stopped (`/stop`) sends nothing: that is not a failure to report.
+ */
+export function replyFor(messages: readonly unknown[] | undefined): { text: string; logReason?: string } {
+	const assistant = (messages ?? []).filter((m: any) => m?.role === "assistant") as any[];
+	const text = answerText(messages);
+	if (text) {
+		const last = assistant[assistant.length - 1];
+		if (last?.stopReason === "length") return { text: `${text}${TRUNCATED_ANSWER_SUFFIX}`, logReason: describeAssistant(last) };
+		return { text };
+	}
+	const logReason = assistant.length ? assistant.map(describeAssistant).join("; ") : "no assistant message";
+	const stopped = assistant.length > 0 && assistant.every((m: any) => m.stopReason === "aborted");
+	return { text: stopped ? "" : EMPTY_ANSWER_REPLY, logReason };
+}
+
+/** The reply hook's whole job: log why an answer was empty or cut short, then send what `replyFor` chose. */
 export async function deliverAnswer(replies: TelegramReplies | undefined, entryId: number, messages: readonly unknown[], warn: (line: string) => void): Promise<void> {
-	const { text, emptyReason } = replyFor(messages);
-	if (emptyReason) warn(`telegram answer ${entryId} had no text (${emptyReason})`);
+	const { text, logReason } = replyFor(messages);
+	if (logReason) warn(`telegram answer ${entryId} had no text or was cut short (${logReason})`);
 	await replies?.deliver(entryId, text);
 }
 
