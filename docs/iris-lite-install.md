@@ -49,11 +49,10 @@ Cloudflare account to a claimed Telegram bot.
   Worker can take to go live, then waits until it is claimed. If a claim
   step fails (for example with a network error), the message names the step,
   says the Worker is already deployed at its URL but not claimed yet, and
-  tells you to re-run the installer. The script also shortens Node's
-  per-address connection attempt timeout to 2 seconds, which avoids
-  `fetch failed` timeouts to `workers.dev` on WSL2 with Node 22; if you still
-  see them, run it with
-  `NODE_OPTIONS=--network-family-autoselection-attempt-timeout=2000`.
+  tells you to claim it at `<url>/setup` with your saved `IRIS_API_TOKEN`
+  (a re-run skips the claim, because that token already exists). The script
+  also shortens Node's per-address connection attempt timeout to 2 seconds,
+  which avoids `fetch failed` timeouts to `workers.dev` on WSL2 with Node 22.
 - `--dry-run` reports what it would do, without doing any of it.
 - Safe to run again - that is also the upgrade path. See
   [Upgrading](iris-lite-upgrading).

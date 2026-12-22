@@ -24,8 +24,8 @@ export function afterDeploy(claim, url) {
 				try {
 					return await fn(...args);
 				} catch (error) {
-					const hint = error.message === "fetch failed" ? " On WSL2 with Node 22, try NODE_OPTIONS=--network-family-autoselection-attempt-timeout=2000." : "";
-					throw new Error(`${step} failed: ${error.message}. The Worker is already deployed at ${url} but is not claimed yet. Re-run the installer to finish.${hint}`, { cause: error });
+					// A re-run cannot claim (IRIS_API_TOKEN already exists, so the installer skips the claim), so point at the setup page.
+					throw new Error(`${step} failed: ${error.message}. The Worker is already deployed at ${url} but is not claimed yet. Open ${url}/setup and paste your IRIS_API_TOKEN to claim the bot.`, { cause: error });
 				}
 			},
 		]),
@@ -176,7 +176,7 @@ async function realPrompt(question) {
 
 async function main() {
 	// Node 22 on WSL2 times out fetching workers.dev while curl works; a shorter per-address attempt timeout fixes it.
-	setDefaultAutoSelectFamilyAttemptTimeout?.(2000);
+	setDefaultAutoSelectFamilyAttemptTimeout(2000);
 	const dryRun = process.argv.includes("--dry-run");
 	try {
 		await runInstall({

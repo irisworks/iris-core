@@ -84,7 +84,7 @@ describe("runInstall", () => {
 
 		const failure = runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler([]), claim, log: vi.fn() });
 
-		await expect(failure).rejects.toThrow(/getSetupStatus failed: fetch failed\. The Worker is already deployed at https:\/\/iris-lite-dev\.example\.workers\.dev.*Re-run the installer.*autoselection-attempt-timeout=2000/);
+		await expect(failure).rejects.toThrow(/getSetupStatus failed: fetch failed\. The Worker is already deployed at https:\/\/iris-lite-dev\.example\.workers\.dev but is not claimed yet\. Open .*\/setup and paste your IRIS_API_TOKEN/);
 	});
 
 	/**
