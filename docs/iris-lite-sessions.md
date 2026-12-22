@@ -37,7 +37,11 @@ look up and update them without reading each conversation's own object.
 - `GET /sessions/:id/stream` follows the conversation live, as server-sent
   events: `thinking`, `status`, `tool`, `final` and `file` kinds, with a
   `:ping` every 15 seconds so the connection stays open. There's no replay -
-  a reconnect sees only what happens from then on, not what it missed.
+  a reconnect sees only what happens from then on, not what it missed, the
+  same as `history`'s own reset boundary (a reconnect right after a reset
+  never sees an answer from before it). `final` fires only for an assistant
+  message that has actual text - a tool-call-only round in the middle of a
+  turn does not end it.
 - `GET /sessions/:id/history` reads the transcript since the newest reset.
   `POST /sessions/:id/stop` aborts whatever is running; `POST
   /sessions/:id/reset` starts a fresh context - older messages stay stored,

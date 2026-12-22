@@ -20,7 +20,9 @@ const FILE_TOOLS = new Set(["read", "write", "edit", "ls", "grep", "delete"]);
  *   a `failed` status carries `runFailure`'s own error text as `detail`, when it has one (IRIS-329).
  * - `thinking`: the in-flight answer's thinking content grows (`pi.live.generation.message`).
  * - `tool`/`file`: a tool call's slot changes (`pi.live.tools`) - a file tool (read/write/edit/ls/grep/delete) is `file`, anything else `tool`.
- * - `final`: a new assistant entry is appended to the transcript (the run answered).
+ * - `final`: a new assistant entry with real text is appended to the transcript (the run answered).
+ *   An intermediate entry with no text (a tool call the model hasn't followed up yet) is a real new
+ *   entry too, but not an answer, so it produces no `final` event.
  */
 export function diffView(previous: ConversationView | undefined, next: ConversationView): StreamEvent[] {
 	const events: StreamEvent[] = [];
@@ -59,7 +61,11 @@ export function diffView(previous: ConversationView | undefined, next: Conversat
 				.filter((c): c is { type: "text"; text: string } => c.type === "text")
 				.map((c) => c.text)
 				.join("");
-			events.push({ kind: "final", data: { text } });
+			// An intermediate round (a tool call the model hasn't followed up yet) is a real new
+			// entry but not an answer: only a non-empty text counts as "final", matching answerText()'s
+			// own convention elsewhere. A client that treats "final" as "the turn is over" would
+			// otherwise stop early on this entry instead of waiting for the real one (IRIS-322).
+			if (text) events.push({ kind: "final", data: { text } });
 		}
 	}
 

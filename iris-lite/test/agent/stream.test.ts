@@ -77,6 +77,36 @@ describe("diffView", () => {
 		} as unknown as EntryRecord;
 		expect(diffView(view({}), view({ entries: [userEntry] }))).toEqual([]);
 	});
+
+	// IRIS-322: a tool-call-only assistant entry (no text content yet) is a real new entry, but not
+	// an answer. A client that treats "final" as "the turn is over" would otherwise stop early.
+	it("does not emit a final event for a new assistant entry with no text (a tool-call-only round)", () => {
+		const toolCallEntry = {
+			id: 2,
+			conversationId: 1,
+			kind: "pi.assistant",
+			model: [{ role: "assistant" as const, content: [{ type: "tool_use" as const, id: "c1", name: "bash", input: {} }] }],
+		} as unknown as EntryRecord;
+		expect(diffView(view({}), view({ entries: [toolCallEntry] }))).toEqual([]);
+	});
+
+	// IRIS-322: priming the stream's diff baseline with the current view on connect (rather than
+	// undefined) means every entry already in next.entries at that point is treated as "already
+	// seen" - the same path diffView already takes for a reconnect that catches up. No separate
+	// reset-handling is needed here: a reset doesn't remove entries from the view (see
+	// resetConversation's doc comment), so entries from before a reset are "already seen" too.
+	it("emits nothing for entries already present when first primed - a first connect with existing history", () => {
+		const priorEntry = {
+			id: 2,
+			conversationId: 1,
+			kind: "pi.assistant",
+			model: [{ role: "assistant" as const, content: [{ type: "text" as const, text: "banana" }] }],
+		} as unknown as EntryRecord;
+		const existing = view({ entries: [priorEntry] });
+		// A connection primed with the current view as its baseline (what streamEvents now does)
+		// sees no events for what was already there.
+		expect(diffView(existing, existing)).toEqual([]);
+	});
 });
 
 describe("formatSse", () => {
