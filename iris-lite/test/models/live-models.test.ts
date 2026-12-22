@@ -60,6 +60,15 @@ describe("liveModels - provider/source selection", () => {
 		expect(selectedProvider).toBe("workers-ai");
 	});
 
+	// IRIS-326: the catalog default (as low as 8192, shared between hidden reasoning and visible
+	// text) cut long answers off after ~100-150 characters of real text. A generous explicit
+	// maxTokens, matching the direct lane's own, fixes that at the source.
+	it("requests a generous output-token limit, not the catalog default, so a long answer actually fits", () => {
+		const { model, models } = liveModels(env({ IRIS_MODEL_PROVIDER: "workers-ai" }));
+		const resolved = models.getModel(model.provider, model.id);
+		expect(resolved?.maxTokens).toBe(16_384);
+	});
+
 	it("selectedProvider reports which path was actually chosen, for the limited-model prompt note", () => {
 		expect(liveModels(env({ IRIS_MODEL_PROVIDER: "anthropic", IRIS_MODEL_API_KEY: "sk" })).selectedProvider).toBe("anthropic");
 		expect(liveModels(env()).selectedProvider).toBe("anthropic"); // the default, even though it ends up missing
