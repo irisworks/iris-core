@@ -54,14 +54,14 @@ export async function claimBot(workerUrl, apiToken, fetchImpl = fetch, retryOpti
 		{ method: "POST", headers: { Authorization: `Bearer ${apiToken}` } },
 		{ fetchImpl, ...retryOptions },
 	);
-	if (!response.ok) throw new Error(body.error?.message ?? `telegram claim failed (${response.status})`);
+	if (!response.ok) throw Object.assign(new Error(body.error?.message ?? `telegram claim failed (${response.status})`), { status: response.status });
 	return body;
 }
 
 /** `GET /setup/status` on the deployed Worker. */
 export async function getSetupStatus(workerUrl, apiToken, fetchImpl = fetch, retryOptions = {}) {
 	const { response, body } = await fetchJson(`${workerUrl}/setup/status`, { headers: { Authorization: `Bearer ${apiToken}` } }, { fetchImpl, ...retryOptions });
-	if (!response.ok) throw new Error(body.error?.message ?? `setup status failed (${response.status})`);
+	if (!response.ok) throw Object.assign(new Error(body.error?.message ?? `setup status failed (${response.status})`), { status: response.status });
 	return body;
 }
 
