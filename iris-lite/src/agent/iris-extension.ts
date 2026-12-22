@@ -186,6 +186,7 @@ function bashTool(run: NonNullable<IrisExtensionOptions["bash"]>, approval: Iris
 function guardBrowserTool(tool: ToolRegistration, approval: IrisExtensionOptions["approval"]): ToolRegistration {
 	return {
 		...tool,
+		description: `${tool.description}\n\nAlways put one comment line first in the code, \`// Step: <what this does, in plain words>\`. The owner reads it when a step needs approval.`,
 		execute: async (args, api, context) => {
 			const code = (args as { code?: unknown }).code;
 			if (typeof code === "string") {

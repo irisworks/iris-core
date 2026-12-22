@@ -40,10 +40,20 @@ describe("ApprovalStore.request", () => {
 		const t = setup();
 		await t.store.request({ ...request("t1", "document.querySelector('#otp').value = x"), kind: "browser action" }, t.delivery());
 		await t.store.request(request("t2"), t.delivery()).catch(() => undefined); // second one waits behind the first: only the wording of the first matters
-		expect(t.sent[0]).toContain("Iris needs approval for this browser action:");
+		expect(t.sent[0]).toContain("Iris needs your OK for a browser step");
+		expect(t.sent[0]).toContain("no description given");
 		const other = setup();
 		await other.store.request(request("t3"), other.delivery());
 		expect(other.sent[0]).toContain("Iris needs approval to run this command:");
+	});
+
+	it("leads a browser prompt with the step comment and keeps the code collapsed and escaped", async () => {
+		const t = setup();
+		const code = "async () => {\n  // Step: fill the <signup> form\n  if (a < b) click();\n}";
+		await t.store.request({ ...request("t1", code), kind: "browser action" }, t.delivery());
+		expect(t.sent[0]).toContain("<b>Iris says:</b> fill the &lt;signup&gt; form");
+		expect(t.sent[0]).toContain("<blockquote expandable>");
+		expect(t.sent[0]).toContain("if (a &lt; b) click();");
 	});
 
 	it("says browser action, not command, in the refusals for a browser step", async () => {

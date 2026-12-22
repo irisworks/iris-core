@@ -501,7 +501,7 @@ export class IrisChannel extends DurableObject<Env> {
 			chatId: ids.chatId,
 			ownerChatId: ids.ownerChatId,
 			redact: redactKnownSecrets,
-			send: (text) => replies.approval(text),
+			send: (text, html) => replies.approval(text, html),
 		});
 	}
 

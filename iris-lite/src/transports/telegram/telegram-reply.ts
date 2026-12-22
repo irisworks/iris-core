@@ -161,11 +161,11 @@ export class TelegramReplies {
 	}
 
 	/** Sends an approval prompt and returns its Telegram message id so only a direct reply can approve it. */
-	async approval(text: string): Promise<number> {
+	async approval(text: string, html = false): Promise<number> {
 		const response = await (this.api.fetch ?? fetch)(`https://api.telegram.org/bot${this.api.token}/sendMessage`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ ...this.#to(), text: redactKnownSecrets(text) }),
+			body: JSON.stringify({ ...this.#to(), text: redactKnownSecrets(text), ...(html ? { parse_mode: "HTML" } : {}) }),
 			signal: AbortSignal.timeout(10_000),
 		});
 		if (!response.ok) throw new Error("Telegram rejected the approval request.");
