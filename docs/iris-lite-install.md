@@ -46,14 +46,21 @@ Cloudflare account to a claimed Telegram bot.
   migrations.
 - Claims the Telegram bot and prints the `t.me` link as a scannable
   terminal QR code, retrying briefly past the short delay a brand-new
-  Worker can take to go live, then waits until it is claimed. If a claim
-  step fails (for example with a network error), the message names the step and the
-  network cause, says the Worker is already deployed at its URL but may not be
-  claimed yet, and
-  tells you to claim it at `<url>/setup` with your saved `IRIS_API_TOKEN`
-  (a re-run skips the claim, because that token already exists). The script
-  also shortens Node's per-address connection attempt timeout to 2 seconds
-  (unless you set one via `NODE_OPTIONS`), which avoids `fetch failed` timeouts to `workers.dev` on WSL2 with Node 22.
+  Worker can take to go live, then waits until it is claimed.
+  On a re-run `IRIS_API_TOKEN` already exists and cannot be read back, so the
+  script asks for it (optional, press Enter to skip) and, if given, checks the
+  claim status and claims the same way. If you skip, it prints the exact
+  `curl` commands for `POST /telegram/claim` and `GET /setup/status` to run
+  yourself with your saved token. The installer never logs the token, but what
+  you type is shown on screen like the other prompts. A pasted token the Worker
+  rejects also falls back to those commands.
+- If a claim step fails (for example with a network error), the message names
+  the step and the network cause, says the Worker is already deployed at its
+  URL but may not be claimed yet, and tells you to claim it at `<url>/setup`
+  with your saved `IRIS_API_TOKEN`, or to re-run and paste the token when asked.
+  The script also shortens Node's per-address connection attempt timeout to 2
+  seconds (unless you set one via `NODE_OPTIONS`), which avoids `fetch failed`
+  timeouts to `workers.dev` on WSL2 with Node 22.
 - `--dry-run` reports what it would do, without doing any of it.
 - Safe to run again - that is also the upgrade path. See
   [Upgrading](iris-lite-upgrading).
@@ -90,3 +97,8 @@ page calls `POST /telegram/claim` for you and shows the `t.me` link as text you 
 click or copy (there is no QR code on this page). Open the link in Telegram and send
 `/start`; the page then says the bot is claimed. If you prefer, call
 `POST /telegram/claim` yourself with `curl` (see [Telegram](iris-lite-telegram)).
+The page is served with a strict Content-Security-Policy (inline code only with a
+per-response nonce, no other origins), `X-Frame-Options: DENY` so no other site can
+embed it, `nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
+It shows everything the Worker returns as plain text, and links only to `t.me` or
+`telegram.me` (any other claim link shows "Unexpected claim link").

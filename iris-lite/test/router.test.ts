@@ -18,6 +18,27 @@ describe("iris-lite router", () => {
 		expect(await unconfigured.json()).toEqual({ ok: true, configured: false });
 	});
 
+	it("answers GET and HEAD on /health and /setup without a token, and 405 for any other method", async () => {
+		for (const path of ["/health", "/setup"]) {
+			for (const method of ["GET", "HEAD"]) {
+				const ok = await worker.fetch(new Request(`https://example.com${path}`, { method }), env);
+				expect(ok.status).toBe(200);
+			}
+			for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+				const response = await worker.fetch(new Request(`https://example.com${path}`, { method }), env);
+				expect(response.status).toBe(405);
+				expect((await response.json()) as { error: { code: string } }).toMatchObject({
+					error: { code: "method_not_allowed" },
+				});
+			}
+		}
+	});
+
+	it("still answers 401 for a protected route called with the wrong method and no token", async () => {
+		const response = await worker.fetch(new Request("https://example.com/sessions", { method: "DELETE" }), env);
+		expect(response.status).toBe(401);
+	});
+
 	it("answers an unknown path with the shared JSON 404 once authorized", async () => {
 		const request = new Request("https://example.com/no-such-route", {
 			headers: { Authorization: "Bearer s3cret" },

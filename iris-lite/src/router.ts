@@ -94,8 +94,10 @@ async function route(request: Request, env: Env, id: string): Promise<Response> 
 		case "/setup/status":
 			return setupStatus(request, env, id);
 		case "/setup":
+			if (request.method !== "GET" && request.method !== "HEAD") return errorResponse(405, "method_not_allowed", "use GET", id);
 			return setupPage();
 		case "/health":
+			if (request.method !== "GET" && request.method !== "HEAD") return errorResponse(405, "method_not_allowed", "use GET", id);
 			return Response.json({ ok: true, configured: Boolean(env.IRIS_API_TOKEN) });
 		default:
 			return errorResponse(404, "not_found", "not found", id);

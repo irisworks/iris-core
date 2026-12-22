@@ -113,27 +113,47 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	log(`deployed: ${url}`);
 	claim = afterDeploy(claim, url);
 
-	// Cloudflare secrets are write-only: if IRIS_API_TOKEN already existed, this script
-	// has no way to read its value back, so it cannot authenticate to call its own
-	// POST /telegram/claim or GET /setup/status. Only attempt the claim/status flow when
-	// a fresh token was just generated - the common case (a first run), and the only
-	// one where the token is actually known here.
+	// Cloudflare secrets are write-only: if IRIS_API_TOKEN already existed, this script cannot
+	// read it back, so on a re-run it asks for it (optional) to run the same claim/status flow.
+	// The installer never logs the token (the terminal still shows it while typed, like the other prompts); skipping prints the exact commands to run by hand instead.
 	let claimed = false;
-	if (newApiToken) {
-		const status = await claim.getSetupStatus(url, newApiToken);
-		if (status.telegram.owner === "claimed") {
-			log("the Telegram bot is already claimed");
-			claimed = true;
-		} else {
-			const { link } = await claim.claimBot(url, newApiToken);
-			log(`claim link: ${link}`);
-			await claim.printClaimQr(link, log);
-			await claim.pollUntilClaimed(url, newApiToken);
-			log("claimed - send a message to the bot on Telegram to try it");
-			claimed = true;
+	let claimToken = newApiToken;
+	if (!claimToken) {
+		log("IRIS_API_TOKEN already existed from a previous run - its value cannot be read back.");
+		claimToken = (await prompt("Existing IRIS_API_TOKEN (optional - press Enter to skip the claim step): ")).trim() || undefined;
+	}
+	const printManualCommands = () => {
+		log("To claim the bot, or check whether it is claimed, run these with your saved token:");
+		log(`  curl -X POST ${url}/telegram/claim -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
+		log(`  curl ${url}/setup/status -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
+	};
+	if (claimToken) {
+		try {
+			const status = await claim.getSetupStatus(url, claimToken);
+			if (status.telegram.owner === "claimed") {
+				log("the Telegram bot is already claimed");
+				claimed = true;
+			} else {
+				const { link } = await claim.claimBot(url, claimToken);
+				log(`claim link: ${link}`);
+				await claim.printClaimQr(link, log);
+				await claim.pollUntilClaimed(url, claimToken);
+				log("claimed - send a message to the bot on Telegram to try it");
+				claimed = true;
+			}
+		} catch (error) {
+			// A pasted token can be stale or mistyped, and the deploy has already succeeded: don't fail the whole run over it.
+			if (newApiToken) throw error;
+			log(
+				error.status === 401 || error.status === 403
+					? `the pasted IRIS_API_TOKEN was not accepted (${error.message}) - claim step skipped.`
+					: `could not check or claim the bot with the pasted IRIS_API_TOKEN (${error.message}) - claim step skipped.`,
+			);
+			printManualCommands();
 		}
 	} else {
-		log("IRIS_API_TOKEN already existed from a previous run - cannot read its value back to check claim status. If the bot isn't answering, check GET /setup/status yourself with your saved token.");
+		log("claim step skipped.");
+		printManualCommands();
 	}
 
 	return { gateway, created, secretsSet: Object.keys(secretsToSet), apiToken: newApiToken, encryptionKey: newEncryptionKey, url, claimed };
@@ -160,7 +180,14 @@ export class LineReader {
 			this.#buffer += chunk;
 			this.#drain();
 		});
+		// At EOF nothing more will arrive: answer whatever is still waiting with "" so an unattended re-run does not hang.
+		input.on("end", () => {
+			this.#ended = true;
+			this.#drain();
+			for (const resolve of this.#resolvers.splice(0)) resolve("");
+		});
 	}
+	#ended = false;
 	#drain() {
 		let newline;
 		while ((newline = this.#buffer.indexOf("\n")) !== -1 && this.#resolvers.length) {
@@ -172,6 +199,7 @@ export class LineReader {
 	question(prompt) {
 		this.output.write(prompt);
 		return new Promise((resolve) => {
+			if (this.#ended && !this.#buffer.includes("\n")) return resolve("");
 			this.#resolvers.push(resolve);
 			this.#drain();
 		});

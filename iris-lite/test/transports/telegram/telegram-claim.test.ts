@@ -11,12 +11,16 @@ afterEach(() => vi.unstubAllGlobals());
 function setup(env: Partial<Env> = {}, options: { undecryptable?: number } = {}) {
 	const settings = new Map<string, unknown>();
 	const secrets = new Map<string, string>();
+	const secretOptions = new Map<string, Record<string, unknown>>();
 	const claim = new TelegramClaim({ get: (k) => settings.get(k), set: (k, v) => void settings.set(k, structuredClone(v)), delete: (k) => void settings.delete(k) });
 	const workspace = {
 		getSetting: async (k: string) => settings.get(k),
 		setSetting: async (k: string, v: unknown) => void settings.set(k, v),
 		getSecret: async (k: string) => secrets.get(k),
-		setSecret: async (k: string, v: string) => void secrets.set(k, v),
+		setSecret: async (k: string, v: string, options?: Record<string, unknown>) => {
+			secrets.set(k, v);
+			if (options) secretOptions.set(k, options);
+		},
 		hasSecret: async (k: string) => secrets.has(k),
 		listSecrets: async () => [{ name: "a", decryptable: true }, ...Array.from({ length: options.undecryptable ?? 0 }, () => ({ name: "b", decryptable: false }))],
 		beginTelegramClaim: async () => claim.begin(),
@@ -40,7 +44,7 @@ function setup(env: Partial<Env> = {}, options: { undecryptable?: number } = {})
 			}),
 			full,
 		);
-	return { api, hook, settings, secrets, calls, env: full };
+	return { api, hook, settings, secrets, secretOptions, calls, env: full };
 }
 
 const tokenOf = async (response: Response) => new URL(((await response.json()) as { link: string }).link).searchParams.get("start")!;
@@ -55,6 +59,9 @@ describe("POST /telegram/claim", () => {
 		const secret = t.secrets.get(TELEGRAM_WEBHOOK_SECRET)!;
 		expect(secret).toMatch(/^[A-Za-z0-9_-]{1,256}$/);
 		expect(t.calls.find((c) => c.method === "setWebhook")?.body).toEqual({ url: "https://iris.example.com/telegram/webhook", secret_token: secret, allowed_updates: ["message"] });
+		// IRIS-328: stored proxyOnly - nothing outside the Worker's own webhook check ever needs
+		// to read it, so the owner's GET /secrets/:name must never return it either.
+		expect(t.secretOptions.get(TELEGRAM_WEBHOOK_SECRET)).toMatchObject({ proxyOnly: true });
 	});
 
 	it("is idempotent: asks getMe once, keeps the secret, issues a fresh token", async () => {

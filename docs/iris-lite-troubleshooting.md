@@ -42,10 +42,18 @@ Check `status.telegram` in order:
   is claimed, gets silence by design (the route still answers Telegram with
   200, so it doesn't retry forever).
 - The owner gets "I could not finish that. Please try again.": the model's final message had no
-  text. The Worker log has `telegram answer <n> had no text (stopReason=... parts=...)`; `length`
-  means the model hit its output limit, which is common on the Workers AI model.
-  `POST /sessions/:id/message` and a polled operation get the same fallback text for a `"done"`
-  operation with no text, instead of a bare empty string (IRIS-347).
+  text. The Worker log has `telegram answer <n> had no text or was cut short (stopReason=... parts=...)`;
+  `length` means the model hit its output limit before writing any visible text (all of it spent
+  on hidden reasoning). `POST /sessions/:id/message` and a polled operation get the same fallback
+  text for a `"done"` operation with no text, instead of a bare empty string (IRIS-347).
+- A reply ends with `[cut short - reached the output limit]`: the model wrote real text, but hit
+  its own output-token limit before finishing (IRIS-326) - the same `stopReason=length` as above,
+  just with some visible text already written. The Workers AI lane now asks for a generous limit
+  (16,384 tokens, matching the direct lane) specifically so this is rare; it can still happen on a
+  genuinely very long answer. The Worker log has the same `had no text or was cut short` line.
+  This notice is Telegram-only for now - the HTTP API surface (`POST /sessions/:id/message`, a
+  polled operation) does not yet carry the stop reason through to append it there, only the
+  empty-answer fallback above.
 - The owner gets nothing at all, and the log has no `had no text` line: the run failed outright
   (a `model_error` or unreachable model URL). The same message sent through
   `POST /sessions/:id/message` shows the reason.
