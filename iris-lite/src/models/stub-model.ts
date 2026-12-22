@@ -23,6 +23,14 @@ export function stubModels(): { models: MutableModels; model: PiModel } {
 		const last = context.messages.filter((m) => m.role === "user").at(-1)?.content;
 		const asked = typeof last === "string" ? last : last?.find((c) => c.type === "text")?.text;
 		if (asked === "empty-answer") return fauxAssistantMessage("");
+		// "describe-system" echoes the leading system message's "model" section (where the
+		// limited-model note lives, see iris-extension.ts), so a test can check whether a
+		// conversation's effective provider - not just liveModels(env)'s deploy-time snapshot -
+		// actually drove it, without a real model reading and deciding to mention it.
+		if (asked === "describe-system") {
+			const system = context.messages.find((m) => m.role === "system");
+			return fauxAssistantMessage(system && "sections" in system ? (system.sections?.model ?? "(no model section)") : "(no system message)");
+		}
 		return fauxAssistantMessage(asked?.startsWith("echo: ") ? asked.slice(6) : "Hello from the Iris Lite stub model.");
 	};
 	faux.setResponses([answer]);

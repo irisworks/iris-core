@@ -172,4 +172,27 @@ describe("messages, stream, history, stop, reset, inject-turn - real HTTP", () =
 		const firstTurn = await harness.sendMessage(freshId, "use the configured model immediately");
 		expect(firstTurn).toMatchObject({ status: "unanswered", reason: "model_error" });
 	});
+
+	// IRIS-334: the limited-model note followed liveModels(env)'s deploy-time snapshot, not the
+	// provider actually in use after a runtime override - a Worker deployed on workers-ai that was
+	// switched away kept telling every new conversation it was still on the limited model, and the
+	// reverse (deployed on a real provider, switched to workers-ai) never got the note either.
+	// "describe-system" (the stub model's own introspection hook, stub-model.ts) echoes the
+	// leading system message's "model" section back, so this is checked without a real model ever
+	// having to notice and mention the note on its own. "stub" is not one of PUT /config/model's
+	// REAL_PROVIDERS (it's a test-only escape hatch), so the override is written directly to the
+	// workspace's own setting via RPC, exactly what a real provider override does under the hood.
+	it("the limited-model note follows a runtime override, not the deploy-time provider", async () => {
+		harness = await createHarness({ bindings: { IRIS_MODEL_PROVIDER: "workers-ai" } });
+		const workspace = await harness.stub("IRIS_WORKSPACE", "workspace");
+		// Written before any turn ever runs, so every turn from here on (including a fresh
+		// conversation's very first) is answered by the safe faux provider, never a real Workers AI
+		// call - #refreshModel() applies a stored override before a turn starts.
+		await workspace.setSetting("model_provider", "stub");
+
+		const { id } = await harness.createSession();
+		const described = await harness.sendMessage(id, "describe-system");
+		expect(described.status).toBe("done");
+		expect(described.text).not.toMatch(/Workers AI/);
+	});
 });
