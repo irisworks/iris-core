@@ -375,14 +375,14 @@ describe("runInstall", () => {
 			expect(stop.asked[3]).toContain("already exists on this account");
 			expect(wrangler.bulkSecrets).not.toHaveBeenCalled();
 
-			const go = fakePrompt(["acct-1", "cf-tok-1", "", "y", "tg-tok-1", "workers-ai", ""]);
+			const go = fakePrompt(["acct-1", "cf-tok-1", "", "y", "tg-tok-1", "workers-ai", "", ""]) // last "": skip the existing-token prompt of a re-run;
 			const wrangler2 = fakeWrangler([]);
 			await runInstall({ prompt: go.prompt, cf: fakeCf({ id: "iris-lite" }, false, true), wrangler: wrangler2, claim: fakeClaim(), log: vi.fn() });
 			expect(wrangler2.deploy).toHaveBeenCalledTimes(1);
 		});
 
 		it("asks even on a re-run of a Worker it set up itself, since it cannot tell whose it is", async () => {
-			const { prompt, asked } = fakePrompt(["acct-1", "cf-tok-1", "", "y", "tg-tok-1", "workers-ai", ""]);
+			const { prompt, asked } = fakePrompt(["acct-1", "cf-tok-1", "", "y", "tg-tok-1", "workers-ai", "", ""]) // last "": skip the existing-token prompt of a re-run;
 			const wrangler = fakeWrangler(["IRIS_API_TOKEN", "IRIS_ENCRYPTION_KEY"]);
 			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false, true), wrangler, claim: fakeClaim(), log: vi.fn() });
 			expect(asked[3]).toContain("already exists on this account");
