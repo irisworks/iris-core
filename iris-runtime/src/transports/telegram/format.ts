@@ -157,6 +157,17 @@ export function toTelegramHtml(text: string): string {
 	text = text.replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
 	// Italic: _text_ (word boundaries to avoid matching underscores in identifiers)
 	text = text.replace(/(?<!\w)_([^_\n]+)_(?!\w)/g, "<i>$1</i>");
+	// A Markdown backslash escape (`\<`, `\*`, `\_`, `\&`, `` \` ``, `\\`) that survives this far
+	// means the plain character, not markup (CommonMark's backslash-escape rule) - a model
+	// sometimes writes `\<`/`\>` this way, and the user ends up seeing the backslash. Undoing it
+	// only now, after the emphasis/link passes above, means an escaped `\*\*not bold\*\*` can't
+	// be re-interpreted as real `<b>` (those passes already had their one chance to match
+	// literal, unescaped markup and missed it, same as real CommonMark). Deliberately scoped to
+	// the punctuation this formatter's own escaping/markup cares about, not CommonMark's full
+	// escapable set: brackets/parens are left alone so an escaped `\[text\]\(url\)` can't have
+	// its brackets reappear and then be misread as link syntax. Code spans are already parked
+	// above, so their own backslashes (e.g. literal `\n` or `\d` in an example) are untouched.
+	text = text.replace(/\\(&lt;|&gt;|&amp;|[*_`\\])/g, "$1");
 	return text.replace(CODE_RE, (_, i: string) => spans[Number(i)]);
 }
 
