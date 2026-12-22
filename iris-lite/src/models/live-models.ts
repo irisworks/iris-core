@@ -187,7 +187,10 @@ export function liveModels(
 
 	if (provider === "workers-ai") {
 		const ai = createAI({ binding: env.AI });
-		const cf = ai(modelId);
+		// Without this, a reasoning model's catalog default (as low as 8192, shared between hidden
+		// reasoning and visible text) runs out after ~100-150 characters of real answer (IRIS-326).
+		// Matches the direct lane's own maxTokens below.
+		const cf = ai(modelId, { maxTokens: 16_384 });
 		const models = createModels();
 		models.setProvider(ai.provider);
 		return { models, model: { provider: cf.provider, id: cf.id }, source: "env", selectedProvider: provider };
