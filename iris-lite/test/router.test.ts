@@ -24,7 +24,7 @@ describe("iris-lite router", () => {
 				const ok = await worker.fetch(new Request(`https://example.com${path}`, { method }), env);
 				expect(ok.status).toBe(200);
 			}
-			for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+			for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
 				const response = await worker.fetch(new Request(`https://example.com${path}`, { method }), env);
 				expect(response.status).toBe(405);
 				expect((await response.json()) as { error: { code: string } }).toMatchObject({
