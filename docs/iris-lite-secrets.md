@@ -24,8 +24,9 @@ A user secret (a GitHub token, an email key) is an encrypted row in
   - `PUT /secrets/:name` with `{ "value": "...", "proxyOnly": true, "agentReadable": false }`
     (the flags are optional; `proxyOnly` implies not `agentReadable`; a PUT replaces the whole row, flags included, so repeat them when rotating a value). `DELETE /secrets/:name` removes it.
   - `GET /secrets` lists names and flags; `GET /secrets/:name` returns the same plus `value`
-    only for a row that is `agentReadable` and not `proxyOnly`.
-- **The agent never sees a value.** Its `secrets` tool lists names and flags. Its `service_fetch`
+    only for a row that set `agentReadable: true` explicitly and is not `proxyOnly` - a bare
+    `PUT` with no flags at all hides the value from `GET` too, not just from the agent.
+- **The agent never sees a value, whatever the flags.** Its `secrets` tool lists names and flags. Its `service_fetch`
   tool calls a bundled service (`github`, `resend`, `anthropic`, `openai`, `slack`, `deepseek`,
   `mistral`, `perplexity`, with the same secret names as core, e.g. `GITHUB-TOKEN`) and adds the
   stored credential to the request itself. Only that service's own upstream is reachable, and
