@@ -1,7 +1,6 @@
-// Runs the shared control-plane contract (../../../contract/contract.mjs) against Lite's real Worker.
-// The same file runs against core in iris-runtime/test/contract.test.mjs.
+// Runs the control-plane contract (./shared-contract.mjs) against Lite's real Worker.
 import { afterEach, describe, expect, it } from "vitest";
-import { runContract } from "../../../contract/contract.mjs";
+import { runContract } from "./shared-contract.mjs";
 import { createHarness, type Harness } from "./harness";
 
 const TOKEN = "test-token"; // the harness's bearer token

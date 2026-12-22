@@ -1,6 +1,6 @@
 // The control-plane gateway's view of the sessions API, as data plus a small runner.
-// One file, run against core (iris-runtime/test/contract.test.mjs) and Lite
-// (iris-lite/test/workerd/shared-contract.test.ts). Core is the reference: the steps are what core answers today.
+// Run against core (iris-runtime/test/contract.test.mjs). Core is the reference: the steps are what core answers
+// today. Lite has its own copy (iris-lite/test/workerd/shared-contract.mjs): copy API changes there by hand.
 //
 // A step lists only the status and the response fields the gateway reads, not whole bodies.
 // `gaps` is the allow-list of differences that are known: `{ core?: gap, lite?: gap }`, a gap being
