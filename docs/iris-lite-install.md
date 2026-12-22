@@ -47,12 +47,13 @@ Cloudflare account to a claimed Telegram bot.
 - Claims the Telegram bot and prints the `t.me` link as a scannable
   terminal QR code, retrying briefly past the short delay a brand-new
   Worker can take to go live, then waits until it is claimed. If a claim
-  step fails (for example with a network error), the message names the step,
-  says the Worker is already deployed at its URL but not claimed yet, and
+  step fails (for example with a network error), the message names the step and the
+  network cause, says the Worker is already deployed at its URL but may not be
+  claimed yet, and
   tells you to claim it at `<url>/setup` with your saved `IRIS_API_TOKEN`
   (a re-run skips the claim, because that token already exists). The script
-  also shortens Node's per-address connection attempt timeout to 2 seconds,
-  which avoids `fetch failed` timeouts to `workers.dev` on WSL2 with Node 22.
+  also shortens Node's per-address connection attempt timeout to 2 seconds
+  (unless you set one via `NODE_OPTIONS`), which avoids `fetch failed` timeouts to `workers.dev` on WSL2 with Node 22.
 - `--dry-run` reports what it would do, without doing any of it.
 - Safe to run again - that is also the upgrade path. See
   [Upgrading](iris-lite-upgrading).

@@ -1,5 +1,8 @@
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { describe, expect, it, vi } from "vitest";
-import { runInstall } from "../../scripts/install.mjs";
+import { runInstall, setNetworkAttemptTimeout } from "../../scripts/install.mjs";
+
+vi.mock("node:net", () => ({ setDefaultAutoSelectFamilyAttemptTimeout: vi.fn() }));
 
 function fakePrompt(answers: string[]) {
 	const asked: string[] = [];
@@ -42,6 +45,18 @@ const STANDARD_ANSWERS = [
 	"", // model id (default)
 ];
 
+describe("setNetworkAttemptTimeout", () => {
+	it("leaves a timeout the user set via NODE_OPTIONS or a node flag alone, and sets 2000 ms otherwise", () => {
+		const flag = "--network-family-autoselection-attempt-timeout=500";
+		setNetworkAttemptTimeout({ NODE_OPTIONS: flag }, []);
+		setNetworkAttemptTimeout({}, [flag]);
+		expect(setDefaultAutoSelectFamilyAttemptTimeout).not.toHaveBeenCalled();
+
+		setNetworkAttemptTimeout({}, []);
+		expect(setDefaultAutoSelectFamilyAttemptTimeout).toHaveBeenCalledWith(2000);
+	});
+});
+
 describe("runInstall", () => {
 	it("a fresh run generates both keys, sets every secret, creates the gateway, deploys, and claims the bot", async () => {
 		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
@@ -80,11 +95,32 @@ describe("runInstall", () => {
 	it("names the failed step, the deployed url and the next action when a claim step fails after the deploy", async () => {
 		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
 		const claim = fakeClaim();
-		claim.getSetupStatus.mockRejectedValue(new TypeError("fetch failed"));
+		claim.getSetupStatus.mockRejectedValue(new TypeError("fetch failed", { cause: { code: "ETIMEDOUT" } }));
 
 		const failure = runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler([]), claim, log: vi.fn() });
 
-		await expect(failure).rejects.toThrow(/getSetupStatus failed: fetch failed\. The Worker is already deployed at https:\/\/iris-lite-dev\.example\.workers\.dev but is not claimed yet\. Open .*\/setup and paste your IRIS_API_TOKEN/);
+		await expect(failure).rejects.toThrow(/getSetupStatus failed: fetch failed \(ETIMEDOUT\)\. The Worker is already deployed at https:\/\/iris-lite-dev\.example\.workers\.dev but may not be claimed yet\. Open .*\/setup and paste your IRIS_API_TOKEN/);
+	});
+
+	it.each(["claimBot", "pollUntilClaimed"] as const)("wraps a %s failure and does not double the trailing period", async (step) => {
+		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
+		const claim = fakeClaim();
+		claim[step].mockRejectedValue(new Error("boom."));
+
+		const failure = runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler([]), claim, log: vi.fn() });
+
+		await expect(failure).rejects.toThrow(new RegExp(`^${step} failed: boom\\. The Worker is already deployed at`));
+	});
+
+	it("does not wrap a bot token check failure, which happens before anything is deployed", async () => {
+		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
+		const claim = fakeClaim();
+		claim.checkBotToken.mockRejectedValue(new Error("Telegram rejected the bot token"));
+
+		const failure = runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler([]), claim, log: vi.fn() });
+
+		await expect(failure).rejects.toThrow("Telegram rejected the bot token");
+		await expect(failure).rejects.not.toThrow(/already deployed/);
 	});
 
 	/**

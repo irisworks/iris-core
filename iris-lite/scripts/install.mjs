@@ -25,11 +25,21 @@ export function afterDeploy(claim, url) {
 					return await fn(...args);
 				} catch (error) {
 					// A re-run cannot claim (IRIS_API_TOKEN already exists, so the installer skips the claim), so point at the setup page.
-					throw new Error(`${step} failed: ${error.message}. The Worker is already deployed at ${url} but is not claimed yet. Open ${url}/setup and paste your IRIS_API_TOKEN to claim the bot.`, { cause: error });
+					// Node's fetch failure is just "fetch failed"; the reason (ETIMEDOUT, ECONNREFUSED...) is in error.cause.
+					const reason = error.cause?.code ?? error.cause?.message;
+					const detail = (reason ? `${error.message} (${reason})` : error.message).replace(/\.$/, "");
+					throw new Error(`${step} failed: ${detail}. The Worker is already deployed at ${url} but may not be claimed yet. Open ${url}/setup and paste your IRIS_API_TOKEN to claim the bot.`, { cause: error });
 				}
 			},
 		]),
 	);
+}
+
+/** Sets the shorter per-address attempt timeout unless the user already configured one via NODE_OPTIONS or a node flag. */
+export function setNetworkAttemptTimeout(env = process.env, execArgv = process.execArgv) {
+	const flag = "network-family-autoselection-attempt-timeout";
+	if (`${env.NODE_OPTIONS ?? ""} ${execArgv.join(" ")}`.includes(flag)) return;
+	setDefaultAutoSelectFamilyAttemptTimeout(2000);
 }
 
 /**
@@ -176,7 +186,7 @@ async function realPrompt(question) {
 
 async function main() {
 	// Node 22 on WSL2 times out fetching workers.dev while curl works; a shorter per-address attempt timeout fixes it.
-	setDefaultAutoSelectFamilyAttemptTimeout(2000);
+	setNetworkAttemptTimeout();
 	const dryRun = process.argv.includes("--dry-run");
 	try {
 		await runInstall({
