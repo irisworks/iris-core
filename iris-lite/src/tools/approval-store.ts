@@ -67,7 +67,7 @@ export class ApprovalStore {
 
 		try {
 			const messageId = await delivery.send(
-				`Iris needs approval to run this command:\n${command}${redactionNote}\nReason: ${request.reason}\nReply yes to approve or no to deny. This request expires in 24 hours.`,
+				`Iris needs approval ${request.kind === "browser action" ? "for this browser action" : "to run this command"}:\n${command}${redactionNote}\nReason: ${request.reason}\nReply yes to approve or no to deny. This request expires in 24 hours.`,
 			);
 			this.sql.exec("UPDATE iris_command_approvals SET notified = 1, approval_message_id = ? WHERE task_id = ?", messageId, taskId);
 		} catch {

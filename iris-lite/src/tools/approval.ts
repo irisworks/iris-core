@@ -1,6 +1,7 @@
 import { defineSignal, hook, ToolTask, type TaskId } from "@earendil-works/pi-durable";
 import { bool, obj } from "@earendil-works/pi-schema";
 import { classifyCommand } from "@irisworks/iris-runtime/bash-classify";
+import { classifyBrowserCode } from "./browser-classify";
 
 export const APPROVAL_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
@@ -13,9 +14,12 @@ export const CommandApproval = defineSignal({
 export interface ApprovalRequest {
 	taskId: TaskId;
 	key: string;
+	/** What is being approved: a shell command, or (clipped) the code a browser step is about to run. */
 	command: string;
 	reason: string;
 	expiresAt: number;
+	/** Wording of the prompt; a shell command when left out. */
+	kind?: "command" | "browser action";
 }
 
 export interface ApprovalBackend {
@@ -41,12 +45,32 @@ export function approvalDecision(text: string): boolean | undefined {
 	return undefined;
 }
 
+/** The most of a browser step's code shown in the approval prompt: enough to judge it, well under the store's cap. */
+const MAX_BROWSER_PREVIEW_CHARS = 1500;
+
+function previewCode(code: string): string {
+	return code.length > MAX_BROWSER_PREVIEW_CHARS ? `${code.slice(0, MAX_BROWSER_PREVIEW_CHARS)}\n... (${code.length - MAX_BROWSER_PREVIEW_CHARS} more characters)` : code;
+}
+
+/** What a tool call is, for the approval flow: the text to show, the policy's verdict, and how to word it. Undefined for any other tool. */
+function approvable(call: { name: string; arguments: Record<string, unknown> }) {
+	if (call.name === "bash" && typeof call.arguments.command === "string") {
+		const command = call.arguments.command;
+		return { shown: command, decision: classifyCommand(command), kind: "command" as const, noun: "Command" };
+	}
+	if (call.name === "browser" && typeof call.arguments.code === "string") {
+		const code = call.arguments.code;
+		return { shown: previewCode(code), decision: classifyBrowserCode(code), kind: "browser action" as const, noun: "Browser action" };
+	}
+	return undefined;
+}
+
 export function commandApprovalHook(backend: ApprovalBackend) {
 	return hook(ToolTask, {
 		beforeTool: async (call, api, context) => {
-			if (call.name !== "bash" || typeof call.arguments.command !== "string") return undefined;
-			const command = call.arguments.command;
-			const decision = classifyCommand(command);
+			const subject = approvable(call);
+			if (!subject) return undefined;
+			const { decision, noun } = subject;
 			if (decision.action === "allow") return undefined;
 			if (decision.action === "deny") return { block: `Command denied by policy: ${decision.reason}` };
 
@@ -62,18 +86,25 @@ export function commandApprovalHook(backend: ApprovalBackend) {
 			const state = await api.readSignal(CommandApproval, key, context);
 			if (state?.kind === "expired") {
 				await backend.close(api.taskId);
-				return { block: "Command approval expired; ask the user before trying again." };
+				return { block: `${noun} approval expired; ask the user before trying again.` };
 			}
 			if (state?.kind === "value") {
 				await backend.close(api.taskId);
-				return state.value.approved ? undefined : { block: "The user did not approve this command." };
+				return state.value.approved ? undefined : { block: `The user did not approve this ${subject.kind}.` };
 			}
 
 			const until = await api.memo("iris.command-approval.until", api.now() + APPROVAL_TIMEOUT_MS, context);
 			const requested = await api.memo<boolean>("iris.command-approval.requested", context);
 			if (requested === undefined) {
 				try {
-					await backend.request({ taskId: api.taskId, key, command, reason: decision.reason ?? "confirmation required", expiresAt: until });
+					await backend.request({
+						taskId: api.taskId,
+						key,
+						command: subject.shown,
+						reason: decision.reason ?? "confirmation required",
+						expiresAt: until,
+						kind: subject.kind,
+					});
 				} catch (error) {
 					// Block with the reason so the agent can tell the user, instead of a throw it may retry.
 					return { block: `Could not ask for approval: ${error instanceof Error ? error.message : "unknown error"}` };
@@ -83,7 +114,7 @@ export function commandApprovalHook(backend: ApprovalBackend) {
 			return { sleep: { signals: [CommandApproval.key(key)], until } };
 		},
 		afterTool: async (call, _result, api) => {
-			if (call.name === "bash") await backend.close(api.taskId);
+			if (call.name === "bash" || call.name === "browser") await backend.close(api.taskId);
 			return undefined;
 		},
 	});

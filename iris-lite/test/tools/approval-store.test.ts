@@ -36,6 +36,16 @@ describe("ApprovalStore.request", () => {
 		expect(t.sent[0]).toContain("[Stored secret values are redacted.]");
 	});
 
+	it("words the prompt for a browser action differently from a shell command", async () => {
+		const t = setup();
+		await t.store.request({ ...request("t1", "document.querySelector('#otp').value = x"), kind: "browser action" }, t.delivery());
+		await t.store.request(request("t2"), t.delivery()).catch(() => undefined); // second one waits behind the first: only the wording of the first matters
+		expect(t.sent[0]).toContain("Iris needs approval for this browser action:");
+		const other = setup();
+		await other.store.request(request("t3"), other.delivery());
+		expect(other.sent[0]).toContain("Iris needs approval to run this command:");
+	});
+
 	it("allows only one pending request, until it is closed", async () => {
 		const t = setup();
 		await t.store.request(request("t1"), t.delivery());
