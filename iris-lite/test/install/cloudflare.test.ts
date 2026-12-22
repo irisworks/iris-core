@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createGateway, ensureGateway, listGateways } from "../../scripts/install/cloudflare.mjs";
+import { createGateway, ensureGateway, listGateways, workerExists } from "../../scripts/install/cloudflare.mjs";
 
 function fakeFetch(responses: { status?: number; body: unknown }[]) {
 	const calls: { url: string; method: string; body?: BodyInit; headers?: Record<string, string> }[] = [];
@@ -59,5 +59,15 @@ describe("ensureGateway", () => {
 		expect(result).toEqual({ gateway: { id: "iris-lite" }, created: true });
 		expect(calls).toHaveLength(2);
 		expect(calls[1].method).toBe("POST");
+	});
+});
+
+describe("workerExists", () => {
+	it("is true only when a script by exactly this name is on the account", async () => {
+		const result = { success: true, result: [{ id: "iris-lite-ann-test" }, { id: "other" }] };
+		const { fetchImpl, calls } = fakeFetch([{ body: result }, { body: result }]);
+		await expect(workerExists("acct-1", "tok-1", "iris-lite-ann-test", fetchImpl)).resolves.toBe(true);
+		await expect(workerExists("acct-1", "tok-1", "iris-lite-ann", fetchImpl)).resolves.toBe(false);
+		expect(calls[0].url).toBe("https://api.cloudflare.com/client/v4/accounts/acct-1/workers/scripts");
 	});
 });

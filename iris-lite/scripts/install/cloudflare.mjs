@@ -20,6 +20,12 @@ export async function listGateways(accountId, apiToken, fetchImpl = fetch) {
 	return cloudflareFetch(`/accounts/${accountId}/ai-gateway/gateways`, apiToken, {}, fetchImpl);
 }
 
+/** Whether a Worker script by this name is already deployed on the account. */
+export async function workerExists(accountId, apiToken, workerName, fetchImpl = fetch) {
+	const scripts = await cloudflareFetch(`/accounts/${accountId}/workers/scripts`, apiToken, {}, fetchImpl);
+	return scripts.some((script) => script.id === workerName);
+}
+
 /**
  * Six fields the API actually requires on create (confirmed against Cloudflare's own
  * API reference, not the ticket's "all five fields" - see the plan doc). Values picked

@@ -1,6 +1,6 @@
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { describe, expect, it, vi } from "vitest";
-import { runInstall, setNetworkAttemptTimeout } from "../../scripts/install.mjs";
+import { runInstall, setNetworkAttemptTimeout, workerNameFlag } from "../../scripts/install.mjs";
 
 vi.mock("node:net", () => ({ setDefaultAutoSelectFamilyAttemptTimeout: vi.fn() }));
 
@@ -15,9 +15,10 @@ function fakePrompt(answers: string[]) {
 	return { prompt, asked };
 }
 
-function fakeCf(gateway: { id: string }, created = false) {
+function fakeCf(gateway: { id: string }, created = false, workerExists = false) {
 	const ensureGateway = vi.fn().mockResolvedValue({ gateway, created });
-	return { ensureGateway };
+	const workerExistsFn = vi.fn().mockResolvedValue(workerExists);
+	return { ensureGateway, workerExists: workerExistsFn };
 }
 
 function fakeWrangler(existingSecrets: string[] = []) {
@@ -39,6 +40,7 @@ function fakeClaim({ alreadyClaimed = false, link = "https://t.me/my_bot?start=a
 const STANDARD_ANSWERS = [
 	"acct-1", // account id
 	"cf-tok-1", // Cloudflare API token
+	"", // Worker name (default)
 	"tg-tok-1", // Telegram bot token
 	"anthropic", // model provider
 	"anthropic-key-1", // model API key
@@ -133,7 +135,7 @@ describe("runInstall", () => {
 	 */
 	it("prints a freshly generated key immediately, before any step that could still fail and strand it", async () => {
 		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
-		const cf = { ensureGateway: vi.fn().mockRejectedValue(new Error("simulated failure right after key generation")) };
+		const cf = { ...fakeCf({ id: "iris-lite" }), ensureGateway: vi.fn().mockRejectedValue(new Error("simulated failure right after key generation")) };
 		const wrangler = fakeWrangler([]);
 		const claim = fakeClaim();
 		const log = vi.fn();
@@ -266,14 +268,14 @@ describe("runInstall", () => {
 	});
 
 	it("workers-ai needs no model API key, and does not prompt for one", async () => {
-		const { prompt, asked } = fakePrompt(["acct-1", "cf-tok-1", "tg-tok-1", "workers-ai", ""]);
+		const { prompt, asked } = fakePrompt(["acct-1", "cf-tok-1", "", "tg-tok-1", "workers-ai", ""]);
 		const cf = fakeCf({ id: "iris-lite" }, true);
 		const wrangler = fakeWrangler([]);
 		const claim = fakeClaim();
 
 		const result = await runInstall({ prompt, cf, wrangler, claim, log: vi.fn() });
 
-		expect(asked).toHaveLength(5); // no "API key" prompt for workers-ai
+		expect(asked).toHaveLength(6); // no "API key" prompt for workers-ai
 		const secrets = wrangler.bulkSecrets.mock.calls[0][0];
 		expect(secrets).not.toHaveProperty("IRIS_MODEL_API_KEY");
 		expect(secrets.IRIS_MODEL_PROVIDER).toBe("workers-ai");
@@ -281,7 +283,7 @@ describe("runInstall", () => {
 	});
 
 	it("rejects an unrecognized model provider before touching Cloudflare or wrangler at all", async () => {
-		const { prompt } = fakePrompt(["acct-1", "cf-tok-1", "tg-tok-1", "made-up-provider"]);
+		const { prompt } = fakePrompt(["acct-1", "cf-tok-1", "", "tg-tok-1", "made-up-provider"]);
 		const cf = fakeCf({ id: "iris-lite" });
 		const wrangler = fakeWrangler([]);
 		const claim = fakeClaim();
@@ -312,7 +314,7 @@ describe("runInstall", () => {
 		});
 
 		it("trims a pasted token before checking and storing it", async () => {
-			const { prompt } = fakePrompt(["acct-1", "cf-tok-1", "  tg-tok-1 \n", "workers-ai", ""]);
+			const { prompt } = fakePrompt(["acct-1", "cf-tok-1", "", "  tg-tok-1 \n", "workers-ai", ""]);
 			const wrangler = fakeWrangler([]);
 			const claim = fakeClaim();
 			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim, log: vi.fn() });
@@ -325,6 +327,84 @@ describe("runInstall", () => {
 			const claim = fakeClaim();
 			claim.checkBotToken.mockRejectedValue(new Error("Telegram rejected this bot token (Unauthorized)."));
 			await expect(runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler([]), claim, log: vi.fn(), dryRun: true })).rejects.toThrow("rejected");
+		});
+	});
+
+	describe("Worker name", () => {
+		const answers = (name: string, ...rest: string[]) => ["acct-1", "cf-tok-1", name, "tg-tok-1", "workers-ai", "", ...rest];
+
+		it("defaults to iris-lite-dev, and names the team rule in the prompt", async () => {
+			const { prompt, asked } = fakePrompt(answers(""));
+			const wrangler = fakeWrangler([]);
+			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim: fakeClaim(), log: vi.fn() });
+			expect(asked[2]).toContain("iris-lite-<person>-<thing>");
+			expect(wrangler.listSecrets).toHaveBeenCalledWith("acct-1", "cf-tok-1", "iris-lite-dev");
+			expect(wrangler.deploy).toHaveBeenCalledWith("acct-1", "cf-tok-1", "iris-lite-dev");
+		});
+
+		it("uses a typed name for the secrets and the deploy", async () => {
+			const { prompt } = fakePrompt(answers("iris-lite-ann-test"));
+			const wrangler = fakeWrangler([]);
+			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim: fakeClaim(), log: vi.fn() });
+			expect(wrangler.bulkSecrets.mock.calls[0][3]).toBe("iris-lite-ann-test");
+			expect(wrangler.deploy).toHaveBeenCalledWith("acct-1", "cf-tok-1", "iris-lite-ann-test");
+		});
+
+		it("takes the --name flag without asking", async () => {
+			const { prompt, asked } = fakePrompt(["acct-1", "cf-tok-1", "tg-tok-1", "workers-ai", ""]);
+			const wrangler = fakeWrangler([]);
+			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler, claim: fakeClaim(), log: vi.fn(), workerName: "iris-lite-bob-x" });
+			expect(asked).toHaveLength(5);
+			expect(wrangler.deploy).toHaveBeenCalledWith("acct-1", "cf-tok-1", "iris-lite-bob-x");
+		});
+
+		it.each(["Iris_Lite", "has space", "a".repeat(64), "-lead", "trail-"])("rejects %j before touching anything", async (name) => {
+			const { prompt } = fakePrompt(answers(name));
+			const cf = fakeCf({ id: "iris-lite" });
+			const wrangler = fakeWrangler([]);
+			await expect(runInstall({ prompt, cf, wrangler, claim: fakeClaim(), log: vi.fn() })).rejects.toThrow(/invalid Worker name/);
+			expect(cf.workerExists).not.toHaveBeenCalled();
+			expect(wrangler.listSecrets).not.toHaveBeenCalled();
+		});
+
+		it("asks before replacing an existing Worker, straight after the name and before the other questions", async () => {
+			const stop = fakePrompt(answers("", "n"));
+			const wrangler = fakeWrangler([]);
+			await expect(runInstall({ prompt: stop.prompt, cf: fakeCf({ id: "iris-lite" }, false, true), wrangler, claim: fakeClaim(), log: vi.fn() })).rejects.toThrow(/already exists/);
+			expect(stop.asked).toHaveLength(4); // account id, token, name, confirmation
+			expect(stop.asked[3]).toContain("already exists on this account");
+			expect(wrangler.bulkSecrets).not.toHaveBeenCalled();
+
+			const go = fakePrompt(["acct-1", "cf-tok-1", "", "y", "tg-tok-1", "workers-ai", "", ""]) // last "": skip the existing-token prompt of a re-run;
+			const wrangler2 = fakeWrangler([]);
+			await runInstall({ prompt: go.prompt, cf: fakeCf({ id: "iris-lite" }, false, true), wrangler: wrangler2, claim: fakeClaim(), log: vi.fn() });
+			expect(wrangler2.deploy).toHaveBeenCalledTimes(1);
+		});
+
+		it("asks even on a re-run of a Worker it set up itself, since it cannot tell whose it is", async () => {
+			const { prompt, asked } = fakePrompt(["acct-1", "cf-tok-1", "", "y", "tg-tok-1", "workers-ai", "", ""]) // last "": skip the existing-token prompt of a re-run;
+			const wrangler = fakeWrangler(["IRIS_API_TOKEN", "IRIS_ENCRYPTION_KEY"]);
+			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false, true), wrangler, claim: fakeClaim(), log: vi.fn() });
+			expect(asked[3]).toContain("already exists on this account");
+			expect(wrangler.deploy).toHaveBeenCalledTimes(1);
+		});
+
+		it("asks nothing extra when no Worker has that name", async () => {
+			const { prompt, asked } = fakePrompt(answers(""));
+			await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler([]), claim: fakeClaim(), log: vi.fn() });
+			expect(asked).toHaveLength(6);
+		});
+	});
+
+	describe("workerNameFlag", () => {
+		it("reads --name <worker> and --name=<worker>", () => {
+			expect(workerNameFlag(["--name", "a-b"])).toBe("a-b");
+			expect(workerNameFlag(["--name=a-b"])).toBe("a-b");
+			expect(workerNameFlag(["--dry-run"])).toBeUndefined();
+		});
+
+		it.each([["--name"], ["--name", "--dry-run"], ["--name="]])("throws when the value is missing: %j", (...argv) => {
+			expect(() => workerNameFlag(argv)).toThrow("missing value for --name");
 		});
 	});
 
