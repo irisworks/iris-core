@@ -156,7 +156,7 @@ describe("runInstall", () => {
 		it("prints the manual commands instead of failing the run when the pasted token is rejected", async () => {
 			const { prompt } = fakePrompt([...STANDARD_ANSWERS, "stale-token"]);
 			const claim = fakeClaim();
-			claim.getSetupStatus.mockRejectedValue(new Error("unauthorized"));
+			claim.getSetupStatus.mockRejectedValue(Object.assign(new Error("unauthorized"), { status: 401 }));
 			const log = vi.fn();
 
 			const result = await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false), wrangler: fakeWrangler(EXISTING), claim, log });
@@ -167,6 +167,45 @@ describe("runInstall", () => {
 			expect(lines.some((line) => line.includes("was not accepted (unauthorized)"))).toBe(true);
 			expect(lines).toContain(`  curl ${URL}/setup/status -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
 			expect(JSON.stringify(lines)).not.toContain("stale-token");
+		});
+
+		it("says the check could not be made (not 'not accepted') on a non-auth failure, and still prints the commands", async () => {
+			const { prompt } = fakePrompt([...STANDARD_ANSWERS, "old-api-token"]);
+			const claim = fakeClaim();
+			claim.getSetupStatus.mockRejectedValue(new Error("non-JSON response after 5 attempt(s)"));
+			const log = vi.fn();
+
+			const result = await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false), wrangler: fakeWrangler(EXISTING), claim, log });
+
+			expect(result.claimed).toBe(false);
+			const lines = log.mock.calls.map((call) => String(call[0]));
+			expect(lines.some((line) => line.includes("was not accepted"))).toBe(false);
+			expect(lines.some((line) => line.includes("could not check or claim the bot") && line.includes("non-JSON response"))).toBe(true);
+			expect(lines).toContain(`  curl ${URL}/setup/status -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
+		});
+
+		it.each([
+			["claimBot", (claim: ReturnType<typeof fakeClaim>) => claim.claimBot.mockRejectedValue(new Error("network down"))],
+			["pollUntilClaimed", (claim: ReturnType<typeof fakeClaim>) => claim.pollUntilClaimed.mockRejectedValue(new Error("timed out waiting for the bot to be claimed"))],
+		])("prints the message and the commands instead of throwing when %s fails on the pasted token", async (_name, fail) => {
+			const { prompt } = fakePrompt([...STANDARD_ANSWERS, "old-api-token"]);
+			const claim = fakeClaim();
+			fail(claim);
+			const log = vi.fn();
+
+			const result = await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false), wrangler: fakeWrangler(EXISTING), claim, log });
+
+			expect(result.claimed).toBe(false);
+			const lines = log.mock.calls.map((call) => String(call[0]));
+			expect(lines).toContain(`  curl -X POST ${URL}/telegram/claim -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
+		});
+
+		it("still throws on a claim failure with a freshly generated token", async () => {
+			const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
+			const claim = fakeClaim();
+			claim.claimBot.mockRejectedValue(new Error("boom"));
+
+			await expect(runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, true), wrangler: fakeWrangler([]), claim, log: vi.fn() })).rejects.toThrow("boom");
 		});
 
 		it("does not claim again when the pasted token shows the bot is already claimed", async () => {
