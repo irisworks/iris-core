@@ -56,6 +56,11 @@ describe("claimBot", () => {
 		await expect(claimBot(URL, "tok-1", fetchImpl, { attempts: 3, delayMs: 1, sleep })).rejects.toThrow(/non-JSON response/);
 	});
 
+	it("attaches the HTTP status to the error it throws", async () => {
+		const { fetchImpl } = fakeFetch([{ ok: false, status: 401, body: { error: { message: "invalid bearer token" } } }]);
+		await expect(claimBot(URL, "tok-1", fetchImpl)).rejects.toMatchObject({ status: 401 });
+	});
+
 	it("does not retry a well-formed JSON error response - retrying could never fix a real error", async () => {
 		const { fetchImpl, calls } = fakeFetch([{ ok: false, status: 401, body: { error: { message: "invalid bearer token" } } }]);
 		const sleep = vi.fn();
@@ -69,6 +74,11 @@ describe("getSetupStatus", () => {
 	it("returns the status body", async () => {
 		const { fetchImpl } = fakeFetch([{ body: { telegram: { owner: "claimed" } } }]);
 		await expect(getSetupStatus(URL, "tok-1", fetchImpl)).resolves.toEqual({ telegram: { owner: "claimed" } });
+	});
+
+	it("attaches the HTTP status to the error it throws", async () => {
+		const { fetchImpl } = fakeFetch([{ ok: false, status: 403, body: { error: { message: "forbidden" } } }]);
+		await expect(getSetupStatus(URL, "tok-1", fetchImpl)).rejects.toMatchObject({ status: 403 });
 	});
 
 	it("also retries past a transient non-JSON response, same as claimBot", async () => {
