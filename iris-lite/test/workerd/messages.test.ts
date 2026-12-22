@@ -105,6 +105,53 @@ describe("messages, stream, history, stop, reset, inject-turn - real HTTP", () =
 		expect(sawFinal()).toBe(true);
 	});
 
+	// IRIS-322: a connection to an idle session with existing history used to replay every past
+	// final event on connect (undefined diff baseline), growing without limit as the conversation
+	// went on, and including answers from before a reset even though history already hides those.
+	it("the stream replays nothing on connect - only events for what happens after", async () => {
+		harness = await createHarness();
+		const { id } = await harness.createSession();
+
+		// Build up history across a reset boundary: an answer before the reset, then one after.
+		await harness.sendMessage(id, "hello");
+		await harness.callRoute(`/sessions/${id}/reset`, { method: "POST" });
+		await harness.sendMessage(id, "hello again");
+
+		// Connect now, to an idle session with two final answers already in its history.
+		const streamResponse = await harness.callRoute(`/sessions/${id}/stream`);
+		expect(streamResponse.status).toBe(200);
+		const reader = streamResponse.body!.getReader();
+		const decoder = new TextDecoder();
+		let buffered = "";
+
+		// Read whatever arrives for a short window with nothing new happening - only the :ping
+		// keep-alive is expected, no final events for the pre-existing history.
+		const quietDeadline = Date.now() + 500;
+		while (Date.now() < quietDeadline) {
+			const timeout = new Promise<{ done: true; value?: undefined }>((resolve) => setTimeout(() => resolve({ done: true }), 100));
+			const { value, done } = await Promise.race([reader.read(), timeout]);
+			if (done) break;
+			buffered += decoder.decode(value, { stream: true });
+		}
+		expect(buffered).not.toContain("event: final\n");
+
+		// Now a new turn runs on the same, already-open connection - its final event does arrive.
+		const streamMessage = harness.sendMessage(id, "stream please", { wait: false });
+		const deadline = Date.now() + 15_000;
+		const sawFinal = () => buffered.includes("event: final\n");
+		while (!sawFinal() && Date.now() < deadline) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			buffered += decoder.decode(value, { stream: true });
+		}
+		await reader.cancel();
+		await streamMessage;
+
+		expect(sawFinal()).toBe(true);
+		// Exactly one final event - the new turn's answer, not a second copy of old history.
+		expect(buffered.split("event: final\n").length - 1).toBe(1);
+	});
+
 	it("history maps the transcript to core's log.jsonl shape", async () => {
 		harness = await createHarness();
 		const { id } = await harness.createSession();
