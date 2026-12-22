@@ -81,27 +81,32 @@ export async function runInstall({ prompt, cf, wrangler, claim, log, dryRun = fa
 	const { url } = await wrangler.deploy(accountId, apiToken);
 	log(`deployed: ${url}`);
 
-	// Cloudflare secrets are write-only: if IRIS_API_TOKEN already existed, this script
-	// has no way to read its value back, so it cannot authenticate to call its own
-	// POST /telegram/claim or GET /setup/status. Only attempt the claim/status flow when
-	// a fresh token was just generated - the common case (a first run), and the only
-	// one where the token is actually known here.
+	// Cloudflare secrets are write-only: if IRIS_API_TOKEN already existed, this script cannot
+	// read it back, so on a re-run it asks for it (optional) to run the same claim/status flow.
+	// The token is never logged; skipping prints the exact commands to run by hand instead.
 	let claimed = false;
-	if (newApiToken) {
-		const status = await claim.getSetupStatus(url, newApiToken);
+	let claimToken = newApiToken;
+	if (!claimToken) {
+		log("IRIS_API_TOKEN already existed from a previous run - its value cannot be read back.");
+		claimToken = (await prompt("Existing IRIS_API_TOKEN (optional - press Enter to skip the claim step): ")).trim() || undefined;
+	}
+	if (claimToken) {
+		const status = await claim.getSetupStatus(url, claimToken);
 		if (status.telegram.owner === "claimed") {
 			log("the Telegram bot is already claimed");
 			claimed = true;
 		} else {
-			const { link } = await claim.claimBot(url, newApiToken);
+			const { link } = await claim.claimBot(url, claimToken);
 			log(`claim link: ${link}`);
 			await claim.printClaimQr(link, log);
-			await claim.pollUntilClaimed(url, newApiToken);
+			await claim.pollUntilClaimed(url, claimToken);
 			log("claimed - send a message to the bot on Telegram to try it");
 			claimed = true;
 		}
 	} else {
-		log("IRIS_API_TOKEN already existed from a previous run - cannot read its value back to check claim status. If the bot isn't answering, check GET /setup/status yourself with your saved token.");
+		log("claim step skipped. To claim the bot, or check whether it is claimed, run these with your saved token:");
+		log(`  curl -X POST ${url}/telegram/claim -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
+		log(`  curl ${url}/setup/status -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
 	}
 
 	return { gateway, created, secretsSet: Object.keys(secretsToSet), apiToken: newApiToken, encryptionKey: newEncryptionKey, url, claimed };

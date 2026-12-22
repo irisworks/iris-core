@@ -111,27 +111,57 @@ describe("runInstall", () => {
 		expect(result.claimed).toBe(true);
 	});
 
-	it("a second run keeps IRIS_API_TOKEN and IRIS_ENCRYPTION_KEY out of the bulk payload, and skips the claim check entirely (the token's value cannot be read back)", async () => {
-		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
-		const cf = fakeCf({ id: "iris-lite" }, false); // already exists
-		const wrangler = fakeWrangler(["IRIS_API_TOKEN", "IRIS_ENCRYPTION_KEY", "TELEGRAM_BOT_TOKEN"]);
-		const claim = fakeClaim();
-		const log = vi.fn();
+	describe("a second run (IRIS_API_TOKEN already set, value unreadable)", () => {
+		const EXISTING = ["IRIS_API_TOKEN", "IRIS_ENCRYPTION_KEY", "TELEGRAM_BOT_TOKEN"];
+		const URL = "https://iris-lite-dev.example.workers.dev";
 
-		const result = await runInstall({ prompt, cf, wrangler, claim, log });
+		it("keeps both keys out of the bulk payload and skips the claim with the exact curl commands when no token is given", async () => {
+			const { prompt } = fakePrompt([...STANDARD_ANSWERS, ""]);
+			const wrangler = fakeWrangler(EXISTING);
+			const claim = fakeClaim();
+			const log = vi.fn();
 
-		const secrets = wrangler.bulkSecrets.mock.calls[0][0];
-		expect(secrets).not.toHaveProperty("IRIS_API_TOKEN");
-		expect(secrets).not.toHaveProperty("IRIS_ENCRYPTION_KEY");
-		expect(result.apiToken).toBeUndefined();
-		expect(result.encryptionKey).toBeUndefined();
-		expect(result.created).toBe(false);
-		expect(result.claimed).toBe(false);
-		expect(claim.getSetupStatus).not.toHaveBeenCalled();
-		expect(claim.claimBot).not.toHaveBeenCalled();
-		// never printed, since nothing was generated
-		expect(log.mock.calls.some((call) => String(call[0]).includes("IRIS_API_TOKEN (save this"))).toBe(false);
-		expect(log.mock.calls.some((call) => String(call[0]).includes("cannot read its value back"))).toBe(true);
+			const result = await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false), wrangler, claim, log });
+
+			const secrets = wrangler.bulkSecrets.mock.calls[0][0];
+			expect(secrets).not.toHaveProperty("IRIS_API_TOKEN");
+			expect(secrets).not.toHaveProperty("IRIS_ENCRYPTION_KEY");
+			expect(result.apiToken).toBeUndefined();
+			expect(result.encryptionKey).toBeUndefined();
+			expect(result.created).toBe(false);
+			expect(result.claimed).toBe(false);
+			expect(claim.getSetupStatus).not.toHaveBeenCalled();
+			expect(claim.claimBot).not.toHaveBeenCalled();
+			const lines = log.mock.calls.map((call) => String(call[0]));
+			expect(lines.some((line) => line.includes("IRIS_API_TOKEN (save this"))).toBe(false);
+			expect(lines).toContain(`  curl -X POST ${URL}/telegram/claim -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
+			expect(lines).toContain(`  curl ${URL}/setup/status -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
+		});
+
+		it("runs the status and claim flow with the token the user pastes, and never logs it", async () => {
+			const { prompt } = fakePrompt([...STANDARD_ANSWERS, "  old-api-token \n"]);
+			const claim = fakeClaim();
+			const log = vi.fn();
+
+			const result = await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false), wrangler: fakeWrangler(EXISTING), claim, log });
+
+			expect(claim.getSetupStatus).toHaveBeenCalledWith(URL, "old-api-token");
+			expect(claim.claimBot).toHaveBeenCalledWith(URL, "old-api-token");
+			expect(claim.pollUntilClaimed).toHaveBeenCalledWith(URL, "old-api-token");
+			expect(result.claimed).toBe(true);
+			expect(result.apiToken).toBeUndefined();
+			expect(JSON.stringify(log.mock.calls)).not.toContain("old-api-token");
+		});
+
+		it("does not claim again when the pasted token shows the bot is already claimed", async () => {
+			const { prompt } = fakePrompt([...STANDARD_ANSWERS, "old-api-token"]);
+			const claim = fakeClaim({ alreadyClaimed: true });
+
+			const result = await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false), wrangler: fakeWrangler(EXISTING), claim, log: vi.fn() });
+
+			expect(claim.claimBot).not.toHaveBeenCalled();
+			expect(result.claimed).toBe(true);
+		});
 	});
 
 	it("workers-ai needs no model API key, and does not prompt for one", async () => {
