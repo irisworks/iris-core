@@ -43,6 +43,9 @@ describe("setupPage", () => {
 		expect(body).not.toContain("insertAdjacentHTML");
 		expect(body).toContain("https://t.me/");
 		expect(body).toContain("https://telegram.me/");
+		expect(body).toContain("Unexpected claim link");
+		// a second submit must not leave a second poll running
+		expect(body).toMatch(/let poll;[\s\S]*clearInterval\(poll\);\n\s+const token/);
 		// the script must still parse (a stray template-literal escape would break it)
 		const script = /<script nonce="[^"]+">([\s\S]*)<\/script>/.exec(body)?.[1] ?? "";
 		expect(() => new Function(`return async () => {${script}}`)).not.toThrow();

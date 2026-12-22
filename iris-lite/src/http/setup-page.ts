@@ -60,8 +60,10 @@ async function api(path, token, init) {
   return body;
 }
 
+let poll;
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
+  clearInterval(poll);
   const token = document.getElementById("token").value;
   result.textContent = "Claiming…";
   const note = (cls, text) => {
@@ -83,7 +85,11 @@ form.addEventListener("submit", async (e) => {
     box.className = "link";
     const a = document.createElement("a");
     a.textContent = String(link);
-    if (["https://t.me/", "https://telegram.me/"].some((p) => a.textContent.startsWith(p))) a.href = a.textContent;
+    if (!["https://t.me/", "https://telegram.me/"].some((p) => a.textContent.startsWith(p))) {
+      note("error", "Unexpected claim link");
+      return;
+    }
+    a.href = a.textContent;
     a.target = "_blank";
     a.rel = "noopener";
     box.append(a);
@@ -91,7 +97,7 @@ form.addEventListener("submit", async (e) => {
     waiting.id = "poll";
     waiting.textContent = "Waiting for the claim…";
     result.replaceChildren(intro, box, waiting);
-    const poll = setInterval(async () => {
+    poll = setInterval(async () => {
       try {
         const s = await api("/setup/status", token);
         if (s.telegram.owner === "claimed") {
@@ -102,6 +108,7 @@ form.addEventListener("submit", async (e) => {
       } catch { /* a transient poll failure is not fatal - it just tries again */ }
     }, 3000);
   } catch (err) {
+    clearInterval(poll);
     note("error", err instanceof Error ? err.message : String(err));
   }
 });

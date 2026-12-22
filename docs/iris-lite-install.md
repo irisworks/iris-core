@@ -87,4 +87,4 @@ The page is served with a strict Content-Security-Policy (inline code only with 
 per-response nonce, no other origins), `X-Frame-Options: DENY` so no other site can
 embed it, `nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
 It shows everything the Worker returns as plain text, and links only to `t.me` or
-`telegram.me`.
+`telegram.me` (any other claim link shows "Unexpected claim link").
