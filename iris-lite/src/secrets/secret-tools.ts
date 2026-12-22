@@ -34,7 +34,13 @@ export function secretsTool(secrets: SecretListing) {
 			const names = new Set(stored.filter((s) => s.decryptable).map((s) => s.name));
 			return text(
 				[
-					...(stored.length ? stored.map((s) => `${s.name} | proxyOnly: ${s.proxyOnly} | agentReadable: ${s.agentReadable}`) : ["No secrets are stored."]),
+					...(stored.length
+						? stored.map(
+								(s) =>
+									`${s.name} | proxyOnly: ${s.proxyOnly} | agentReadable: ${s.agentReadable} | decryptable: ${s.decryptable}` +
+									(s.decryptable ? "" : " - cannot be used until it is entered again with PUT /secrets/" + s.name),
+							)
+						: ["No secrets are stored."]),
 					"Services: " + Object.entries(SERVICES).map(([n, s]) => `${n} (${names.has(s.secret) ? "ready" : `needs ${s.secret}`})`).join(", "),
 				].join("\n"),
 			);
