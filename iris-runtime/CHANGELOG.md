@@ -4,6 +4,14 @@
 
 ### Fixed
 
+- The broker's `github` gateway service now sends a default `User-Agent`
+  (`Iris (+https://github.com/irisworks/iris-core)`), the same way every
+  other injected header overrides a caller-supplied one. GitHub's API
+  refuses any request with no `User-Agent` (`403 Forbidden ...  Please make
+  sure your request has a User-Agent header`), so the first `/proxy/github/...`
+  call always failed until the caller added one itself. Iris Lite's own
+  `service_fetch`/`github` tool (`iris-lite/src/tools/service-fetch.ts`)
+  mirrors this same service map and gets the identical fix.
 - Iris Lite: a run can no longer hang forever with no reply at all - not even
   the usual empty-answer fallback. Seen both right after denying a
   confirm-class command (replying `no` to a Telegram approval prompt) and on
@@ -15,6 +23,12 @@
   still going when it fires, the run is aborted and the user gets the same
   "I could not finish that. Please try again." notice. See
   `docs/iris-lite-sandbox.md`.
+- Telegram: a Markdown backslash escape (`\<`, `\>`, `\&`, `\*`, `\_`, `` \` ``, `\\`) the model
+  wrote to mean a plain character, not markup, reached the chat with the backslash still
+  showing (e.g. `\< \> &` instead of `< > &`). `toTelegramHtml()` now parks an escaped character
+  the same way a code span already is, so it can't be re-escaped or falsely picked up as real
+  `**bold**`/`_italic_` markup by the passes below it, and restores the plain character at the
+  end. A code span's own backslashes (a literal `\n` or `\d` in an example) are untouched.
 - Iris Lite: `POST /sessions/:id/message` and a polled operation no longer
   show a bare empty string for a `"done"` operation whose run genuinely
   answered with no text at all (a tool call it never followed up, a cut-off

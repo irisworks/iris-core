@@ -102,6 +102,9 @@ export class IrisChannel extends DurableObject<Env> {
 		if (provider === undefined && model === undefined && baseUrl === undefined && region === undefined && apiKey === undefined) return;
 		const override = liveModels(this.env, { provider, model, baseUrl, region, apiKey, costPerMillionInput, costPerMillionOutput });
 		for (const p of override.models.getProviders()) this.#models.models.setProvider(p);
+		// The limited-model note (and anything else keyed on which provider is actually in use) must
+		// follow this override, not the deploy-time snapshot `liveModels(this.env)` took at construction.
+		this.#models.selectedProvider = override.selectedProvider;
 		const modelRef = { provider: override.model.provider, modelId: override.model.id };
 		const root = await this.harness.root({ agent: { model: modelRef } });
 		const applied = `${modelRef.provider}/${modelRef.modelId}`;
@@ -356,8 +359,8 @@ export class IrisChannel extends DurableObject<Env> {
 			close: async (taskId) => this.#approvals.close(String(taskId)),
 			canAsk: () => this.#canAskApproval(),
 		},
-		limitedModel: this.#models.selectedProvider === "workers-ai",
-		// Recomputed with that wake's ready MCP servers in #irisWithMcp(), which is what irisRegistry actually gets.
+		// limitedModel is recomputed fresh in #irisWithMcp(), which is what irisRegistry actually gets -
+		// same reason skillsIndex is too (both depend on state that can change after construction).
 		secrets: {
 			list: () => this.env.IRIS_WORKSPACE.getByName("workspace").listSecrets(),
 			get: (name) => this.env.IRIS_WORKSPACE.getByName("workspace").getSecret(name),
@@ -442,6 +445,10 @@ export class IrisChannel extends DurableObject<Env> {
 			mcpTools,
 			emailFrom,
 			audio,
+			// Not the #iris literal's own frozen-at-construction value (IRIS-334): a PUT /config/model
+			// override updates this.#models.selectedProvider in place (#refreshModel), so this must be
+			// read fresh here, at the point the registry is actually built for this turn.
+			limitedModel: this.#models.selectedProvider === "workers-ai",
 			skillsIndex: availableSkills(this.env, ready).map((skill) => ({ name: skill.name, description: skill.description })),
 		};
 	}

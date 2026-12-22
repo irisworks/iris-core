@@ -1,5 +1,8 @@
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { describe, expect, it, vi } from "vitest";
-import { runInstall } from "../../scripts/install.mjs";
+import { runInstall, setNetworkAttemptTimeout } from "../../scripts/install.mjs";
+
+vi.mock("node:net", () => ({ setDefaultAutoSelectFamilyAttemptTimeout: vi.fn() }));
 
 function fakePrompt(answers: string[]) {
 	const asked: string[] = [];
@@ -42,6 +45,18 @@ const STANDARD_ANSWERS = [
 	"", // model id (default)
 ];
 
+describe("setNetworkAttemptTimeout", () => {
+	it("leaves a timeout the user set via NODE_OPTIONS or a node flag alone, and sets 2000 ms otherwise", () => {
+		const flag = "--network-family-autoselection-attempt-timeout=500";
+		setNetworkAttemptTimeout({ NODE_OPTIONS: flag }, []);
+		setNetworkAttemptTimeout({}, [flag]);
+		expect(setDefaultAutoSelectFamilyAttemptTimeout).not.toHaveBeenCalled();
+
+		setNetworkAttemptTimeout({}, []);
+		expect(setDefaultAutoSelectFamilyAttemptTimeout).toHaveBeenCalledWith(2000);
+	});
+});
+
 describe("runInstall", () => {
 	it("a fresh run generates both keys, sets every secret, creates the gateway, deploys, and claims the bot", async () => {
 		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
@@ -75,6 +90,37 @@ describe("runInstall", () => {
 		expect(result.claimed).toBe(true);
 		// printed once, immediately after generation
 		expect(log.mock.calls.some((call) => String(call[0]).includes(result.apiToken as string))).toBe(true);
+	});
+
+	it("names the failed step, the deployed url and the next action when a claim step fails after the deploy", async () => {
+		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
+		const claim = fakeClaim();
+		claim.getSetupStatus.mockRejectedValue(new TypeError("fetch failed", { cause: { code: "ETIMEDOUT" } }));
+
+		const failure = runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler([]), claim, log: vi.fn() });
+
+		await expect(failure).rejects.toThrow(/getSetupStatus failed: fetch failed \(ETIMEDOUT\)\. The Worker is already deployed at https:\/\/iris-lite-dev\.example\.workers\.dev but may not be claimed yet\. Open .*\/setup and paste your IRIS_API_TOKEN/);
+	});
+
+	it.each(["claimBot", "pollUntilClaimed"] as const)("wraps a %s failure and does not double the trailing period", async (step) => {
+		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
+		const claim = fakeClaim();
+		claim[step].mockRejectedValue(new Error("boom."));
+
+		const failure = runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler([]), claim, log: vi.fn() });
+
+		await expect(failure).rejects.toThrow(new RegExp(`^${step} failed: boom\\. The Worker is already deployed at`));
+	});
+
+	it("does not wrap a bot token check failure, which happens before anything is deployed", async () => {
+		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
+		const claim = fakeClaim();
+		claim.checkBotToken.mockRejectedValue(new Error("Telegram rejected the bot token"));
+
+		const failure = runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }), wrangler: fakeWrangler([]), claim, log: vi.fn() });
+
+		await expect(failure).rejects.toThrow("Telegram rejected the bot token");
+		await expect(failure).rejects.not.toThrow(/already deployed/);
 	});
 
 	/**
@@ -111,27 +157,112 @@ describe("runInstall", () => {
 		expect(result.claimed).toBe(true);
 	});
 
-	it("a second run keeps IRIS_API_TOKEN and IRIS_ENCRYPTION_KEY out of the bulk payload, and skips the claim check entirely (the token's value cannot be read back)", async () => {
-		const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
-		const cf = fakeCf({ id: "iris-lite" }, false); // already exists
-		const wrangler = fakeWrangler(["IRIS_API_TOKEN", "IRIS_ENCRYPTION_KEY", "TELEGRAM_BOT_TOKEN"]);
-		const claim = fakeClaim();
-		const log = vi.fn();
+	describe("a second run (IRIS_API_TOKEN already set, value unreadable)", () => {
+		const EXISTING = ["IRIS_API_TOKEN", "IRIS_ENCRYPTION_KEY", "TELEGRAM_BOT_TOKEN"];
+		const URL = "https://iris-lite-dev.example.workers.dev";
 
-		const result = await runInstall({ prompt, cf, wrangler, claim, log });
+		it("keeps both keys out of the bulk payload and skips the claim with the exact curl commands when no token is given", async () => {
+			const { prompt } = fakePrompt([...STANDARD_ANSWERS, ""]);
+			const wrangler = fakeWrangler(EXISTING);
+			const claim = fakeClaim();
+			const log = vi.fn();
 
-		const secrets = wrangler.bulkSecrets.mock.calls[0][0];
-		expect(secrets).not.toHaveProperty("IRIS_API_TOKEN");
-		expect(secrets).not.toHaveProperty("IRIS_ENCRYPTION_KEY");
-		expect(result.apiToken).toBeUndefined();
-		expect(result.encryptionKey).toBeUndefined();
-		expect(result.created).toBe(false);
-		expect(result.claimed).toBe(false);
-		expect(claim.getSetupStatus).not.toHaveBeenCalled();
-		expect(claim.claimBot).not.toHaveBeenCalled();
-		// never printed, since nothing was generated
-		expect(log.mock.calls.some((call) => String(call[0]).includes("IRIS_API_TOKEN (save this"))).toBe(false);
-		expect(log.mock.calls.some((call) => String(call[0]).includes("cannot read its value back"))).toBe(true);
+			const result = await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false), wrangler, claim, log });
+
+			const secrets = wrangler.bulkSecrets.mock.calls[0][0];
+			expect(secrets).not.toHaveProperty("IRIS_API_TOKEN");
+			expect(secrets).not.toHaveProperty("IRIS_ENCRYPTION_KEY");
+			expect(result.apiToken).toBeUndefined();
+			expect(result.encryptionKey).toBeUndefined();
+			expect(result.created).toBe(false);
+			expect(result.claimed).toBe(false);
+			expect(claim.getSetupStatus).not.toHaveBeenCalled();
+			expect(claim.claimBot).not.toHaveBeenCalled();
+			const lines = log.mock.calls.map((call) => String(call[0]));
+			expect(lines.some((line) => line.includes("IRIS_API_TOKEN (save this"))).toBe(false);
+			expect(lines).toContain(`  curl -X POST ${URL}/telegram/claim -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
+			expect(lines).toContain(`  curl ${URL}/setup/status -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
+		});
+
+		it("runs the status and claim flow with the token the user pastes, and never logs it", async () => {
+			const { prompt } = fakePrompt([...STANDARD_ANSWERS, "  old-api-token \n"]);
+			const claim = fakeClaim();
+			const log = vi.fn();
+
+			const result = await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false), wrangler: fakeWrangler(EXISTING), claim, log });
+
+			expect(claim.getSetupStatus).toHaveBeenCalledWith(URL, "old-api-token");
+			expect(claim.claimBot).toHaveBeenCalledWith(URL, "old-api-token");
+			expect(claim.pollUntilClaimed).toHaveBeenCalledWith(URL, "old-api-token");
+			expect(result.claimed).toBe(true);
+			expect(result.apiToken).toBeUndefined();
+			expect(JSON.stringify(log.mock.calls)).not.toContain("old-api-token");
+		});
+
+		it("prints the manual commands instead of failing the run when the pasted token is rejected", async () => {
+			const { prompt } = fakePrompt([...STANDARD_ANSWERS, "stale-token"]);
+			const claim = fakeClaim();
+			claim.getSetupStatus.mockRejectedValue(Object.assign(new Error("unauthorized"), { status: 401 }));
+			const log = vi.fn();
+
+			const result = await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false), wrangler: fakeWrangler(EXISTING), claim, log });
+
+			expect(result.claimed).toBe(false);
+			expect(claim.claimBot).not.toHaveBeenCalled();
+			const lines = log.mock.calls.map((call) => String(call[0]));
+			expect(lines.some((line) => line.includes("was not accepted (unauthorized)"))).toBe(true);
+			expect(lines).toContain(`  curl ${URL}/setup/status -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
+			expect(JSON.stringify(lines)).not.toContain("stale-token");
+		});
+
+		it("says the check could not be made (not 'not accepted') on a non-auth failure, and still prints the commands", async () => {
+			const { prompt } = fakePrompt([...STANDARD_ANSWERS, "old-api-token"]);
+			const claim = fakeClaim();
+			claim.getSetupStatus.mockRejectedValue(new Error("non-JSON response after 5 attempt(s)"));
+			const log = vi.fn();
+
+			const result = await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false), wrangler: fakeWrangler(EXISTING), claim, log });
+
+			expect(result.claimed).toBe(false);
+			const lines = log.mock.calls.map((call) => String(call[0]));
+			expect(lines.some((line) => line.includes("was not accepted"))).toBe(false);
+			expect(lines.some((line) => line.includes("could not check or claim the bot") && line.includes("non-JSON response"))).toBe(true);
+			expect(lines).toContain(`  curl ${URL}/setup/status -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
+		});
+
+		it.each([
+			["claimBot", (claim: ReturnType<typeof fakeClaim>) => claim.claimBot.mockRejectedValue(new Error("network down"))],
+			["pollUntilClaimed", (claim: ReturnType<typeof fakeClaim>) => claim.pollUntilClaimed.mockRejectedValue(new Error("timed out waiting for the bot to be claimed"))],
+		])("prints the message and the commands instead of throwing when %s fails on the pasted token", async (_name, fail) => {
+			const { prompt } = fakePrompt([...STANDARD_ANSWERS, "old-api-token"]);
+			const claim = fakeClaim();
+			fail(claim);
+			const log = vi.fn();
+
+			const result = await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false), wrangler: fakeWrangler(EXISTING), claim, log });
+
+			expect(result.claimed).toBe(false);
+			const lines = log.mock.calls.map((call) => String(call[0]));
+			expect(lines).toContain(`  curl -X POST ${URL}/telegram/claim -H "Authorization: Bearer <IRIS_API_TOKEN>"`);
+		});
+
+		it("still throws on a claim failure with a freshly generated token", async () => {
+			const { prompt } = fakePrompt([...STANDARD_ANSWERS]);
+			const claim = fakeClaim();
+			claim.claimBot.mockRejectedValue(new Error("boom"));
+
+			await expect(runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, true), wrangler: fakeWrangler([]), claim, log: vi.fn() })).rejects.toThrow("boom");
+		});
+
+		it("does not claim again when the pasted token shows the bot is already claimed", async () => {
+			const { prompt } = fakePrompt([...STANDARD_ANSWERS, "old-api-token"]);
+			const claim = fakeClaim({ alreadyClaimed: true });
+
+			const result = await runInstall({ prompt, cf: fakeCf({ id: "iris-lite" }, false), wrangler: fakeWrangler(EXISTING), claim, log: vi.fn() });
+
+			expect(claim.claimBot).not.toHaveBeenCalled();
+			expect(result.claimed).toBe(true);
+		});
 	});
 
 	it("workers-ai needs no model API key, and does not prompt for one", async () => {
