@@ -148,8 +148,12 @@ export class IrisChannel extends DurableObject<Env> {
 			await runCommand(
 				command,
 				{
-					reset: () => session.reset(),
-					stop: () => session.abort(),
+					reset: async () => {
+						await session.abort();
+						this.#approvals.clear();
+						await session.reset();
+					},
+					stop: () => (this.#approvals.clear(), session.abort()),
 					compact: async () => (await this.harness.conversation("1")).compact(undefined, BACKGROUND_CONTEXT),
 				},
 				replies && ((text) => replies.notice(text)),
@@ -304,6 +308,7 @@ export class IrisChannel extends DurableObject<Env> {
 
 	/** Aborts the conversation's active agent turn. */
 	abort(): Promise<boolean> {
+		this.#approvals.clear();
 		return this.harness.abort();
 	}
 
@@ -557,11 +562,13 @@ export class IrisChannel extends DurableObject<Env> {
 
 	/** Pi abort(): stops the session's in-flight run, cleanly. */
 	stopConversation(): Promise<boolean> {
+		this.#approvals.clear();
 		return this.harness.session().abort();
 	}
 
 	/** Pi reset(): starts a fresh context. Old entries stay stored behind the reset marker; messages() (getHistory) only sees what comes after it. */
 	resetConversation(handoff?: string): Promise<void> {
+		this.#approvals.clear();
 		return this.harness.session().reset(handoff);
 	}
 

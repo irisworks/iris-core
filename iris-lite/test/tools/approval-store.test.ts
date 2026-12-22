@@ -78,6 +78,15 @@ describe("ApprovalStore.request", () => {
 		expect(t.store.hasPending()).toBe(false);
 	});
 
+	it("forgets every pending request on clear, so a stopped conversation can ask again", async () => {
+		const t = setup();
+		await t.store.request(request("t1"), t.delivery());
+		t.store.clear();
+		expect(t.store.hasPending()).toBe(false);
+		await t.store.request(request("t2"), t.delivery());
+		expect(t.sent).toHaveLength(2);
+	});
+
 	it("allows only one pending request, until it is closed", async () => {
 		const t = setup();
 		await t.store.request(request("t1"), t.delivery());

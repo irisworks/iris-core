@@ -105,6 +105,11 @@ export class ApprovalStore {
 		return this.sql.exec("SELECT task_id FROM iris_command_approvals WHERE expires_at > ? LIMIT 1", Date.now()).toArray().length > 0;
 	}
 
+	/** A stopped or reset conversation has nothing left to approve; a leftover row would refuse the next request. */
+	clear(): void {
+		this.sql.exec("DELETE FROM iris_command_approvals");
+	}
+
 	close(taskId: string): void {
 		this.sql.exec("DELETE FROM iris_command_approvals WHERE task_id = ?", taskId);
 	}
