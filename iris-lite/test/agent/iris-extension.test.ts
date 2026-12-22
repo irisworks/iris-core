@@ -223,19 +223,34 @@ describe("iris extension", () => {
 			await t.close();
 		});
 
-		it("clips a long step to a preview so the request is still sent", async () => {
+		it("clips a long step but still shows the part that triggered the check, even deep in the code", async () => {
 			const requests: ApprovalRequest[] = [];
-			const code = `// password\n${"x".repeat(5000)}`;
+			const code = `${"await Page.navigate({ url: 'https://example.com' });\n".repeat(80)}click('Place order')\n${"// more\n".repeat(200)}`;
 			const t = await open(
 				{ transport: "api" },
 				{ browserTool: browserStub([]), approval: backend(requests), script: [call("browser", { code }), fauxAssistantMessage("done")] },
 			);
 			const submission = await t.submit("go");
 			await vi.waitFor(() => expect(requests).toHaveLength(1));
-			expect(requests[0].command.length).toBeLessThan(1700);
-			expect(requests[0].command).toContain("more characters)");
+			expect(requests[0].command.length).toBeLessThan(2000);
+			expect(requests[0].command).toContain("more characters not shown)");
+			expect(requests[0].command).toContain("The part that matched, from further down:");
+			expect(requests[0].command).toContain("click('Place order')");
 			await t.answerApproval(requests[0], false);
 			await submission.wait(ctx);
+			await t.close();
+		});
+
+		// The browser tool's own backstop (like bash's IRIS-348 one): with no approval hook installed at all, a sensitive step still must not run.
+		it("refuses a sensitive step inside the tool itself when approval cannot be asked, even with no hook in front of it", async () => {
+			const ran: string[] = [];
+			const t = await open(
+				{ transport: "api" },
+				{ browserTool: browserStub(ran), script: [call("browser", { code: "type the OTP" }), fauxAssistantMessage("done")] },
+			);
+			await t.turn("enter it");
+			expect(ran).toEqual([]);
+			expect((await t.toolResults()).join()).toContain("requires user approval and was not run");
 			await t.close();
 		});
 	});

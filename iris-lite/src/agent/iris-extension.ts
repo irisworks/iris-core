@@ -5,6 +5,7 @@ import type { IrisEvent } from "@irisworks/iris-runtime/event-format";
 import "@irisworks/iris-runtime/telegram-format"; // registers the telegram prompt profile
 import { getPromptProfile } from "@irisworks/iris-runtime/transport-types";
 import { commandApprovalHook, type ApprovalBackend } from "../tools/approval";
+import { classifyBrowserCode } from "../tools/browser-classify";
 import { CONSTITUTION } from "./constitution";
 import { fitToCap, MEMORY_CAP_BYTES, type MemoryBackend, type MemoryScope } from "./memory";
 import type { ScheduleRow } from "../tools/schedules";
@@ -105,7 +106,7 @@ export function irisExtension(options: IrisExtensionOptions) {
 			...(options.secrets ? [secretsTool(options.secrets), serviceFetchTool(options.secrets), githubTool(options.secrets), searchWebTool(options.secrets)] : []),
 			...(options.secrets && options.emailFrom ? [sendEmailTool(options.secrets, options.emailFrom)] : []),
 			...(options.secrets && options.audio ? [transcribeAudioTool(options.secrets, options.audio)] : []),
-			...(options.browserTool ? [options.browserTool] : []),
+			...(options.browserTool ? [guardBrowserTool(options.browserTool, options.approval)] : []),
 			...(options.runCodeTool ? [options.runCodeTool] : []),
 			...(options.webFetchTool ? [options.webFetchTool] : []),
 			...(options.webSearchTool ? [options.webSearchTool] : []),
@@ -178,6 +179,24 @@ function bashTool(run: NonNullable<IrisExtensionOptions["bash"]>, approval: Iris
 			}
 		},
 	});
+}
+
+// The browser tool's own copy of bash's IRIS-348 backstop: commandApprovalHook is the gate that waits for the owner,
+// but a sensitive step must also never run in a conversation that cannot ask, even if that hook is skipped or fails.
+function guardBrowserTool(tool: ToolRegistration, approval: IrisExtensionOptions["approval"]): ToolRegistration {
+	return {
+		...tool,
+		execute: async (args, api, context) => {
+			const code = (args as { code?: unknown }).code;
+			if (typeof code === "string") {
+				const policy = classifyBrowserCode(code);
+				if (policy.action === "confirm" && !(approval && (await approval.canAsk()))) {
+					throw new Error(`Browser action requires user approval and was not run: ${policy.reason} Approval is not available in this conversation.`);
+				}
+			}
+			return tool.execute(args, api, context);
+		},
+	};
 }
 
 const MAX_COMMAND_LENGTH = 10_000;

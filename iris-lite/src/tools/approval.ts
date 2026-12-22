@@ -46,10 +46,17 @@ export function approvalDecision(text: string): boolean | undefined {
 }
 
 /** The most of a browser step's code shown in the approval prompt: enough to judge it, well under the store's cap. */
-const MAX_BROWSER_PREVIEW_CHARS = 1500;
+const MAX_BROWSER_PREVIEW_CHARS = 1000;
 
-function previewCode(code: string): string {
-	return code.length > MAX_BROWSER_PREVIEW_CHARS ? `${code.slice(0, MAX_BROWSER_PREVIEW_CHARS)}\n... (${code.length - MAX_BROWSER_PREVIEW_CHARS} more characters)` : code;
+/**
+ * The code, or for long code its start plus the snippets that triggered the check, so the owner never approves
+ * code whose sensitive part was cut off the preview.
+ */
+export function previewCode(code: string, snippets: readonly string[] = []): string {
+	if (code.length <= MAX_BROWSER_PREVIEW_CHARS) return code;
+	const hidden = snippets.filter((snippet) => !code.slice(0, MAX_BROWSER_PREVIEW_CHARS).includes(snippet));
+	const shownTail = hidden.length ? `\nThe part that matched, from further down:\n${hidden.map((snippet) => `...${snippet}...`).join("\n")}` : "";
+	return `${code.slice(0, MAX_BROWSER_PREVIEW_CHARS)}\n... (${code.length - MAX_BROWSER_PREVIEW_CHARS} more characters not shown)${shownTail}`;
 }
 
 /** What a tool call is, for the approval flow: the text to show, the policy's verdict, and how to word it. Undefined for any other tool. */
@@ -60,7 +67,8 @@ function approvable(call: { name: string; arguments: Record<string, unknown> }) 
 	}
 	if (call.name === "browser" && typeof call.arguments.code === "string") {
 		const code = call.arguments.code;
-		return { shown: previewCode(code), decision: classifyBrowserCode(code), kind: "browser action" as const, noun: "Browser action" };
+		const decision = classifyBrowserCode(code);
+		return { shown: previewCode(code, decision.snippets), decision, kind: "browser action" as const, noun: "Browser action" };
 	}
 	return undefined;
 }
@@ -72,7 +80,7 @@ export function commandApprovalHook(backend: ApprovalBackend) {
 			if (!subject) return undefined;
 			const { decision, noun } = subject;
 			if (decision.action === "allow") return undefined;
-			if (decision.action === "deny") return { block: `Command denied by policy: ${decision.reason}` };
+			if (decision.action === "deny") return { block: `${noun} denied by policy: ${decision.reason}` };
 
 			// Checked fresh, ahead of the signal/memo dance below (IRIS-348): refuse before anything is recorded for
 			// this call, instead of only learning it's unavailable inside request()'s own throw. Same wording

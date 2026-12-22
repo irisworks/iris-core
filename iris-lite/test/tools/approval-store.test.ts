@@ -46,6 +46,17 @@ describe("ApprovalStore.request", () => {
 		expect(other.sent[0]).toContain("Iris needs approval to run this command:");
 	});
 
+	it("says browser action, not command, in the refusals for a browser step", async () => {
+		const t = setup();
+		const browser = (id: string, command = "x") => ({ ...request(id, command), kind: "browser action" as const });
+		await expect(t.store.request(browser("t1", "x".repeat(3001)), t.delivery())).rejects.toThrow("The browser action is too long");
+		await t.store.request(browser("t2"), t.delivery());
+		await expect(t.store.request(browser("t3"), t.delivery())).rejects.toThrow("Another browser action is already waiting");
+		const shell = setup();
+		await shell.store.request(request("t4"), shell.delivery());
+		await expect(shell.store.request(request("t5"), shell.delivery())).rejects.toThrow("Another command is already waiting");
+	});
+
 	it("allows only one pending request, until it is closed", async () => {
 		const t = setup();
 		await t.store.request(request("t1"), t.delivery());

@@ -31,9 +31,18 @@ describe("classifyBrowserCode", () => {
 		["filling a search box", `document.querySelector('input[name=q]').value = 'biryani near me'`],
 		["clicking a menu item", `document.querySelector('[data-testid=add-to-cart]').click()`],
 		["scrolling", `window.scrollBy(0, 800)`],
+		["reading a page that says 'one time offer'", `return document.body.innerText.includes('one time offer')`],
 		["a word that only contains a trigger", `const spinner = 'otpion'; const hotpot = 1; const p = 'pinned'`],
 	])("lets %s through", (_name, code) => {
 		expect(classifyBrowserCode(code)).toEqual({ action: "allow" });
+	});
+
+	it("returns the code around each match, for the approval preview", () => {
+		const code = `${"a".repeat(300)} type password ${"b".repeat(300)}`;
+		const { snippets } = classifyBrowserCode(code);
+		expect(snippets).toHaveLength(1);
+		expect(snippets![0]).toContain("type password");
+		expect(snippets![0].length).toBeLessThan(220);
 	});
 
 	it("never denies, only asks", () => {

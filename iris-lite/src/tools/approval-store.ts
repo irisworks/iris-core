@@ -52,14 +52,15 @@ export class ApprovalStore {
 		if (delivery.chatId === undefined || delivery.chatId <= 0 || delivery.ownerChatId !== delivery.chatId) {
 			throw new Error("Command approvals are available only in the owner's private Telegram chat.");
 		}
-		if (request.command.length > MAX_COMMAND_CHARS) throw new Error("The command is too long to show safely in an approval request.");
+		const what = request.kind === "browser action" ? "browser action" : "command";
+		if (request.command.length > MAX_COMMAND_CHARS) throw new Error(`The ${what} is too long to show safely in an approval request.`);
 		const command = delivery.redact(request.command);
 		const redactionNote = command === request.command ? "" : "\n[Stored secret values are redacted.]";
 
 		this.sql.exec("DELETE FROM iris_command_approvals WHERE expires_at <= ?", Date.now());
 		const taskId = String(request.taskId);
 		if (this.sql.exec("SELECT task_id FROM iris_command_approvals WHERE task_id != ? LIMIT 1", taskId).toArray().length) {
-			throw new Error("Another command is already waiting for approval in this conversation.");
+			throw new Error(`Another ${what} is already waiting for approval in this conversation.`);
 		}
 		this.sql.exec("INSERT OR IGNORE INTO iris_command_approvals (task_id, signal_key, expires_at) VALUES (?, ?, ?)", taskId, request.key, request.expiresAt);
 		const row = this.sql.exec("SELECT notified FROM iris_command_approvals WHERE task_id = ?", taskId).toArray()[0] as { notified: number } | undefined;
