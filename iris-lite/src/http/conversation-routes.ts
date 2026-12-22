@@ -48,7 +48,7 @@ export async function postMessage(request: Request, env: Env, requestId: string,
 
 	try {
 		const result = await channel.waitForMessage(requestId, DEFAULT_MESSAGE_TIMEOUT_MS);
-		return Response.json({ text: result.text, sessionId, status: result.status, reason: result.reason });
+		return Response.json({ text: result.text, sessionId, status: result.status, reason: result.reason, detail: result.detail });
 	} catch {
 		// The wait's AbortSignal fired - the run is still going, not failed.
 		return errorResponse(504, "timeout", "session message timed out", requestId);

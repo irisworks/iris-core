@@ -75,6 +75,14 @@ function modelKeyMissing(label: string): { models: MutableModels; model: PiModel
 	return modelError(`model_key_missing: set IRIS_MODEL_API_KEY, or PUT /config/model, for ${label}`);
 }
 
+/**
+ * A config value itself is wrong (not a missing key) - a provider or model id no catalogue entry matches
+ * (IRIS-329: this used to call modelKeyMissing, which misreports a bad model id as a missing key).
+ */
+function modelUnknown(label: string): { models: MutableModels; model: PiModel } {
+	return modelError(`model_unknown: ${label}`);
+}
+
 // No stored credential to resolve - the key is injected per-call as a header instead (see
 // gatewayProvider below), so this just reports "configured" without doing anything.
 const NO_OP_AUTH = {
@@ -239,7 +247,7 @@ export function liveModels(
 	const catalog = provider === "anthropic" ? anthropicProvider() : openaiProvider();
 	const catalogModel = catalog.getModels().find((m) => m.id === modelId);
 	if (!catalogModel) {
-		return { ...modelKeyMissing(`unknown model "${modelId}" for ${provider}`), source: "missing", selectedProvider: provider };
+		return { ...modelUnknown(`unknown model "${modelId}" for ${provider}`), source: "missing", selectedProvider: provider };
 	}
 
 	const ai = createAI({ binding: env.AI });
