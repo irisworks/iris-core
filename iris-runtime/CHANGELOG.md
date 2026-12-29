@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Security
+
+- Bumped transitive `axios` 1.20.0 -> 1.23.0, `hono` 4.13.23 -> 4.13.28,
+  `minimatch` 10.2.6 -> 11.0.13 and `semver` 7.8.5 -> 7.8.6. The last two are
+  set via `overrides` since `pi-coding-agent` pins them exactly.
+
 ## [1.14.0] - 2026-12-11
 
 ### Added

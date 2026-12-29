@@ -7,7 +7,7 @@
 // Run from iris-runtime after `npm run build`:  cd test/workerd && npm ci && npm test
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Miniflare } from "miniflare";
@@ -43,14 +43,24 @@ ${loaded}
 	},
 };`;
 
+// The built files are ES modules; only the ones the entry imports get loaded.
+const builtFiles = readdirSync(dist, { recursive: true }).filter((f) => f.endsWith(".js"));
+const modules = Object.fromEntries(
+	builtFiles.map((f) => [f, { type: "esm", contents: readFileSync(join(dist, f), "utf-8") }]),
+);
+modules["__workerd-entry.mjs"] = { type: "esm", contents: entry };
+
 const mf = new Miniflare({
-	modules: true,
-	script: entry,
-	scriptPath: join(dist, "__workerd-entry.mjs"),
-	modulesRoot: dist,
-	modulesRules: [{ type: "ESModule", include: ["**/*.js"] }], // the built files are ES modules
-	compatibilityDate: "2026-07-01",
-	compatibilityFlags: ["nodejs_compat"],
+	workers: [
+		{
+			config: {
+				name: "workerd-import-test",
+				compatibilityDate: "2026-07-01",
+				compatibilityFlags: ["nodejs_compat"],
+				manifest: { mainModule: "__workerd-entry.mjs", modulesRoot: dist, modules },
+			},
+		},
+	],
 });
 try {
 	const res = await mf.dispatchFetch("http://localhost/");
