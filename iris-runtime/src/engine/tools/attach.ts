@@ -15,7 +15,7 @@ const attachSchema = Type.Object({
  * runner can swap in the current turn's upload function; it must never be shared
  * across channels, or an overlapping run would upload through the wrong chat.
  */
-export function createAttachTool(getUpload: () => UploadFn | null): AgentTool<typeof attachSchema> {
+export function createAttachTool(getUpload: () => UploadFn | null): AgentTool<any> {
 	return {
 		name: "attach",
 		label: "attach",

@@ -93,7 +93,7 @@ const editSchema = Type.Object({
 	newText: Type.String({ description: "New text to replace the old text with" }),
 });
 
-export function createEditTool(executor: Executor): AgentTool<typeof editSchema> {
+export function createEditTool(executor: Executor): AgentTool<any> {
 	return {
 		name: "edit",
 		label: "edit",

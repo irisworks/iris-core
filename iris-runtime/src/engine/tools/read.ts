@@ -61,7 +61,7 @@ export interface ReadToolOptions {
 	channelDir?: string;
 }
 
-export function createReadTool(executor: Executor, options: ReadToolOptions): AgentTool<typeof readSchema> {
+export function createReadTool(executor: Executor, options: ReadToolOptions): AgentTool<any> {
 	return {
 		name: "read",
 		label: "read",

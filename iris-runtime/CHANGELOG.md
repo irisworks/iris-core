@@ -7,6 +7,16 @@
 - Bumped transitive `axios` 1.20.0 -> 1.23.0, `hono` 4.13.23 -> 4.13.28,
   `minimatch` 10.2.6 -> 11.0.13 and `semver` 7.8.5 -> 7.8.6. The last two are
   set via `overrides` since `pi-coding-agent` pins them exactly.
+- Bumped `pi-agent-core`, `pi-ai` and `pi-coding-agent` 1.0.0 -> 1.12.0. Projects
+  that depend on `@irisworks/iris-runtime` no longer install the vulnerable
+  `cross-spawn` 7.0.6 (command injection on Windows) (#472).
+
+### Changed
+
+- pi renamed its built-in Azure provider from `azure-openai-responses` to
+  `azure`. If you use it, rename it in `IRIS_PROVIDER`, `models.json` and
+  `~/.pi/iris/auth.json` when upgrading. Custom providers that define their own
+  `models` are not affected.
 
 ## [1.14.0] - 2026-12-11
 

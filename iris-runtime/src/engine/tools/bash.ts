@@ -45,7 +45,7 @@ const CONFIRM_MESSAGE =
 	"and end your turn. Only if the user replies with an explicit approval (yes/approve) may you re-run " +
 	"the exact same command in your next turn.";
 
-export function createBashTool(executor: Executor, policy?: BashPolicyOptions, channelDir?: string): AgentTool<typeof bashSchema> {
+export function createBashTool(executor: Executor, policy?: BashPolicyOptions, channelDir?: string): AgentTool<any> {
 	const auditLogPath = policy ? resolveAuditLogPath(policy.workspaceDir) : undefined;
 	// Full-output persistence (#159) is independent of the bash-policy gate
 	// (which requires both channelId AND channelDir): a caller that supplies

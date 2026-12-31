@@ -32,7 +32,7 @@ function sliceUtf8Bytes(content: string, startByte: number, maxBytes: number): {
 	return { text: buf.subarray(startByte, end).toString("utf-8"), endByte: end };
 }
 
-export function createReadFullTool(options: ReadFullToolOptions): AgentTool<typeof readFullSchema> {
+export function createReadFullTool(options: ReadFullToolOptions): AgentTool<any> {
 	return {
 		name: "read_full",
 		label: "read_full",
