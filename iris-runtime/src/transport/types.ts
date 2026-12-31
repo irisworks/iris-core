@@ -6,10 +6,6 @@
 // implement these shapes and re-export them for backward compatibility.
 // ============================================================================
 
-// Engine-owned per-channel state; type-only import so this module stays runtime-free
-// of engine dependencies (the engine imports this module at runtime, not vice versa).
-import type { ChannelState } from "../engine/index.js";
-
 export interface ChannelInfo {
 	id: string;
 	name: string;
@@ -172,7 +168,12 @@ export interface ChannelTransport {
 	updateMessage(channelId: string, messageId: string, text: string): Promise<void>;
 	/** Queue an inbound event for processing; false when the channel queue is full */
 	enqueueEvent(event: TransportEvent): boolean;
-	createContext(event: TransportEvent, state: ChannelState, isEvent?: boolean): MessageContext;
+	/**
+	 * `state` is the engine's ChannelState; implementations annotate it as that. It is
+	 * `unknown` here because this file ships in @irisworks/iris-shared, whose types must
+	 * not reach the engine or Pi.
+	 */
+	createContext(event: TransportEvent, state: unknown, isEvent?: boolean): MessageContext;
 }
 
 const promptProfiles = new Map<string, TransportPromptProfile>();

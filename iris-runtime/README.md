@@ -16,6 +16,7 @@ running Iris rather than hacking on her.
 ```bash
 npm ci
 npm run build     # tsc → dist/, entry point dist/main.js
+npm run build:shared    # @irisworks/iris-shared → dist-shared/ (after build; see docs/runtime-subpaths.md)
 npm test          # dispatch regression suite (node --test test/*.test.mjs)
 bash scripts/smoke.sh   # bridge-only boot smoke test (same as CI)
 ```

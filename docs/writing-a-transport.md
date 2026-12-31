@@ -34,7 +34,7 @@ interface ChannelTransport {
 	postMessage(channelId: string, text: string): Promise<string>;
 	updateMessage(channelId: string, messageId: string, text: string): Promise<void>;
 	enqueueEvent(event: TransportEvent): boolean;
-	createContext(event: TransportEvent, state: ChannelState, isEvent?: boolean): MessageContext;
+	createContext(event: TransportEvent, state: unknown, isEvent?: boolean): MessageContext;
 }
 ```
 
@@ -65,7 +65,9 @@ interface ChannelTransport {
   concurrently.
 - **`createContext`** — build the `MessageContext` (below) for one inbound
   event. This is where transport-specific reply plumbing (message chunking,
-  thread anchoring, typing indicators) gets wired up.
+  thread anchoring, typing indicators) gets wired up. `state` is the engine's
+  `ChannelState`; annotate it as that in your implementation, as the built-in
+  transports do.
 
 ## `MessageContext` — chunking and threading are the transport's job
 

@@ -4,6 +4,8 @@ name: Publish @irisworks/iris-runtime to npm
 #   - pushing a tag named npm-vX.Y.Z, or
 #   - running this workflow by hand (Actions tab), which defaults to a dry run.
 # Nothing publishes on a push to main, a merge, or a schedule.
+# One tag publishes two packages at the same version: @irisworks/iris-runtime, and
+# @irisworks/iris-shared, its Worker-safe subpaths without the engine.
 # Not a core release: core release tags are vX.Y.Z and are separate.
 # How to use it: docs/RELEASING.md ("Publishing to npm").
 on:
@@ -79,27 +81,43 @@ jobs:
           [ "$result" = "success" ] || { echo "::error::CI 'build' is '${result:-missing}' on $SHA; wait for it to pass"; exit 1; }
       - name: Refuse to publish a version that is already on npm
         run: |
+          # If an earlier run published only one of the two, this run publishes the other.
           VERSION="${TAG#npm-v}"
-          if out="$(npm view "@irisworks/iris-runtime@$VERSION" version 2>&1)"; then
-            echo "::error::@irisworks/iris-runtime@$VERSION is already on npm"; exit 1
-          fi
-          # Only "not found" is fine; any other failure (network, auth) stops here.
-          echo "$out" | grep -q E404 || { echo "::error::npm view failed: $out"; exit 1; }
+          MISSING=""
+          for name in iris-runtime iris-shared; do
+            if out="$(npm view "@irisworks/$name@$VERSION" version 2>&1)"; then
+              echo "@irisworks/$name@$VERSION is already on npm"
+            elif echo "$out" | grep -q E404; then
+              MISSING="$MISSING $name"
+            else
+              # Only "not found" is fine; any other failure (network, auth) stops here.
+              echo "::error::npm view failed: $out"; exit 1
+            fi
+          done
+          [ -n "$MISSING" ] || { echo "::error::both packages are already on npm at $VERSION"; exit 1; }
+          echo "To publish:$MISSING"
+          echo "MISSING=$MISSING" >> "$GITHUB_ENV"
       - name: Install, build, test
         working-directory: iris-runtime
         run: |
           npm ci
           npm run build
           npm test
+          npm run build:shared
       - name: Publish
         working-directory: iris-runtime
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          args=()
           if [ "$DRY_RUN" = "true" ]; then
             echo "Dry run: nothing is published."
-            npm publish --dry-run
+            args=(--dry-run)
           else
             [ -z "${PROPOSED:-}" ] || { echo "::error::a proposed tag can only be dry-run"; exit 1; }
-            npm publish
           fi
+          for name in $MISSING; do
+            dir=.
+            [ "$name" != iris-shared ] || dir=dist-shared
+            (cd "$dir" && npm publish "${args[@]}")
+          done
