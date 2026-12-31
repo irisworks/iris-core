@@ -79,13 +79,15 @@ update.
 ## Publishing to npm
 
 `@irisworks/iris-runtime` is also published to npm so other runtimes (for example a
-Cloudflare Worker) can import its [helper subpaths](runtime-subpaths.md). This is
-separate from a core release: installs keep using the signed `vX.Y.Z` tags and
-never read the npm tag. Publishing is never automatic. Only a pushed
-`npm-vX.Y.Z` tag, or running the workflow by hand, starts it.
+Cloudflare Worker) can import its [helper subpaths](runtime-subpaths.md). The same
+run publishes `@irisworks/iris-shared`, those subpaths without the engine, at the
+same version. This is separate from a core release: installs keep using the signed
+`vX.Y.Z` tags and never read the npm tag. Publishing is never automatic. Only a
+pushed `npm-vX.Y.Z` tag, or running the workflow by hand, starts it.
 
 One-time setup (maintainers): the `@irisworks` scope on npmjs.com with two
-owners and 2FA, and an npm automation token. Store the token as the
+owners and 2FA, and an npm automation token that may publish every package in the
+scope, including new ones. Store the token as the
 `NPM_TOKEN` secret of a GitHub Environment named `npm-publish` (not as a repo
 secret), and set that environment to deploy only from `main` and `npm-v*` tags, with a required reviewer. Also
 protect `npm-v*` tags with a tag ruleset. The workflow file comes from the
@@ -107,18 +109,20 @@ To publish a version:
    publishing (for example the tag is on the wrong commit), nothing was published:
    delete the tag with `git push origin :refs/tags/npm-vX.Y.Z` and `git tag -d
    npm-vX.Y.Z`, then tag the right commit.
-4. Check: `npm view @irisworks/iris-runtime version`, then install it in a clean
-   project and import a subpath such as `@irisworks/iris-runtime/redact`.
+4. Check: `npm view @irisworks/iris-runtime version` and
+   `npm view @irisworks/iris-shared version`, then install `@irisworks/iris-shared`
+   in a clean project and import a subpath such as `@irisworks/iris-shared/redact`.
 
 The workflow refuses to publish unless the tag is `npm-vX.Y.Z`, `X.Y.Z` equals
 the `package.json` version, the tag's commit is on `main`, the build and tests
-pass, CI's `build` check is green on that commit, and that version is not already
-on npm. That CI check includes loading and running every exposed subpath in workerd,
-which CI does on every pull request and every change to `main`. Wait for CI to finish
-before you tag. The reviewer on the
+pass, CI's `build` check is green on that commit, and at least one of the two
+packages is not yet on npm at that version. That CI check includes loading and
+running every exposed subpath in workerd, which CI does on every pull request and
+every change to `main`. Wait for CI to finish before you tag. The reviewer on the
 `npm-publish` environment approves rehearsals as well as real publishes. If a
 publish fails part way, fix the cause and run the workflow by hand with the same
-tag and **dry run** unticked (the tag must already exist).
+tag and **dry run** unticked (the tag must already exist). It publishes only the
+package that is still missing.
 
 ## Upgrading an install
 

@@ -138,45 +138,19 @@ test("bash-classify: same decisions through the new subpath and the old file", a
 // (IRIS-224 spike). So walk each exposed file's compiled imports and allow only
 // relative files plus the two Node built-ins that work under `nodejs_compat`.
 
-import { existsSync } from "node:fs";
-import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-
-const ALLOWED_BARE = new Set(["node:crypto", "node:buffer"]);
-const IMPORT_RE = /(?:^|[\n;])\s*(?:import|export)\s[^"'`]*?from\s*["']([^"']+)["']|(?:^|[\n;])\s*import\s*["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)/g;
-
-function importGraphViolations(entry) {
-	const seen = new Set();
-	const bad = [];
-	const walk = (file, via) => {
-		if (seen.has(file)) return;
-		seen.add(file);
-		const src = readFileSync(file, "utf-8");
-		for (const m of src.matchAll(IMPORT_RE)) {
-			const spec = m[1] ?? m[2] ?? m[3];
-			if (spec.startsWith(".")) {
-				const next = resolve(dirname(file), spec);
-				if (!existsSync(next)) bad.push(`${via} -> ${spec} (missing file)`);
-				else walk(next, `${via} -> ${spec}`);
-			} else if (!ALLOWED_BARE.has(spec)) {
-				bad.push(`${via} -> ${spec}`);
-			}
-		}
-	};
-	walk(entry, entry.replace(/^.*\/dist\//, "dist/"));
-	return bad;
-}
+import { walkImports } from "../scripts/build-shared-package.mjs";
 
 test("exposed files only import relative files, node:crypto and node:buffer (transitively)", () => {
 	for (const [sub, target] of Object.entries(pkg.exports)) {
 		if (sub === "." || sub === "./package.json") continue; // the root barrel pulls in the whole engine on purpose
 		const file = fileURLToPath(new URL(`../${target.default}`, import.meta.url));
-		assert.deepEqual(importGraphViolations(file), [], `${sub} reaches a module Workers cannot run`);
+		assert.deepEqual(walkImports(file).violations, [], `${sub} reaches a module Workers cannot run`);
 	}
 });
 
 test("import graph check: catches a Node-only import (engine/sessions.js uses fs)", () => {
 	const file = fileURLToPath(new URL("../dist/engine/sessions.js", import.meta.url));
-	const bad = importGraphViolations(file);
+	const bad = walkImports(file).violations;
 	assert.ok(bad.some((v) => v.endsWith("-> fs")), `expected an fs violation, got ${JSON.stringify(bad)}`);
 });

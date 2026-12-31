@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- `@irisworks/iris-shared`: the runtime's Worker-safe subpaths as a package with no
+  dependencies, for projects that do not need the engine. It is generated from the
+  `exports` map and published by the same `npm-vX.Y.Z` tag at the same version. See
+  `docs/runtime-subpaths.md` (#353).
+
+### Changed
+
+- `ChannelTransport.createContext` types `state` as `unknown`, so the
+  `transport-types` declarations no longer reach engine or Pi types. Transports that
+  annotate it as `ChannelState` compile unchanged.
+
 ### Security
 
 - Bumped transitive `axios` 1.20.0 -> 1.23.0, `hono` 4.13.23 -> 4.13.28,

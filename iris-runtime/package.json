@@ -66,6 +66,7 @@
 	"scripts": {
 		"clean": "rm -rf dist",
 		"build": "tsc -p tsconfig.build.json && chmod +x dist/main.js",
+		"build:shared": "node scripts/build-shared-package.mjs",
 		"dev": "tsc -p tsconfig.build.json --watch",
 		"test": "node --test --test-timeout=180000 test/*.test.mjs",
 		"prepublishOnly": "npm run clean && npm run build"
