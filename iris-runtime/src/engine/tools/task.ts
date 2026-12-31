@@ -459,7 +459,7 @@ function withTrail(message: string, ran: string[]): string {
 	return trail ? `${message}\n${trail}` : message;
 }
 
-export function createTaskTool(options: TaskRunnerOptions): AgentTool<typeof taskSchema> {
+export function createTaskTool(options: TaskRunnerOptions): AgentTool<any> {
 	return {
 		name: "task",
 		label: "task",
